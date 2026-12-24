@@ -131,11 +131,9 @@ def apply(shot, settings):
     scene.frame_set(1)
     world(scene, shot, settings["world"])
     players(shot, settings["players"], settings["world"]["style"])
-    # The light CS2 stored in a POV scene's map holds only for the map's own sun and surfaces.
-    stored = False
-    if shot.doc["kind"] == "pov":
-        from . import pov
-        stored = pov.map_light(scene, settings["light"]["sun"] == "map" and settings["world"]["style"] == "game")
+    # The light CS2 stored in the map holds only for the map's own sun and surfaces.
+    from . import pov
+    stored = pov.map_light(scene, settings["light"]["sun"] == "map" and settings["world"]["style"] == "game")
     light(scene, settings["light"], settings["players"], stored)
     air(shot, settings["air"])
     from . import snow      # it uses this file's tools
@@ -430,7 +428,7 @@ def light(scene, s, players, stored=False):
     lamps(scene, s["lamps"])
     windows(s["windows"], s["windows_strength"], s["windows_colour"])
     suns = [o for o in scene.objects if o.type == "LIGHT" and o.data.type == "SUN"]
-    # A POV scene has a second sun, which only adds the first one's shine to walls lit by the map's stored light.
+    # A second sun only adds the first one's shine to walls lit by the map's stored light.
     shine = [o for o in suns if o.name.startswith("Sun shine")]
     own = next((o for o in suns if "Time of day" not in o.name and o not in shine), None)
     for o in suns:
@@ -444,6 +442,10 @@ def light(scene, s, players, stored=False):
     if not stored:
         for o in suns:      # nothing else lights these walls now
             o.light_linking.receiver_collection = None
+        for name, off in (("Authored map lights", False), ("Stationary light highlights", True)):
+            c = bpy.data.collections.get(name)      # the lamps were in the stored light, all but their shine
+            if c:
+                c.hide_render = c.hide_viewport = off
         for o in shine:
             o.hide_render = o.hide_viewport = True
     if s["sun"] == "map":
@@ -823,7 +825,7 @@ def quality(scene, shot, s, stored=False):
     c.diffuse_bounces = 0 if stored else s["bounces"]     # the stored light holds them all
     c.transmission_bounces = max(4, s["bounces"])
     # Every cut-out leaf in front of the ground takes one; past the limit a ray comes back black, as black clumps of grass.
-    c.transparent_max_bounces = 128
+    c.transparent_max_bounces = max(c.transparent_max_bounces, 128)    # a recorded fire needs more
     c.volume_bounces = 0
     # Even haze in 9.6 s a frame instead of 17.4, and it looks the same. Thick smoke turns flat and brighter with it, so that keeps the slow way.
     smoky = shot.doc["kind"] == "pov" or any(e["kind"] == "smoke" for e in shot.doc["effects"])

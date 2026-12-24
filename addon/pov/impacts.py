@@ -72,17 +72,21 @@ def sheet(file,most=256):
 def lin(c): return [x/12.92 if x<=.04045 else ((x+.055)/1.055)**2.4 for x in c]
 def nodes(name):
     m=bpy.data.materials.new(name); m.use_nodes=True; t=m.node_tree; t.nodes.clear(); m.cycles.emission_sampling='NONE'; return m,t.nodes.new,t.links.new
-def card_material(pic,add,ramp=None,lum=False):
+def card_material(pic,add,ramp=None,lum=False,mix=1.,grey=0.,chan=''):
     """Colour and strength in the 'fx' colour attribute (alpha = opacity), picture through UVMap."""
     m,N,L=nodes('Impact '+pic.name+(' glow' if add else '')); a=N('ShaderNodeAttribute'); a.attribute_name='fx'; i=N('ShaderNodeTexImage'); i.image=pic; i.extension='EXTEND'; x=N('ShaderNodeMix'); x.data_type='RGBA'; x.blend_type='MULTIPLY'; R=[s for s in x.inputs if s.type=='RGBA']; next(s for s in x.inputs if s.name=='Factor' and s.type=='VALUE').default_value=1
     L(a.outputs['Color'],R[0]); L(i.outputs['Color'],R[1])
     if ramp:   # CS2 looks the colour up by the picture's brightness
         g=N('ShaderNodeSeparateColor'); L(i.outputs['Color'],g.inputs[0]); k=N('ShaderNodeMath'); k.operation='POWER'; k.inputs[1].default_value=1. if lum else 1/2.2; L(g.outputs[0],k.inputs[0]); v=N('ShaderNodeValToRGB'); L(k.outputs[0],v.inputs[0]); E=v.color_ramp.elements; S=sorted(ramp)[:32]; [E.new(.5) for _ in range(len(S)-2)]
         for e_,(p_,c_) in zip(E,S if len(S)>1 else S*2): e_.position=p_; e_.color=(*lin(c_),1)
-        L(v.outputs[0],R[1])
+        if mix<1:   # half the ramp, half the picture's own colour
+            h=N('ShaderNodeMix'); h.data_type='RGBA'; h.inputs[0].default_value=mix; q=[z for z in h.inputs if z.type=='RGBA']; L(i.outputs['Color'],q[0]); L(v.outputs[0],q[1]); L(next(z for z in h.outputs if z.type=='RGBA'),R[1])
+        else: L(v.outputs[0],R[1])
+    if grey: h=N('ShaderNodeHueSaturation'); h.inputs['Saturation'].default_value=1-grey; L(R[1].links[0].from_socket,h.inputs['Color']); L(h.outputs[0],R[1])
     o=N('ShaderNodeMath'); o.operation='MULTIPLY'; L(i.outputs['Alpha'],o.inputs[0])
     if lum:   # what shows is what is bright
         y=N('ShaderNodeRGBToBW'); L(i.outputs['Color'],y.inputs[0]); g=N('ShaderNodeMath'); g.operation='POWER'; g.inputs[1].default_value=1.; L(y.outputs[0],g.inputs[0]); w=N('ShaderNodeMath'); w.operation='MULTIPLY'; L(g.outputs[0],w.inputs[0]); L(i.outputs['Alpha'],w.inputs[1]); L(w.outputs[0],o.inputs[0])
+    if chan=='RALPHA': g=N('ShaderNodeSeparateColor'); L(i.outputs['Color'],g.inputs[0]); L(g.outputs[0],o.inputs[0])   # opacity is in the red
     L(a.outputs['Alpha'],o.inputs[1]); e=N('ShaderNodeEmission'); L(next(s for s in x.outputs if s.type=='RGBA'),e.inputs[0]); t=N('ShaderNodeBsdfTransparent'); z=N('ShaderNodeOutputMaterial')
     if add: L(o.outputs[0],e.inputs[1]); s=N('ShaderNodeAddShader'); L(e.outputs[0],s.inputs[0]); L(t.outputs[0],s.inputs[1])
     else: s=N('ShaderNodeMixShader'); L(o.outputs[0],s.inputs[0]); L(t.outputs[0],s.inputs[1]); L(e.outputs[0],s.inputs[2])
@@ -150,7 +154,8 @@ def show(o,first,last=None):
     for f,v in((max(first-1,0),True),(first,False),*([(last+1,True)] if last else [])): o.hide_render=v; o.keyframe_insert('hide_render',frame=f)
     o.hide_viewport=False
 def plain(o):
-    for k in('visible_shadow','visible_diffuse','visible_volume_scatter','visible_transmission'): setattr(o,k,False)
+    """Seen by the camera only. CS2 shows no such effect in shiny surfaces either, and there a fire makes a frame take three times as long."""
+    for k in('visible_shadow','visible_diffuse','visible_glossy','visible_volume_scatter','visible_transmission'): setattr(o,k,False)
 def draw(S,M,wide,files,mats,Q,chipm=None,name='Impacts'):
     """One mesh of see-through cards facing the camera at M for what the particles show now: (mesh, its place). wide: picture width at 1 m."""
     eye=M.translation.copy(); rot=M.to_3x3().normalized(); right,up,back=[rot.col[i].copy() for i in range(3)]; V=[]; P=[]; UV=[]; C=[]; I=[]; slots=[]
@@ -165,7 +170,7 @@ def draw(S,M,wide,files,mats,Q,chipm=None,name='Impacts'):
             continue
         pic=files.picture(s['tex']) if s['tex'] else None
         if not pic: continue
-        image,w,sizes=pic; q=s['seq']%len(sizes); cell=sum(sizes[:q])+min(int(s['frame']*sizes[q]),sizes[q]-1); row,cl=divmod(cell,w); ex,ey=.5/image.size[0]*w,.5/image.size[1]*w; u0,u1,v0,v1=(cl+ex)/w,(cl+1-ex)/w,1-(row+1-ey)/w,1-(row+ey)/w; v0,v1=(v1,v0) if s['flip'] else (v0,v1); ramp=s.get('ramp'); key=(image.name,s['add'],tuple(ramp) if ramp else None,s['lum']); key in mats or mats.setdefault(key,card_material(image,s['add'],ramp,s['lum'])); k=slot(mats[key])
+        image,w,sizes=pic; q=s['seq']%len(sizes); cell=sum(sizes[:q])+min(int(s['frame']*sizes[q]),sizes[q]-1); row,cl=divmod(cell,w); ex,ey=.5/image.size[0]*w,.5/image.size[1]*w; u0,u1,v0,v1=(cl+ex)/w,(cl+1-ex)/w,1-(row+1-ey)/w,1-(row+ey)/w; v0,v1=(v1,v0) if s['flip'] else (v0,v1); ramp=s.get('ramp'); key=(image.name,s['add'],tuple(ramp) if ramp else None,s['lum'],s.get('rampmix',1.),s.get('grey',0.),s.get('chan','')); key in mats or mats.setdefault(key,card_material(image,s['add'],ramp,s['lum'],*key[4:])); k=slot(mats[key])
         col4=lambda t,al:(*[z*y*pw*(s['lit']*g+1-s['lit']) for z,y,g in zip(c,lin(t),amb)],min(a*al,1)); base=len(V)
         if s['kind']=='trail':
             y=Vector(s['tail'])*U; w_=x-y; side=w_.cross((x+y)/2-eye)
@@ -250,25 +255,51 @@ def scorch(scene,marks,Q,files,skip=()):
             q=bpy.data.objects.new('Scorch mark',me); q.location=p; col.objects.link(q); plain(q); show(q,max(b['frame'],0),int(gone)); skip.add(q.name); n+=1
             for f,v in((full,Q['strength']*(1.4 if he else 1)),(gone,0)): q.color=(1,1,1,v); q.keyframe_insert('color',frame=int(f))
     scene.cycles.transparent_max_bounces=max(scene.cycles.transparent_max_bounces,64); print('ONE scorch marks',n,[(b['kind'],b['frame']) for b in marks]); return n
+def line_up(shots,bullets,near=16.,turned=14.):
+    """Which bullet is which shot? shots: (demo tick of the frame, eye, view direction in degrees (down, left)); bullets: the same from the demo. The
+    shots of a burst come at an even beat, so a neighbour's bullet fits nearly as well: every offset is tried on the whole clip, and of those that
+    give (almost) every shot a bullet the one wins whose bullets start nearest the eye. No bullet is used twice. Returns ([bullet's number or None],
+    ticks from bullet to picture, what is wrong or None). Where the shots can't be paired for certain nothing is guessed: every shot gets None."""
+    tries=[]
+    for off in range(-12,31):
+        got=[]; far=[]
+        for t,eye,look in shots:
+            best=None
+            for i,(bt,at,aim) in enumerate(bullets):
+                if abs(t-bt-off)>1 or i in got: continue
+                d=math.dist(at,eye); a=math.hypot(aim[0]-look[0],((aim[1]-look[1]+180)%360-180)*math.cos(math.radians(look[0])))
+                if d<near and a<turned and (best is None or (abs(t-bt-off),d)<best[0]): best=((abs(t-bt-off),d),i)
+            got.append(best and best[1]); far+= [best[0][1]] if best else []
+        if far: tries.append((len(far),sum(far)/len(far),off,got))
+    none=[None]*len(shots)
+    if not shots: return none,1,None
+    if not tries: return none,1,'no shot has a bullet that starts near the eye'
+    most=max(x[0] for x in tries); good=sorted((x for x in tries if x[0]>=most*.9),key=lambda x:x[1]+.05*abs(x[2]-1)); n,far,off,got=good[0]
+    if n<.8*len(shots): return none,1,f'only {n} of {len(shots)} shots have a bullet'
+    for m,w,o,g in good:   # another offset that fits as well: the player stood still in the middle of a burst
+        if abs(o-off)>2 and w<far+.25:
+            if m>n: n,far,off,got=m,w,o,g
+            elif m==n and g!=got: return none,1,f'{off} and {o} ticks fit equally well'
+    return got,off,None
 def match(scene,shots,extras,position,turn):
     """The demo's own bullets for the shots in view, by the eye's place and direction: ([bullet per shot or None], demo ticks to add for the picture)."""
-    at=camera_path(scene); B=extras.get('bullets',[]); out=[]; off=[]; used=-1; t0=scene.get('mvm_demo_in_tick',0)
-    for f,_ in shots:
-        M=at(f); eye=M.translation; d=-(M.to_3x3().col[2]).normalized(); best=None
-        for i,b in enumerate(B):
-            if i<=used or not -8<t0+f-1-b['packet_tick']-20<8: continue
-            a,y=[math.radians(x) for x in b['angles'][:2]]; bd=(turn@Vector((math.cos(a)*math.cos(y),math.cos(a)*math.sin(y),-math.sin(a)))).normalized(); o=position(b['origin']); c=(o-eye).length/U+math.degrees(bd.angle(d))*2
-            if (o-eye).length<16*U and math.degrees(bd.angle(d))<14 and (best is None or c<best[0]): best=(c,i,dict(frame=f,dir=bd,**{'from':o}))
-        out.append(best and best[2]); 
-        if best: used=best[1]; off.append(t0+f-1-B[used]['packet_tick'])
-    return out,(sorted(off)[len(off)//2] if off else 20)
+    at=camera_path(scene); B=extras.get('bullets',[]); t0=scene.get('mvm_demo_in_tick',0); back=turn.inverted(); S=[]
+    def degrees(d): return -math.degrees(math.asin(max(-1,min(1,d.z)))),math.degrees(math.atan2(d.y,d.x))
+    for f,_ in shots: M=at(f); S.append((t0+f-1,tuple(M.translation/U),degrees((back@-(M.to_3x3().col[2])).normalized())))
+    got,off,wrong=line_up(S,[(b['packet_tick'],tuple(position(b['origin'])/U),b['angles'][:2]) for b in B]); out=[]
+    for (f,_),i in zip(shots,got):
+        if i is None: out.append(None); continue
+        a,y=[math.radians(x) for x in B[i]['angles'][:2]]; out.append(dict(frame=f,dir=(turn@Vector((math.cos(a)*math.cos(y),math.cos(a)*math.sin(y),-math.sin(a)))).normalized(),**{'from':position(B[i]['origin'])}))
+    scene['ticks_ahead']=off; scene['shots_paired']=wrong or f'{sum(i is not None for i in got)} of {len(got)}'
+    if wrong: print("ONE WARNING shots and bullets can't be paired:",wrong,'- each shot goes to the middle of the picture instead')
+    return out,off
 def add(file,Q,S,local,extras=None,W=None,X=None):
     """Bullet hits (Q) and scorch marks (S) for an imported clip. extras: JSON from the demo with every bullet and grenade; without it bullets go
     where the picture's middle points and there are no scorch marks. Returns {frame: (eye, direction, where it landed or None)}."""
     from blender_take import source_position,SOURCE_TO_BLENDER
     from hits import aim
     scene=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); bpy.context.window.scene=scene; d=json.load(open(file)); E=json.load(open(extras)) if extras else {}; files=Files(os.path.join(str(local['cache']),'impacts'),local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'); at=camera_path(scene); t=time.time()
-    skip={o.name for n in('First person in the map','Effects','Viewmodel') for c in [bpy.data.collections.get(n)] if c for o in c.all_objects}; found,off=match(scene,d['shots'],E,source_position,SOURCE_TO_BLENDER) if E else ([None]*len(d['shots']),20); B=[]
+    skip={o.name for n in('First person in the map','Effects','Viewmodel') for c in [bpy.data.collections.get(n)] if c for o in c.all_objects}; found,off=match(scene,d['shots'],E,source_position,SOURCE_TO_BLENDER) if E else ([None]*len(d['shots']),1); B=[]
     for (f,_),b in zip(d['shots'],found):
         M=at(f); B.append(b or dict(frame=f,dir=-(M.to_3x3().col[2]).normalized(),**{'from':M.translation.copy()}))
     print('ONE bullets from the demo',sum(b is not None for b in found),'of',len(B),'picture is',off,'ticks ahead')

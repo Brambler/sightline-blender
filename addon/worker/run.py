@@ -184,6 +184,9 @@ def main(argv):
         else:
             f = receipt["frames"]
             message = f"{f['done']} of {f['wanted']} frames of {version.name} are done"
+        if read_json(root / "base" / "info.json").get("unpaired"):
+            message += (". The shots couldn't be matched to the demo's bullets for certain, so bullet marks are where "
+                        "the player aimed")
         job.finish("done", message, version=version.name, result=receipt)
         return 0
     except Cancelled:

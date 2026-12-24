@@ -56,7 +56,8 @@ def import_shot(render_dir, local, job, base, shot, scratch):
             "--max-texture", base["texture_size"]]
     tool = local.get("map_data_tool")
     if tool and Path(tool).is_file():
-        args += ["--map-data-tool", tool]
+        # The light CS2 stored in the map: without it a room lit by it alone comes out nearly black.
+        args += ["--map-data-tool", tool, "--baked-lighting"]
     with importer(Path(local["sourcemvm"])) as mvm:
         said = mvm.export_progress
 
@@ -81,9 +82,9 @@ def import_shot(render_dir, local, job, base, shot, scratch):
 def imported(render_dir, local, job, base, shot, scratch):
     """`import_shot`, or what it left when the last try stopped after it. The import is most of the wait."""
     if pov.wanted(shot):    # nothing is left behind: its smoke is in files beside it, and the recording is still there
-        return pov.import_shot(shot, local, job, base, scratch, importer)
+        return pov.import_shot(render_dir, shot, local, job, base, scratch, importer)
     kept = render_dir / ".imported"
-    made = digest(json.dumps(base, sort_keys=True), *(sha256(f) for f in sorted((render_dir / "shot").iterdir())),
+    made = digest(json.dumps(base, sort_keys=True), "stored light", *(sha256(f) for f in sorted((render_dir / "shot").iterdir())),
                   bpy.app.version_string)
     try:
         note = json.loads((kept / "facts.json").read_text(encoding="utf-8"))

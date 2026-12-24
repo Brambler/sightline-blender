@@ -34,6 +34,7 @@ The add-on sets the camera, light, look and quality after that. Everything this 
 **Never work out a frame's tick from its number. Read it from the recording** (`tick` in `scene.jsonl`, `demo_tick` in `frames.csv`).
 
 - The first recorded frame is not the tick that was asked for: it was between 5 ticks early and 50 ticks late.
+- **The tick a frame is named by isn't always the tick it shows.** In the two recordings Sightline made the names run 55 and 53 ticks ahead; in others about 1. Bullets, fires and smoke from the demo then sit that much too late, and the clip ends before its shot does. `pov/clock.py` lays the recorded view over Sightline's `camera.csv`, measures the number for each recording and puts the names right in the working copy. A recording that fits nowhere is refused. What starts the difference isn't known.
 - The first few frames stand still on one tick (3 frames at 64 fps, up to 9 at 256).
 - After that it runs evenly to the end, and ticks never go back.
 
@@ -51,7 +52,8 @@ All of these, or refuse it:
 - Every line has an entity with role `viewWeapon` and one with `viewArms`, unless the player is dead or holds nothing.
 - `camera.json` and `beauty/everything.mp4` exist.
 - `smoke-journal.json` is **not** made by the recording. SourceMVM's `BlenderSmokeDemo.exe` writes it from the demo (`journal.sh`). Without it there is no smoke or fire.
-- For bullet holes, blood and scorch marks: `tools/extras <demo copy> <first tick> <last tick> <out.json>`.
+- **A fire's first patch is missing from that journal**: where the bottle broke, with the tallest flames. `tools/extras` writes every patch with its first and last tick, and which fires came from an incendiary grenade (CS2 draws those with files of their own). `pov/fire.py` uses these; without them it falls back on the journal.
+- For fires, bullet holes, blood and scorch marks: `tools/extras <demo copy> <first tick> <last tick> <out.json>`.
 
 ## Names
 
@@ -80,3 +82,11 @@ Checked on the full AK clip on Nuke (255 frames), 24 December:
 ## Keep the raw recording until the scene is checked
 
 It is about 70 MB as MP4, and everything can be rebuilt from it without opening CS2. The smoke volumes are separate files (`scene-volumes`, returned in `folders`) and must stay with the scene.
+
+## Fire
+
+`pov/fire.py` draws a molotov from CS2's own particle files: three kinds of flame on every patch and between them, the edge, and the burst when the bottle breaks. Settings are under `fire`.
+
+- A look through a whole fire crosses hundreds of flames. Cycles draws black past `transparent_max_bounces`, so a scene with fire has 512.
+- The flames are hidden from shiny surfaces, as in CS2. Left visible there, a 1080p frame took 36 seconds instead of 13.
+- Not there yet: burn marks on the ground, and the teal rim of an incendiary fire is too weak.

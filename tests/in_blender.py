@@ -278,7 +278,43 @@ def short_rays():
     assert hits > 50, hits
 
 
+def recorded_ticks():
+    """A recording's frames are named ahead of what they show; pov/clock.py finds by how much and puts it right."""
+    sys.path.insert(0, str(HERE.parent / "addon" / "pov"))
+    import clock
+    d = OUT.parent / "clock"
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+
+    def write(speed):
+        yaw = lambda t: (170 + t * speed + 180) % 360 - 180
+        (d / "manifest.json").write_text('{"startTick":4}', encoding="utf-8")
+        (d / "frames.csv").write_text("demo_tick,camera_x,camera_y,camera_z,yaw\n" + "".join(
+            f"{t + 6},{t * speed * 2},0,64,{yaw(t)}\n" for t in range(4, 60)), encoding="utf-8")
+        (d / "scene.jsonl").write_text('{"format":1}\n' + "".join(
+            json.dumps({"tick": t + 6, "events": [{"eventTick": t + 6}]}) + "\n" for t in range(4, 60)), encoding="utf-8")
+        for name, off, first in (("camera", 0, 20), ("other", 500, 20), ("late", 0, 40)):
+            (d / f"{name}.csv").write_text("frame,tick,x,y,z,pitch,yaw,roll,fov\n" + "".join(
+                f"{t},{t}.0,{t * speed * 2 + off},0,64,0,{yaw(t)},0,90\n" for t in range(first, first + 25)), encoding="utf-8")
+
+    write(0)
+    assert clock.measure(d / "frames.csv", d / "camera.csv")[0] == 6, "someone standing still"
+    write(2)
+    assert clock.measure(d / "frames.csv", d / "camera.csv")[0] == 6
+    for name in ("other", "late"):
+        try:
+            clock.measure(d / "frames.csv", d / f"{name}.csv")
+        except ValueError:
+            continue
+        raise AssertionError(f"took a recording that doesn't fit: {name}")
+    clock.rename(d, 6)
+    rows = [json.loads(line) for line in (d / "scene.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[0] == {"format": 1} and rows[1] == {"tick": 4, "events": [{"eventTick": 4}]}, rows[:2]
+    assert clock.measure(d / "frames.csv", d / "camera.csv")[0] == 0
+
+
 def main():
+    recorded_ticks()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     files_of_every_kind()
     alike_materials()

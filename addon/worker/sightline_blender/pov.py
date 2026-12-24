@@ -43,7 +43,7 @@ def map_light(scene, keep):
     return bool(groups) and keep
 
 
-def import_shot(shot, local, job, base, scratch, importer):
+def import_shot(render_dir, shot, local, job, base, scratch, importer):
     """Returns the facts kept with the base scene."""
     take = Path(local.get("recording") or "")
     if not local.get("recording") or not (take / "scene.jsonl").is_file():
@@ -63,10 +63,14 @@ def import_shot(shot, local, job, base, scratch, importer):
             made = recording.import_recording(
                 take, dict(local, map_data_tool=tool), scratch / "pov", first, last + 1,
                 texture_size=base["texture_size"], tell=lambda message: job.step("map", message),
-                extras=str(extras) if extras.is_file() else None)
+                extras=str(extras) if extras.is_file() else None, poses=render_dir / "shot" / "camera.csv")
+    except ValueError as e:
+        if "the recording" in str(e):
+            raise Stop(f"This recording can't be used: {e}. Record the shot in CS2 again.") from e
+        raise
     finally:
         sys.path.remove(str(BUILDER))
     if made["frames"] != time["frames"]:
         raise Stop(f"The recording gave {made['frames']} frames and the shot has {time['frames']}.")
     print("POV scene:", json.dumps({k: v for k, v in made.items() if k != "folders"}))
-    return {k: made[k] for k in ("shots", "hits", "smokes", "fire") if k in made}
+    return {k: made[k] for k in ("shots", "unpaired", "hits", "smokes", "fire") if k in made}

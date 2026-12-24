@@ -1,5 +1,5 @@
 //! What the Blender scene needs from the demo besides the recording: every bullet between two ticks, and the grenades that left a mark up to 40 s
-//! before. extras <demo copy> <first tick> <last tick> <out.json>. No names or ids in it.
+//! before, and which grenade each fire came from. extras <demo copy> <first tick> <last tick> <out.json>. No names or ids in it.
 use awpy_proto::proto::*;use prost::Message;use serde_json::json;
 struct B<'a>{d:&'a[u8],p:usize}
 impl B<'_>{fn left(&self)->usize{self.d.len()*8-self.p}
@@ -16,4 +16,14 @@ fn main(){let a:Vec<String>=std::env::args().collect();let d=std::fs::read(&a[1]
     out.push(json!({"packet_tick":t,"tick":m.tick(),"pawn":m.player()&0x7fff,"origin":[o.x(),o.y(),o.z()],"angles":[g.x(),g.y(),g.z()],"punch":[u.x(),u.y(),u.z()],"seed":m.seed(),"inaccuracy":m.inaccuracy(),"spread":m.spread(),"recoil":m.recoil_index(),"item":m.item_def_index(),"mode":m.mode(),"attack":[x.attack_tick_count(),x.render_tick_count()],"frac":[x.attack_tick_frac(),x.render_tick_frac()]}))}}}
  let mut m=vec![];for e in awpy::Parser::from_file(std::path::Path::new(&a[1])).unwrap().events(None).unwrap(){let kind=match e.name.as_str(){"flashbang_detonate"=>"flash","hegrenade_detonate"=>"he",_=>continue};if e.tick<lo-40*64||e.tick>hi{continue}
   let k=|n:&str|e.keys.iter().find(|k|k.0==n).map(|k|format!("{:?}",k.1).trim_matches(|c:char|!c.is_ascii_digit()&&c!='-').parse::<f64>().unwrap()).unwrap();m.push(json!({"kind":kind,"tick":e.tick,"at":[k("x"),k("y"),k("z")]}))}
- let out:Vec<_>=out.into_iter().map(|b|json!({"packet_tick":b["packet_tick"],"origin":b["origin"],"angles":b["angles"],"item":b["item"],"spread":b["inaccuracy"]})).collect();println!("{} bullets, {} marks",out.len(),m.len());let _=kinds;std::fs::write(&a[4],serde_json::to_string(&json!({"bullets":out,"marks":m})).unwrap()).unwrap();}
+ // Every fire: which bottle it came from, as CS2 draws an incendiary grenade's with files of its own, and each patch with its first and last tick.
+ // The first patch is where the bottle broke; SourceMVM's journal leaves it out.
+ struct Fire{kind:i64,cells:std::collections::BTreeMap<usize,([f32;3],i32,i32)>}
+ let mut f=std::collections::BTreeMap::<(i32,u32),Fire>::new();let ps=awpy::Parser::from_file(std::path::Path::new(&a[1])).unwrap();
+ let tables=ps.parse_send_tables().unwrap();let only=std::collections::HashSet::from(["CInferno"]);
+ if let Some(s)=tables.get("CInferno"){let kind=s.resolve_field_key("m_nInfernoType");let key=|n:&str,i:usize|s.resolve_field_key(&format!("{n}.{i:04}")).or(s.resolve_field_key(&format!("{n}.{i}")));
+  let keys:Vec<_>=(0..64).map(|i|(key("m_bFireIsBurning",i),key("m_firePositions",i))).collect();
+  ps.run_to_end_filtered(&only,|c|{let t=c.tick();if (lo-640..=hi).contains(&t){for(_,e)in c.entities().iter(){if &*e.class_name=="CInferno"{let z=f.entry((e.index,e.serial)).or_insert(Fire{kind:e.get_i64(kind),cells:Default::default()});
+   for(i,(on,at))in keys.iter().enumerate(){if on.is_some()&&(e.get_bool(*on)||e.get_i64(*on)!=0){z.cells.entry(i).or_insert((e.get_vector3(*at),t,t)).2=t;}}}}}}).unwrap();}
+ let f:Vec<_>=f.into_iter().map(|((i,s),k)|json!({"entity":i,"serial":s,"incendiary":k.kind==1,"patches":k.cells.into_values().map(|(p,a,b)|json!({"at":p,"first":a,"last":b})).collect::<Vec<_>>()})).collect();
+ let out:Vec<_>=out.into_iter().map(|b|json!({"packet_tick":b["packet_tick"],"origin":b["origin"],"angles":b["angles"],"item":b["item"],"spread":b["inaccuracy"]})).collect();println!("{} bullets, {} marks, {} fires",out.len(),m.len(),f.len());let _=kinds;std::fs::write(&a[4],serde_json::to_string(&json!({"bullets":out,"marks":m,"fires":f})).unwrap()).unwrap();}
