@@ -6,3 +6,4 @@ assert not s.sequence_editor or not len(s.sequence_editor.strips_all),'the scene
 for x in [x for x in D.scenes if x!=s]: print('INFO removed scene',x.name); D.scenes.remove(x)
 D.orphans_purge(do_local_ids=True,do_linked_ids=True,do_recursive=True); gone=sorted(a-names()); print('INFO gone',len(gone),gone[:12])
 z=open(f,'rb').read(4)!=b'BLEN'; bpy.context.preferences.filepaths.save_version=0; bpy.ops.wm.save_as_mainfile(filepath=f,compress=z,relative_remap=False); print('INFO saved, compressed',z)
+import os; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import userpaths; print('INFO user folder names wiped',userpaths.wipe(f))   # last: saving writes them anew

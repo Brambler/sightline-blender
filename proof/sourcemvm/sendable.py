@@ -11,4 +11,6 @@ q=[i for i in D.images if i.source=='SEQUENCE']; print('INFO sequences',[(os.pat
 S=[(x.name,q.type,os.path.basename(getattr(q,'filepath','') or getattr(getattr(q,'sound',None),'filepath','') or getattr(q,'directory',''))) for x in D.scenes if x.sequence_editor for q in x.sequence_editor.strips_all]; print('INFO strips in every scene',S)
 root=os.path.normcase(os.path.dirname(os.path.abspath(f)))+os.sep; W={os.path.normcase(os.path.abspath(bpy.path.abspath(i.library_weak_reference.filepath))) for i in D.user_map() if i.library_weak_reference}; A=bpy.utils.blend_paths(absolute=True); P=[p for p in A if os.path.normcase(os.path.abspath(p)) not in W]; print('INFO notes of where something was first copied from, never opened',len(A)-len(P),'linked libraries',len(D.libraries)); out=[p for p in P if not os.path.normcase(os.path.abspath(p)).startswith(root)]; gone=[p for p in P if '<' not in p and not os.path.exists(p)]
 print('INFO outside files',len(P),'outside',len(out),[os.path.basename(p)[-24:] for p in out[:5]],'missing',len(gone),[os.path.basename(p) for p in gone[:3]])
-if len(D.scenes)!=1 or S or out: print('INFO Error: NOT fit to send')
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import userpaths; u=userpaths.found(f); print('INFO user folder names',u)
+lim=r.use_simplify and c.texture_limit_render!='OFF'; lim and print("INFO Blender's texture limit is on; it shrinks the map's stored light. Use fit.py")
+if len(D.scenes)!=1 or S or out or u or lim: print('INFO Error: NOT fit to send')
