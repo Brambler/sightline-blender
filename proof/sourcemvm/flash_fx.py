@@ -20,6 +20,7 @@ def add(shots,muzzle,view,files,Q,ALL,new,fps,slow=1.):
     for num,(f0,kind) in enumerate(shots):
         F_={**ALL,**ALL['guns'].get(kind,{})}; E_=effect(kind,files); L=[f for f in F.choice(E_,files.read,R,('smoke','fakelight','_empty.'),kind in F_['always']) if files.read(f).get('m_Renderers')]; B=[F.Burst(files.read(f),[0,0,0],[1,0,0],[1,0,0],R,{0:F.along([1,0,0])},True,F_['first_pistol' if '_pist' in E_ else 'first']) for f in L]
         for b,g in zip(B,L):
+            b.near='primarybeam' in g   # the short yellow streak at the muzzle itself
             if not any('Trails' in r['_class'] for r in files.read(g).get('m_Renderers') or []):   # flames cling to the muzzle
                 b.flame=True
                 for p in b.parts: p['v']=[x*F_['drift'] for x in p['v']]; p[F.LIFE]=max(p[F.LIFE],F_['steady']+dt if F_['steady'] else 0)   # CS2's flame stands for four frames, then drops at once
@@ -33,10 +34,11 @@ def add(shots,muzzle,view,files,Q,ALL,new,fps,slow=1.):
             if m is None: break
             S=[]; late=F_['steady'] and (f-f0+.5)*dt>F_['steady']; dim,small=(F_['late'],F_['late_size']) if late else (1.,1.)
             for b in B:
+                if b.near and F_['near'] and f==f0: continue   # CS2 shows it from the second frame on
                 for s in b.shapes(F_['glow']):
                     if s['bloom'] and not F_['glow']: continue   # drawn as one soft glow below
                     e_=getattr(b,'flame',False); s=dict(s,blood=False,power=s['power']*F_['strength']*(k_['strength'] if e_ else 1),a=s['a']*(dim if e_ else 1),c=tuple(x*y for x,y in zip(s['c'],k_['tint'] if e_ else F_['tint'])),r=s['r']*F_['size']*(small*k_['size'] if e_ else 1),frame=s['frame']*(F_['play'] if e_ else 1),small=0.,big=s['big'] or 9e9)
-                    z,pw=F_['streak'] if s['kind']=='trail' and 'steam' in str(s['tex']) else (1.,1.); s['r']*=z; s['power']*=pw; w_=F_['streak_pale']; long=s['kind']=='trail' and 'steam' in str(s['tex']); s['c']=tuple(1-(1-x)*.55 if z!=1. else x for x in s['c'])   # pale side streaks
+                    z,pw=(F_['near'] or F_['streak'] if b.near else F_['streak']) if s['kind']=='trail' and 'steam' in str(s['tex']) else (1.,1.); s['r']*=z; s['power']*=pw; w_=.22 if b.near and F_['near'] else F_['streak_pale']; long=s['kind']=='trail' and 'steam' in str(s['tex']); s['c']=tuple(1-(1-x)*.55 if z!=1. else x for x in s['c'])   # pale side streaks
                     if long and w_: s['ends']=[(tuple(1-(1-x)*(1-w_) for x in c_),a_) for c_,a_ in s['ends']]
                     for k in('x','tail'):
                         if k in s: v=m@impacts.Vector([a*U*F_['size']*z*(small*k_['size'] if e_ else 1) for a in s[k]]); s[k]=[a/U for a in v]
