@@ -1,6 +1,6 @@
 """Gun layer only, any take, quick. -- <out> <samples> <percent> <first> <last> [step=n] [custom=name]"""
 import bpy,sys,os
-h=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=[h,os.path.join(h,'src/Python/blender')]
+h=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=[h,os.path.join(os.environ.get('SOURCEMVM',h),'src/Python/blender')]
 from blender_take_preview import enable_optix
 a=sys.argv[sys.argv.index('--')+1:]; out=a[0]; n,pc,f0,f1=map(int,a[1:5]); step=next((int(x[5:]) for x in a if x.startswith('step=')),1); os.makedirs(out,exist_ok=True); enable_optix()
 main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); s=bpy.data.scenes['First-person models']; print('INFO',main.frame_end,[o.name for o in s.objects if o.type=='MESH'],round(s.camera.data.angle,5),s.camera.data.shift_x)

@@ -2,7 +2,7 @@
 match.py <take> <first video frame of blend frame 1> <gun dir> <first> <last> [name:from:to ...]"""
 import cv2,glob,sys,os,numpy as np
 from concurrent.futures import ThreadPoolExecutor
-t,k0,d,a,b=sys.argv[1],int(sys.argv[2]),sys.argv[3],int(sys.argv[4]),int(sys.argv[5]); v=cv2.VideoCapture(glob.glob(f'capture-{t}/*/beauty/everything.mp4')[0]); [v.read() for _ in range(k0+a-1)]
+t,k0,d,a,b=sys.argv[1],int(sys.argv[2]),sys.argv[3],int(sys.argv[4]),int(sys.argv[5]); v=cv2.VideoCapture(glob.glob(f'{os.environ["SOURCEMVM"]}/takes/capture-{t}/*/beauty/everything.mp4')[0]); [v.read() for _ in range(k0+a-1)]
 C=[cv2.cvtColor(cv2.resize(v.read()[1],(960,540),interpolation=cv2.INTER_AREA),cv2.COLOR_BGR2GRAY) for _ in range(a,b+1)]
 def e(i): b=cv2.GaussianBlur(i,(5,5),0); return np.log1p(cv2.magnitude(cv2.Sobel(b,cv2.CV_32F,1,0),cv2.Sobel(b,cv2.CV_32F,0,1))).astype('f4')
 def one(f):

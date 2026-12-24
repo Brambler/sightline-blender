@@ -1,6 +1,6 @@
 """Render frames as one animation so the scene stays loaded. -- <out> <samples> <percent> <first> <last>"""
 import bpy,sys,os,time
-h=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=[h,os.path.join(h,'src/Python/blender')]
+h=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=[h,os.path.join(os.environ.get('SOURCEMVM',h),'src/Python/blender')]
 from blender_take_preview import enable_optix
 import steady_cam
 a=sys.argv[sys.argv.index('--')+1:]; out,n,pc,first,last=a[0],*map(int,a[1:6]); os.makedirs(out,exist_ok=True); 'oldcam' in a and steady_cam.fix(); enable_optix()

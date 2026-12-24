@@ -1,12 +1,13 @@
 # The 3D gun with SourceMVM
 
-The scripts behind the 3D gun results in [docs/findings.md](../../docs/findings.md), as they were run. They expect a work folder with `scripts/watch.py` and, in `smvm/`, these files, a SourceMVM build in `src/` (commit `75cbf8d` plus `sourcemvm.patch`), takes in `capture-<take>/`, and scratch folders `bl/` and `fx/`.
+The scripts behind the 3D gun results in [docs/findings.md](../../docs/findings.md), as they were run. They expect a work folder with `scripts/watch.py` and, in `smvm/`, these files, and scratch folders `bl/` and `fx/`. `SOURCEMVM` points at a folder with the build in `src/` (commit `75cbf8d` plus `sourcemvm.patch`), recordings in `takes/capture-<take>/`, repaired copies in `takes/fixed-<take>/` and the importer's `cache/`.
 
 | Step | Script |
 |---|---|
 | Find moments worth recording (reloads, weapon switches) | `clips/` |
 | Start CS2 through Sightline, record takes | `launcher-main.rs`, `record2.py` |
 | Put every bone reading in the frame it belongs to | `fix_viewmodel2.py` |
+| Read smoke and fire from a demo copy | `journal.sh` |
 | Import into Blender | `import.sh` |
 | Work out the light around the gun | `cams.py`, `skyvis.py` (on the importer's cached map), `pano.py`, `steady_light.py` |
 | Render the map without the gun | `run_worlds.py` (uses `world.sh`, `bl_world.py`) |

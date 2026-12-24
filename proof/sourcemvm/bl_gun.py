@@ -1,6 +1,6 @@
 """Only the gun layer, graded as in the finished picture, without the map highlight lights that shine through walls. -- <out> <samples> <percent> <first> <last> [keep]"""
 import bpy,sys,os,time
-h=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=[h,os.path.join(h,'src/Python/blender')]
+h=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=[h,os.path.join(os.environ.get('SOURCEMVM',h),'src/Python/blender')]
 from blender_take_preview import enable_optix
 import steady_cam
 a=sys.argv[sys.argv.index('--')+1:]; out=a[0]; n,pc,first,last=map(int,a[1:5]); os.makedirs(out,exist_ok=True); 'oldcam' in a and steady_cam.fix(); enable_optix()

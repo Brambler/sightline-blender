@@ -46,7 +46,7 @@ A second Nuke clip recorded with it off, in another thread, fits at -2.00 ticks 
 - **Gun position over the whole take**, after both fixes: within 1.6 px of CS2's own gun in all 255 frames (960 px wide), firing included, wobbling 1.1 px at most from one frame to the next (`steady_match.py`).
 - **Importer stops on Nuke's water** (a 3-value colour for a 4-value input). `sourcemvm.patch`.
 - **Slow shader bundle.** The build spent over 13 minutes on SourceMVM's own fog and sky shaders without finishing; the patch leaves them out. It also retargets two small .NET tools.
-- **Not in the import as run:** smoke, muzzle flash and blood. SourceMVM documents options for smoke and effects; not tried.
+- **Not in the import as run:** smoke, muzzle flash and blood. Smoke needs [one more file from the demo](#smoke-and-fire-come-from-the-demo).
 
 ### Reloads, a second gun and other guns (24 December)
 
@@ -85,5 +85,19 @@ The importer renders the gun in a scene of its own with no map in it. Indoors no
 3. `steady_light.py` lights the gun with those pictures and the traced sun. Where the cut-down map has a hole in it, it uses the room's average colour.
 
 The result is close to CS2 indoors and out. Indoors it is a little browner and the highlights on the gloves are weaker.
+
+### What we'd do again, and what we wouldn't (24 December)
+
+- **Check motion, not stills.** The jitter, the one-frame-late hands and the colour jumps were all invisible in single frames. `match.py` measures every frame against CS2's own picture; run it on every new take.
+- **Compare with CS2's outline first, then look at light.** An outline that is off by a constant scale means the wrong field of view; off for a few frames means a late reading.
+- **Render the map once and the gun separately.** The map takes 3-5 s a frame and the gun about 1-3 s, so a new gun or a lighting fix doesn't need the map again.
+- **Memory decides how much runs at once.** A 960x540 map layer grows to 7 GB indoors and over 8 GB outdoors, a gun layer to 4 GB. Two outdoor map renders don't fit in 32 GB beside anything else.
+- **Don't change a take while an import reads it.** Replacing `scene.jsonl` during an import cost a full import.
+- **Test ray tracing through the map on bounding boxes first.** Blender's own scene-wide ray test hadn't finished after 280 s on Nuke's 8,600 objects; checking boxes first took under a minute for all three takes.
+- **Keep the recordings.** They are about 70 MB each and everything else can be rebuilt from them without starting CS2.
+
+### Smoke and fire come from the demo
+
+The demo itself holds the shape of every smoke, tick by tick, and every burning molotov cell. SourceMVM's `BlenderSmokeDemo.exe` reads them (`journal.sh`, 8 s for three clips), and the importer turns a `smoke-journal.json` in the take folder into volumes and flames. No extra recording is needed. Its launcher does this step itself, which is why our own launches didn't have it.
 
 **Safety:** the hook replaces HLAE's DLL, reads game memory directly and can break with any CS2 update. CS2 was started through Sightline's `Cs2CommandLine` (`-insecure`), not SourceMVM's launcher, whose `build.bat` force-closes CS2 and HLAE. Bug reports are only sent on request, and a source build has no address to send them to. `scene.jsonl` holds player names and SteamIDs.

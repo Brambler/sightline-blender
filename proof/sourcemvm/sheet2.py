@@ -1,7 +1,7 @@
 """CS2 beside the 3D gun, same moments. sheet2.py <take> <dir> <in tick> <out.png> <frame...>"""
-import cv2,sys,glob,csv,numpy as np
-t,d,i0,out=sys.argv[1],sys.argv[2],int(sys.argv[3]),sys.argv[4]; C=[int(r['demo_tick']) for r in csv.DictReader(open(glob.glob(f'smvm/fixed-{t}/*/frames.csv')[0]))]; k0=next(i for i,x in enumerate(C) if x>=i0)
-v=cv2.VideoCapture(glob.glob(f'smvm/fixed-{t}/*/beauty/everything.mp4')[0]); V=[]
+import os,cv2,sys,glob,csv,numpy as np
+t,d,i0,out=sys.argv[1],sys.argv[2],int(sys.argv[3]),sys.argv[4]; C=[int(r['demo_tick']) for r in csv.DictReader(open(glob.glob(f'{os.environ['SOURCEMVM']}/takes/fixed-{t}/*/frames.csv')[0]))]; k0=next(i for i,x in enumerate(C) if x>=i0)
+v=cv2.VideoCapture(glob.glob(f'{os.environ['SOURCEMVM']}/takes/fixed-{t}/*/beauty/everything.mp4')[0]); V=[]
 while True:
     ok,x=v.read()
     if not ok: break

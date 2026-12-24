@@ -1,7 +1,7 @@
 """What surrounds the gun: a small all-round picture of the map from the gun's place, every <step> frames. -- <out dir> <step>"""
 import bpy,sys,os,math,time
 from mathutils import Euler
-h=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=[h,os.path.join(h,'src/Python/blender')]
+h=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=[h,os.path.join(os.environ.get('SOURCEMVM',h),'src/Python/blender')]
 from blender_take_preview import enable_optix
 a=sys.argv[sys.argv.index('--')+1:]; out,step=a[0],int(a[1]); os.makedirs(out,exist_ok=True); enable_optix(); s=next(x for x in bpy.data.scenes if 'mvm_demo_in_tick' in x); N=s.frame_end; old=s.camera
 c=bpy.data.cameras.new('around'); c.type='PANO'; (c if hasattr(c,'panorama_type') else c.cycles).panorama_type='EQUIRECTANGULAR'; c.clip_start=.01; c.clip_end=2000; o=bpy.data.objects.new('around',c); s.collection.objects.link(o); o.rotation_euler=Euler((math.pi/2,0,-math.pi/2)); r=s.render
