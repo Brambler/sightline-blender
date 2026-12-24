@@ -30,6 +30,7 @@ def add(file,space,F,G_,Z):
     def new(name,data):
         o=bpy.data.objects.new(name,data); col.objects.link(o); o.parent=space; o.rotation_mode='QUATERNION'; return o
     for num,(f0,kind) in enumerate(d['shots']):
+        POWER=[p*(F['silenced'] if 'silencer' in kind or kind=='mp5sd' else 1) for p in F['power']]
         FR=[f for f in range(f0,f0+len(POWER)) if f<=N and d['muzzle'][f-1] and (f==f0 or not any(s==f for s,_ in d['shots']))]
         for f in range(f0+1,f0+len(POWER)):   # a new shot takes over from the last
             if f not in FR: FR=[x for x in FR if x<f]; break
@@ -43,7 +44,7 @@ def add(file,space,F,G_,Z):
             lo.location=p+fw*.03; lo.keyframe_insert('location',frame=f)
         for o in(*O,lo): key(o,'hide_render',[False]*len(FR),f0,True)
         key(lo,(ld,'energy'),[G_['on']*G_['watts']*POWER[f-f0] for f in FR],f0,0.)
-        if Z['on']:
+        if Z['on'] and not any(k in kind for k in Z['none']):
             c=new(f'Casing {num}',cases.get(kind) or cases.setdefault(kind,casing(kind,Z))); ax=Vector((R.uniform(-1,1),R.uniform(-1,1),R.uniform(-.4,.4))).normalized(); base=Euler((R.uniform(-.2,.2),math.pi/2,R.uniform(-.2,.2))).to_quaternion(); G=[f for f in range(f0+Z['delay'],f0+Z['delay']+len(PATH)) if f<=N]
             for i,f in enumerate(G):
                 C,k=view(f); z=Z['distance']+Z['drift']*i; x,y=PATH[i]; asp=main.render.resolution_y/main.render.resolution_x; c.location=C@Vector(((2*x-1)*k*z,(1-2*y)*k*asp*z,-z)); c.rotation_quaternion=C.to_quaternion()@Quaternion(ax,Z["spin"]*i)@base; c.keyframe_insert('location',frame=f); c.keyframe_insert('rotation_quaternion',frame=f)
