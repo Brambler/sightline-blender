@@ -1,8 +1,9 @@
 """Sun shadows from what moves and what the map's light bake left out (players, weapons, cables, unbaked props) on the baked map.
 SourceMVM has its own for Blender's other renderer, through a node Cycles does not have. Here every sunlit spot looks towards the sun
-with a Raycast node (Blender 5.1 or newer) and loses its baked sunlight when the first thing it meets is marked as casting."""
-import bpy
-MARK='casts_sun'; LABEL='Baked direct sunlight'
+with a Raycast node (Blender 5.1 or newer) and loses its baked sunlight when the first thing it meets is marked as casting. Fences and gratings
+are cards with a picture of the wire: there the ray also asks where on the card it struck, and the picture says wire or hole."""
+import bpy,numpy as np
+MARK='casts_sun'; WHERE='sun_uv'; LABEL='Baked direct sunlight'
 def cutout(m):
     """Leaves, fences: see-through by a picture's alpha. The ray would meet the whole card, so they are left out."""
     for n in (m.node_tree.nodes if m and m.node_tree else []):
@@ -15,18 +16,35 @@ def cutout(m):
                 if f.bl_idname=='ShaderNodeTexImage': return True
                 if f not in seen: seen.add(f); todo+=[x for i in f.inputs for x in i.links]
     return False
-def mark(objects):
-    done=skipped=0; seen=set(); K={}
+def picture(m,names):
+    """The picture whose alpha cuts out a fence, grating or railing (names), laid on by the mesh's own UV map; else None."""
+    if not any(k in m.name.lower() for k in names): return None
+    todo=[l for n in m.node_tree.nodes if n.bl_idname=='ShaderNodeBsdfPrincipled' for l in n.inputs['Alpha'].links]+[l for n in m.node_tree.nodes if n.bl_idname=='ShaderNodeMixShader' and any(k.from_node.bl_idname=='ShaderNodeBsdfTransparent' for i in n.inputs[1:] for k in i.links) for l in n.inputs[0].links]; seen=set()
+    while todo:
+        l=todo.pop(0); n=l.from_node
+        if n.bl_idname=='ShaderNodeTexImage' and l.from_socket.name=='Alpha' and n.image: return n.image if not n.inputs['Vector'].is_linked or n.inputs['Vector'].links[0].from_node.bl_idname in('ShaderNodeUVMap','ShaderNodeTexCoord') else None
+        if n not in seen: seen.add(n); todo+=[x for i in n.inputs for x in i.links]
+def mark(objects,names=()):
+    """Every face gets 1 (casts), 0 (doesn't) or 2 and up: the number of the picture that cuts it out. Returns (meshes, left out, pictures)."""
+    done=skipped=0; seen=set(); K={}; P=[]; V={}
+    def value(m):
+        if not cutout(m): return 1.
+        i=picture(m,names) if m and names else None
+        if i is None: return 0.
+        if i not in P: P.append(i)
+        return 2.+P.index(i)
     for o in objects:
         me=o.data
         if me.name in seen: continue
-        seen.add(me.name); ok=[not K.setdefault(m,cutout(m)) for m in me.materials] or [True]
+        seen.add(me.name); ok=[K[m] if m in K else K.setdefault(m,value(m)) for m in me.materials] or [1.]
         if not any(ok): skipped+=1; continue
         a=me.attributes.get(MARK) or me.attributes.new(MARK,'FLOAT','FACE')
-        if all(ok): a.data.foreach_set('value',[1.]*len(me.polygons))
+        if len(set(ok))==1: a.data.foreach_set('value',[ok[0]]*len(me.polygons))
         else: x=[0]*len(me.polygons); me.polygons.foreach_get('material_index',x); a.data.foreach_set('value',[float(ok[min(i,len(ok)-1)]) for i in x])
+        if max(ok)>1 and me.uv_layers:
+            u=np.zeros(len(me.loops)*2,'f'); (next((l for l in me.uv_layers if l.active_render),None) or me.uv_layers[0]).data.foreach_get('uv',u); w=me.attributes.get(WHERE) or me.attributes.new(WHERE,'FLOAT_VECTOR','CORNER'); w.data.foreach_set('vector',np.c_[u.reshape(-1,2),np.zeros(len(me.loops))].astype('f').ravel())
         done+=1
-    return done,skipped
+    return done,skipped,P
 def casters(scene,Q):
     C=lambda n:[o for c in scene.collection.children_recursive if c.name==n for o in c.all_objects if o.type=='MESH']
     from blender_take_lightmaps import FACE_MASK
@@ -45,7 +63,7 @@ def edge(tree,lo,hi):
     v=next((n for n in tree.nodes if n.label=='Baked sunlight visibility'),None)
     if v is None: return
     out=[l.to_socket for l in v.outputs[0].links]; m=tree.nodes.new('ShaderNodeMapRange'); m.interpolation_type='SMOOTHSTEP'; m.label='Rough sunlight'; m.location=(v.location.x+60,v.location.y-170); m.inputs[1].default_value=lo; m.inputs[2].default_value=hi; tree.links.new(v.outputs[0],m.inputs[0]); [tree.links.new(m.outputs[0],s) for s in out]
-def wire(tree,towards,reach,lift):
+def wire(tree,towards,reach,lift,pictures=()):
     """Multiply the baked sunlight by what the ray says. Ray inputs must be linked: an unlinked direction means the surface's normal."""
     d=next((n for n in tree.nodes if n.label==LABEL),None)
     if d is None or not d.inputs['Scale'].is_linked or tree.get(MARK): return False
@@ -53,15 +71,23 @@ def wire(tree,towards,reach,lift):
     g=N('ShaderNodeNewGeometry'); up=N('ShaderNodeVectorMath'); up.operation='SCALE'; up.inputs['Scale'].default_value=lift; L(g.outputs['True Normal'],up.inputs[0])
     at=N('ShaderNodeVectorMath'); at.operation='ADD'; L(g.outputs['Position'],at.inputs[0]); L(up.outputs[0],at.inputs[1])
     to=N('ShaderNodeCombineXYZ'); [setattr(to.inputs[i],'default_value',v) for i,v in enumerate(towards)]
-    r=N('ShaderNodeRaycast'); r.label='Sun shadows'; r.inputs['Length'].default_value=reach; L(at.outputs[0],r.inputs['Position']); L(to.outputs[0],r.inputs['Direction']); r.sample_attribute_items.new('FLOAT',MARK); [setattr(i,'default_value',MARK) for i in r.inputs if i.type=='STRING']
-    a=r.outputs[MARK]; b=N('ShaderNodeMath'); b.operation='MULTIPLY'; L(r.outputs['Is Hit'],b.inputs[0]); L(a,b.inputs[1])
+    r=N('ShaderNodeRaycast'); r.label='Sun shadows'; r.inputs['Length'].default_value=reach; L(at.outputs[0],r.inputs['Position']); L(to.outputs[0],r.inputs['Direction']); r.sample_attribute_items.new('FLOAT',MARK); pictures and r.sample_attribute_items.new('VECTOR',WHERE); [setattr(i,'default_value',i.name) for i in r.inputs if i.type=='STRING']
+    a=r.outputs[MARK]; E=[]
+    if pictures:   # 1 for a solid face; for a cut-out one what its own picture says
+        def two(op,p,q,c=None):
+            n=N('ShaderNodeMath'); n.operation=op; E.append(n); L(p,n.inputs[0]); L(q,n.inputs[1]) if hasattr(q,'links') else setattr(n.inputs[1],'default_value',q); c is None or setattr(n.inputs[2],'default_value',c); return n.outputs[0]
+        t=two('COMPARE',a,1.,.25)
+        for k,p in enumerate(pictures): z=N('ShaderNodeTexImage'); z.image=p; z.label='Cut-out for the sun'; E.append(z); L(r.outputs[WHERE],z.inputs['Vector']); t=two('ADD',t,two('MULTIPLY',two('COMPARE',a,2.+k,.25),z.outputs['Alpha']))
+        a=t
+    b=N('ShaderNodeMath'); b.operation='MULTIPLY'; L(r.outputs['Is Hit'],b.inputs[0]); L(a,b.inputs[1])
     i=N('ShaderNodeMath'); i.operation='SUBTRACT'; i.use_clamp=True; i.inputs[0].default_value=1; L(b.outputs[0],i.inputs[1])
     m=N('ShaderNodeMath'); m.operation='MULTIPLY'; m.label='Sun past players and props'; L(was,m.inputs[0]); L(i.outputs[0],m.inputs[1]); L(m.outputs[0],d.inputs['Scale']); tree[MARK]=True
     for k,n in enumerate((g,up,at,to,r,b,i,m)): n.location=(x-1500+k*170,y-900)
+    for k,n in enumerate(E): n.location=(x-1500+k*170,y-1250)
     return True
 def apply(scene,Q):
     T=[t for t in bpy.data.node_groups if t.bl_idname=='ShaderNodeTree' and any(n.label==LABEL for n in t.nodes)]
     if not T: print('LIGHT sun shadows: no baked sunlight here'); return 0
     if not hasattr(bpy.types,'ShaderNodeRaycast'): print('LIGHT sun shadows need Blender 5.1 or newer; left out'); return 0
     n=next(n for n in T[0].nodes if n.label=='Angle to authored sunlight'); towards=tuple(n.inputs[1].default_value)
-    d,s=mark(casters(scene,Q)); w=sum(wire(t,towards,Q['reach'],Q['lift']) for t in T); Q['world'] and [edge(t,*Q['edge']) for t in T]; print('LIGHT sun shadows: meshes',d,'see-through left out',s,'groups',w); return d
+    d,s,P=mark(casters(scene,Q),Q.get('cutouts',())); w=sum(wire(t,towards,Q['reach'],Q['lift'],P) for t in T); Q['world'] and [edge(t,*Q['edge']) for t in T]; print('LIGHT sun shadows: meshes',d,'see-through left out',s,'groups',w,'fence and grating pictures',len(P)); return d

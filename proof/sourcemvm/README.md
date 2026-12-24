@@ -19,6 +19,7 @@ The scripts behind the 3D gun results in [docs/findings.md](../../docs/findings.
 | Lay every frame of a burst under CS2's | `strip.py`, `starts.py` |
 | Find the way other players' bullets passed, from the recording's picture | `streaks.py` (run before the import, on the `extras` file) |
 | Check that every shot gets its own bullet | `line_up_test.py` |
+| Check that a fence's shadow is a mesh | `sun_shadows_test.py` (in Blender, 5 s) |
 | Get a scene ready for another computer | `onescene.py` (one scene, no user folder names: `userpaths.py`), `sendable.py` (refuses those names and a texture limit; `sendable_test.py`), `search.py` |
 | Test one effect in an empty scene beside CS2 | `flash_test.py`, `wall_test.py`, `boom_test.py` (`FXCACHE`: a folder for the game's effect files, never committed) |
 | Work out the light around the gun | `cams.py`, `skyvis.py` (on the importer's cached map), `pano.py`, `steady_light.py` |
