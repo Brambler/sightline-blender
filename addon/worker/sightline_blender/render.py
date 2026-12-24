@@ -11,13 +11,16 @@ import numpy as np
 from .files import Stop, read_json, sha256, write_json
 
 
-def use_gpu():
-    """The fastest device Cycles has here. Returns its name."""
+def use_gpu(preview=False):
+    """The device Cycles draws with here. Returns its name. On an NVIDIA card OptiX can lose thin, see-through things far away,
+    such as railings, which CUDA draws, so finished renders use CUDA unless the version's settings say otherwise."""
     scene = bpy.context.scene
     if scene.render.engine != "CYCLES":
         return eevee_card()
     prefs = bpy.context.preferences.addons["cycles"].preferences
-    for kind in ("OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"):
+    wish = scene.get("sightline_card", "auto")
+    nvidia = ("OPTIX", "CUDA") if wish == "optix" or (wish == "auto" and preview) else ("CUDA", "OPTIX")
+    for kind in (*nvidia, "HIP", "METAL", "ONEAPI"):
         try:
             prefs.compute_device_type = kind
         except TypeError:
@@ -63,8 +66,13 @@ def look_at(path, size):
         bpy.data.images.remove(image)
 
 
-def is_done(folder, frame, recipe):
-    """The frame's record, if the picture is there, whole and made by this recipe."""
+def other_way(a, b):
+    """One was drawn with CUDA and the other with OptiX: their fences differ, so a clip never mixes them."""
+    return {str(d).rpartition("(")[2] for d in (a, b)} == {"Cuda)", "Optix)"}
+
+
+def is_done(folder, frame, recipe, device=None):
+    """The frame's record, if the picture is there, whole and made by this recipe (and in `device`'s way)."""
     picture, record = folder / "frames" / f"{frame:06}.png", folder / "records" / f"{frame:06}.json"
     if not picture.is_file() or not record.is_file():
         return None
@@ -73,7 +81,7 @@ def is_done(folder, frame, recipe):
     except Stop:
         return None
     ok = r.get("recipe") == recipe and r.get("size") == picture.stat().st_size and r.get("sha256") == sha256(picture)
-    return r if ok else None
+    return r if ok and not (device and other_way(r.get("device"), device)) else None
 
 
 def order(frames, kills):
@@ -98,7 +106,7 @@ def render(folder, frames, kills, recipe, job, device):
     for note in [p.identifier for p in r.bl_rna.properties if p.identifier.startswith("use_stamp")]:
         setattr(r, note, False)
     size = (r.resolution_x * r.resolution_percentage // 100, r.resolution_y * r.resolution_percentage // 100)
-    done = {f: rec for f in frames if (rec := is_done(folder, f, recipe))}
+    done = {f: rec for f in frames if (rec := is_done(folder, f, recipe, device))}
     todo = [f for f in order(frames, kills) if f not in done]
     times = []
     job.step("render", f"Rendering {len(todo)} frames" if len(todo) == len(frames) else

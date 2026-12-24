@@ -609,6 +609,27 @@
           "help": "Cycles follows real light paths. Eevee is quicker and rougher."
         },
         {
+          "id": "card",
+          "label": "NVIDIA card",
+          "type": "choice",
+          "default": "auto",
+          "options": [
+            [
+              "auto",
+              "Quick for previews, careful for the finished render"
+            ],
+            [
+              "cuda",
+              "Careful (CUDA)"
+            ],
+            [
+              "optix",
+              "Quick (OptiX)"
+            ]
+          ],
+          "help": "The quick way is often faster but can lose thin things far away, such as railings. Other cards ignore this."
+        },
+        {
           "id": "samples",
           "label": "Samples",
           "type": "int",

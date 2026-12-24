@@ -11,6 +11,8 @@ import json
 import sys
 from pathlib import Path
 
+import bpy
+
 from .files import Stop
 
 BUILDER = Path(__file__).resolve().parents[2] / "pov"
@@ -18,6 +20,27 @@ BUILDER = Path(__file__).resolve().parents[2] / "pov"
 
 def wanted(shot):
     return shot["kind"] == "pov"
+
+
+def map_light(scene, keep):
+    """What CS2 stored of the map's light. With the map's own sun it is used as it is: it holds every bounce already, so nothing
+    may bounce it again. Under another sun it would be wrong, so it goes out and the new light does all of it.
+    True if the scene has any and it is kept."""
+    sys.path.insert(0, str(BUILDER))
+    try:
+        import stored_light
+    finally:
+        sys.path.remove(str(BUILDER))
+    stored_light.apply(scene, {"once": True, "sun_shine": True})    # nothing happens where the import did it
+    groups = [g for g in bpy.data.node_groups if g.name.startswith(stored_light.GROUPS)]
+    if not keep:
+        for g in groups:
+            for n in g.nodes:
+                if n.label == stored_light.LABEL:
+                    for link in list(n.inputs["Scale"].links):
+                        g.links.remove(link)
+                    n.inputs["Scale"].default_value = 0.0
+    return bool(groups) and keep
 
 
 def import_shot(shot, local, job, base, scratch, importer):

@@ -487,12 +487,12 @@ class Folder:
         shot = look.Shot(self.root / "shot")
         kills = [k["frame"] for k in shot.kills]
         every = list(range(1, shot.frames + 1))
-        device = render.use_gpu()
+        device = render.use_gpu(preview)
         if preview:
             return self.preview(folder, values, shot, kills, frames, state, device, job)
         wanted = frames or every
         records = render.render(folder, wanted, kills, state["frames_id"], job, device)
-        done = [r for f in every if (r := render.is_done(folder, f, state["frames_id"]))]
+        done = [r for f in every if (r := render.is_done(folder, f, state["frames_id"], device))]
         whole = len(done) == len(every)
         receipt = {"format": "sightline-render-receipt", "version": 1, "status": "done" if whole else "partial",
                    "made": now(), "name": read_json(folder / "version.json")["name"],

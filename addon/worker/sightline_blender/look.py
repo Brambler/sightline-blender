@@ -131,14 +131,19 @@ def apply(shot, settings):
     scene.frame_set(1)
     world(scene, shot, settings["world"])
     players(shot, settings["players"], settings["world"]["style"])
-    light(scene, settings["light"], settings["players"])
+    # The light CS2 stored in a POV scene's map holds only for the map's own sun and surfaces.
+    stored = False
+    if shot.doc["kind"] == "pov":
+        from . import pov
+        stored = pov.map_light(scene, settings["light"]["sun"] == "map" and settings["world"]["style"] == "game")
+    light(scene, settings["light"], settings["players"], stored)
     air(shot, settings["air"])
     from . import snow      # it uses this file's tools
     snow.apply(shot, settings["snow"], settings["finish"]["exposure"])
     effects(shot, settings["effects"])
     camera(scene, shot, settings["camera"])
     finish(scene, shot, settings["finish"])
-    quality(scene, shot, settings["quality"])
+    quality(scene, shot, settings["quality"], stored)
 
 
 # World
@@ -421,11 +426,13 @@ def windows(share, strength=1.0, tone=(1.0, 0.66, 0.36)):
         m.cycles.emission_sampling = "NONE"     # they are seen, and hardly light anything
 
 
-def light(scene, s, players):
+def light(scene, s, players, stored=False):
     lamps(scene, s["lamps"])
     windows(s["windows"], s["windows_strength"], s["windows_colour"])
     suns = [o for o in scene.objects if o.type == "LIGHT" and o.data.type == "SUN"]
-    own = next((o for o in suns if "Time of day" not in o.name), None)
+    # A POV scene has a second sun, which only adds the first one's shine to walls lit by the map's stored light.
+    shine = [o for o in suns if o.name.startswith("Sun shine")]
+    own = next((o for o in suns if "Time of day" not in o.name and o not in shine), None)
     for o in suns:
         if o.data.animation_data:
             for f in list(o.data.animation_data.drivers):
@@ -434,10 +441,16 @@ def light(scene, s, players):
         if "Time of day" in o.name:
             o.data.energy = 0.0
             o.hide_render = o.hide_viewport = True
+    if not stored:
+        for o in suns:      # nothing else lights these walls now
+            o.light_linking.receiver_collection = None
+        for o in shine:
+            o.hide_render = o.hide_viewport = True
     if s["sun"] == "map":
         if own:
-            own.data.energy = (own.data.energy or 4.0) * s["sun_strength"]
-            own.data.color = tuple(a * b for a, b in zip(own.data.color, warmed(s["warmth"])))
+            for o in [own, *shine]:
+                o.data.energy = (o.data.energy or 4.0) * s["sun_strength"]
+                o.data.color = tuple(a * b for a, b in zip(o.data.color, warmed(s["warmth"])))
             aim = own.matrix_world.to_3x3() @ Vector((0, 0, 1))
         else:
             aim = toward_sun(s["direction"], s["height"])
@@ -456,7 +469,8 @@ def light(scene, s, players):
             collection("Look").objects.link(sun)
             own = sun
     if own and s["sun"] != "off":
-        own.data.angle = math.radians(s["softness"])
+        for o in [own, *(shine if s["sun"] == "map" else ())]:
+            o.data.angle = math.radians(s["softness"])
     if players["show"] and players["light"] > 0:
         strength = own.data.energy if own and s["sun"] != "off" else 1.0
         lifelike.players(scene, {"toward": aim, "sun": {"strength": strength},
@@ -791,7 +805,7 @@ def grey(n, value):
     return c.outputs[0]
 
 
-def quality(scene, shot, s):
+def quality(scene, shot, s, stored=False):
     r = scene.render
     r.engine = "CYCLES" if s["engine"] == "cycles" else "BLENDER_EEVEE"
     # Video needs even sides.
@@ -803,8 +817,10 @@ def quality(scene, shot, s):
     r.film_transparent = False
     r.use_stamp = False
     c = scene.cycles
+    scene["sightline_card"] = s["card"]     # render.use_gpu reads it, also on another computer
     c.samples, c.max_bounces = s["samples"], s["bounces"]
-    c.diffuse_bounces = c.glossy_bounces = s["bounces"]
+    c.glossy_bounces = s["bounces"]
+    c.diffuse_bounces = 0 if stored else s["bounces"]     # the stored light holds them all
     c.transmission_bounces = max(4, s["bounces"])
     # Every cut-out leaf in front of the ground takes one; past the limit a ray comes back black, as black clumps of grass.
     c.transparent_max_bounces = 128

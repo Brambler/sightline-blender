@@ -6,7 +6,8 @@ DEFAULTS=dict(
  gun=dict(on=True,shrink=None,custom=None),                 # shrink: depth squeeze, None = from the two lenses
  # light. samples: the light CS2 stores through the map, for the gun, players and props; off = the ground below them. gun: its strength on the
  # gun. smooth: frames. bounces: 0, because the stored light already holds what the walls give back
- light=dict(gun_apart=False,samples=True,gun=1.,smooth=9,bounces=0),
+ # once: don't let walls lit by stored light light their neighbours again. sun_shine: the sun's shine on those walls (stored_light.py)
+ light=dict(gun_apart=False,samples=True,gun=1.,smooth=9,bounces=0,once=True,sun_shine=True),
  # shadows in the map's baked sunlight. reach: how far to look towards the sun, lift: gap above the surface, both in metres
  sun_shadows=dict(on=True,players=True,props=True,cables=True,world=True,edge=[.1,.45],reach=150.,lift=.01),
  # smoke. tint: how much of the team colour in the recording to keep; CS2's own picture shows none of it. density: times the importer's.
