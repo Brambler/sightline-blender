@@ -5,7 +5,7 @@ The scripts behind the 3D gun results in [docs/findings.md](../../docs/findings.
 | Step | Script |
 |---|---|
 | Find moments worth recording (reloads, weapon switches) | `clips/` |
-| Start CS2 through Sightline, record takes | `launcher-main.rs`, `record2.py` |
+| Start CS2 through Sightline, record takes ([how](../../docs/recording.md)) | `launcher-main.rs`, `record3.py` |
 | Put every bone reading in the frame it belongs to | `fix_viewmodel2.py` |
 | Read smoke and fire from a demo copy | `journal.sh` |
 | Read bullets and earlier grenades from a demo copy | `tools/extras` |
