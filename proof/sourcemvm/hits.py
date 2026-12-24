@@ -20,7 +20,8 @@ def mist(color):
     d=N('ShaderNodeBsdfDiffuse'); d.inputs[0].default_value=(*color,1); g=N('ShaderNodeBsdfTranslucent'); g.inputs[0].default_value=(*color,1); mx=N('ShaderNodeMixShader'); L(d.outputs[0],mx.inputs[1]); L(g.outputs[0],mx.inputs[2]); t=N('ShaderNodeBsdfTransparent'); x=N('ShaderNodeMixShader'); L(k.outputs[0],x.inputs[0]); L(t.outputs[0],x.inputs[1]); L(mx.outputs[0],x.inputs[2]); o=N('ShaderNodeOutputMaterial'); L(x.outputs[0],o.inputs['Surface']); return m
 def show(o,frames):
     for f,v in [(max(frames[0]-1,0),True),(frames[0],False),(frames[-1]+1,True)]: o.hide_render=v; o.keyframe_insert('hide_render',frame=f)
-def add(file,space,T,B):
+def add(file,space,T,B,landed=None):
+    """landed: {frame: (eye, direction, point or None)} from impacts.add."""
     from blender_take import scene_transform,source_position
     d=json.load(open(file)); main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); cam=main.camera; N=main.frame_end; R=random.Random(B['seed']); col=bpy.data.collections.new('Tracers and blood'); (main.collection.children.get('Effects') or main.collection).children.link(col); hit={x['frame']:x for x in d['hits']}
     tr=glow('Tracer',T['color'],T['strength']); red=mist(B['color']); drop=bpy.data.materials.new('Blood drop'); drop.use_nodes=True; b=next(x for x in drop.node_tree.nodes if x.bl_idname=='ShaderNodeBsdfPrincipled'); b.inputs['Base Color'].default_value=(*[c*.35 for c in B['color']],1); b.inputs['Roughness'].default_value=.25
@@ -29,8 +30,10 @@ def add(file,space,T,B):
     def new(n,data): o=bpy.data.objects.new(n,data); col.objects.link(o); o.rotation_mode='QUATERNION'; return o
     count=[0,0]
     for num,(f,_) in enumerate(d['shots']):
-        main.frame_set(f); eye,dr=aim(cam); h=hit.get(f)
+        main.frame_set(f); eye,dr=aim(cam); h=hit.get(f); real=(landed or {}).get(f)
+        if real: eye,dr=real[:2]
         if h: ang,end=victim(eye,dr,h['players'],source_position); end=end-dr*B['front']*U; print('ONE hit at',f,'%.1f degrees from the aim, %.1f m away'%(ang,(end-eye).length))
+        elif real and real[2]: end=real[2]
         else:
             ok,p,*_=main.ray_cast(bpy.context.evaluated_depsgraph_get(),eye+dr*1.5,dr); end=p if ok else eye+dr*60
         if T['on'] and d['muzzle'][f-1]:
@@ -38,7 +41,7 @@ def add(file,space,T,B):
             for x,(a,z,al) in zip(F,T['parts']):
                 o.location=st+v*a; o.rotation_quaternion=v.to_track_quat('Z','Y'); o.scale=(T['radius'],T['radius'],v.length*(z-a)); o.color=(al,al,al,1); [o.keyframe_insert(q,frame=x) for q in('location','rotation_quaternion','scale','color')]
             show(o,F); count[0]+=1
-        if h and B['on']:
+        if h and B['on'] and not (B['cs2'] and landed is not None):
             n=B['frames']; F=[x for x in range(f,f+n) if x<=N]; side=dr.cross(Vector((0,0,1))).normalized(); up=side.cross(dr); o=new(f'Blood mist {num}',cd); o.visible_shadow=False; turn=R.random()*6.28
             for x in F:
                 u=(x-f)/max(n-1,1); main.frame_set(x); r=B['size']*(.45+.55*min(1,(u*2.2))**.5); al=B['density']*(1 if u<.45 else (1-u)/.55); o.location=end+dr*(.10*u); o.rotation_quaternion=cam.matrix_world.to_quaternion()@Quaternion((0,0,1),turn); o.scale=(r,r,r); o.color=(al,al,al,1); [o.keyframe_insert(q,frame=x) for q in('location','rotation_quaternion','scale','color')]

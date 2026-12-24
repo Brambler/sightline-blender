@@ -8,7 +8,11 @@ The scripts behind the 3D gun results in [docs/findings.md](../../docs/findings.
 | Start CS2 through Sightline, record takes | `launcher-main.rs`, `record2.py` |
 | Put every bone reading in the frame it belongs to | `fix_viewmodel2.py` |
 | Read smoke and fire from a demo copy | `journal.sh` |
+| Read bullets and earlier grenades from a demo copy | `tools/extras` |
 | Import into Blender | `import.sh` |
+| Add gun, light and effects to an imported scene | `recording.py` with `settings.py`; effects in `shots.py`, `flash_fx.py`, `hits.py`, `impacts.py`, `explosion.py`, `sun_shadows.py` (particles: `fx_sim.py`) |
+| Try values on one loaded scene | `vary.py` |
+| Test one effect in an empty scene beside CS2 | `flash_test.py`, `wall_test.py`, `boom_test.py` (`FXCACHE`: a folder for the game's effect files, never committed) |
 | Work out the light around the gun | `cams.py`, `skyvis.py` (on the importer's cached map), `pano.py`, `steady_light.py` |
 | Render the map without the gun | `run_worlds.py` (uses `world.sh`, `bl_world.py`) |
 | Render the gun, optionally another one | `gun.sh` (uses `bl_gun.py`, `custom_gun.py`): `BLEND=mp9-baked bash gun.sh <out> 64 1 398 vis=mp9 around custom=parts_mp9` |

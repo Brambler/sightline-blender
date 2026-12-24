@@ -109,20 +109,39 @@ Checked on single frames of the AK and MP9 clips, beside CS2's own picture.
 - **One scene works.** `one_scene.py` hangs the gun and hands from the world camera, squeezed in depth by the ratio of the two lenses (1.73 for a 60 degree gun lens in a 90 degree view). Every point stays on its pixel, and the map's light, smoke and fog reach the gun. Blender leaves the gun's own camera stale after the move, so its places are kept in `one_scene.VIEW`.
 - **Smoke** comes from `smoke-journal.json`: both clouds sit where CS2 has them. The recording holds a team colour per cloud (orange-brown or blue) that CS2's picture hardly shows. `settings.py` drops it by default (`smoke.tint`).
 - **Shots.** The take lists every shot, and the muzzle per frame. In CS2 at 64 fps the flash starts on the shot's frame, is brightest 1-3 frames later and gone after 5; the casing shows from frame 2 and leaves the picture after about 5 more; the tracer lasts one frame, starts close to the gun and is as thin at both ends in the picture; blood grows for about 10 frames.
-- **Where a bullet landed is not recorded.** A hit goes to the player nearest the aim, a miss to the middle of the picture. Spread and recoil are left out: two of the five hits in the AK clip were 8-10 degrees off the middle.
+- **Where a bullet landed is not in the recording.** Without an `extras` file a hit goes to the player nearest the aim, and a miss to the middle of the picture. With it, the demo's own bullets are used (see below).
 - **Settings.** Every effect has a switch and values in `settings.py`; a JSON file changes only what it names, and unknown names are refused.
 
 - **Light on the gun, players and props.** CS2 stores light samples through the map (94 boxes on Nuke) and lights moving things from them. SourceMVM's importer has code for this, but newer maps write one number as text (`"2"`, quotes included), so it dropped every box without a word and used the ground below: a nearly black or blue gun indoors. `sourcemvm.patch` fixes the reader. `probe_light.py` does the same for a scene that is already imported (33-63 s, no new import); `recording.py` calls it. With the samples the gun, gloves and sleeve match CS2's colours in three indoor frames and one outdoor frame. Bounces from the walls stay off: the samples hold them already, and the importer drops walls the player never sees.
 - **Map materials.** `map_fixes.py` puts back what the importer leaves out: tint masks (dark sign panels, container trim), a second texture layer (the radiation signs, which are not projected decals as first written here) and the moving masks of the cooling-tower steam, which the importer drew as plain haze.
 - **Smoke shading.** The importer lets the cloud glow by itself, which hides the sun's shading. Four times the density, white smoke and less glow (`smoke` in `settings.py`) give CS2's blue-grey folds.
 
+### Impacts, blood, scorch marks, blasts and flashes from the game's own files
+
+The recording doesn't say where a bullet landed, but the demo does: every bullet is a message with its start and direction. `tools/extras` reads them, and the grenades that left a mark up to 40 seconds earlier, from a **copy** of the demo. No names or ids go into its file. `recording.finish(..., extras=file)` does the rest.
+
+- **`fx_sim.py`** plays the small particle files of CS2 itself (emitters, forces, fades, colour ramps), so sizes, counts and timing come from the game. **`impacts.py`** turns them into cards in Blender: sparks, dust, chips and bullet holes by the surface that was hit, scorch marks under old grenades, blood in the air, and stains on the wall behind.
+- **`flash_fx.py`** plays each gun's own muzzle flash; a gun it doesn't know is looked up in its model. Every shot picks its flames and side streaks anew, as CS2 does, so single shots never match but a row of them does. The AK is matched shot by shot (four bright frames, then a sharp drop, and a wide soft glow); the MP9 and Glock were compared on a few shots each; other guns are only known to find their effect.
+- **`explosion.py`** draws an HE blast: dark smoke with fire in its cracks.
+- **`sun_shadows.py`**: the thin lines on Nuke's ground are **shadows of cables overhead**, not rails as first written here. The importer took sun shadows from the baked light only, which is too coarse for them. Now the map's own meshes block the sun, and the bake is only a rough guide.
+
+Traps:
+
+- Many effect pictures keep their shape in their **brightness**, not in alpha (`RGBALPHA` in the file). Read as alpha, a blast is a black square.
+- Blender draws only **one** of several see-through cards at the same depth. Give each layer its own.
+- Layers marked "only in the bloom pass" are blurred widely by CS2. Drawn sharp they are far too strong; one soft round glow stands in for them.
+- The importer spreads the smoke's cells outwards. With thick smoke that rim turns solid, so `smoke.edge` cuts it back.
+- CS2's flash light hardly fades along the gun. Blender's own falloff lit the ground and left the gun dark.
+
 ### Not right yet
 
-- Scorch marks and the rail lines on the ground are missing.
-- Indoors some doors and pipes are too blue and too matte. The light samples didn't change that; cause unknown.
-- The cloud's side inside a doorway should be much darker, and the cloud is about a fifth too tall.
-- Sparks where a bullet lands are missing, and CS2 varies the flash's shape per shot (a ball, or a star with long rays).
-- Molotov fire is imported but never in view in the three clips, so it has not been compared with CS2.
+- The container on Nuke is a little more orange than CS2's. The colour is the map's own number; cause unknown.
+- The cloud's side inside a doorway should be much darker.
+- An HE blast's first bright flash is weaker than CS2's, and its tall streaks are missing.
+- Molotovs: the fire is imported, but was never in view in the three clips, and the burn mark on the ground is missing.
+- Indoor surfaces look a little too matte, and the teal doors slightly too strong.
+- Blood: how far it flies and how wide it spreads are estimates.
+- Two bad gun frames: MP9 234 and Glock 62.
 
 ### Working faster, and sharing the PC
 

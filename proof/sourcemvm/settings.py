@@ -7,22 +7,33 @@ DEFAULTS=dict(
  # light. samples: the light CS2 stores through the map, for the gun, players and props; off = the ground below them. gun: its strength on the
  # gun. smooth: frames. bounces: 0, because the stored light already holds what the walls give back
  light=dict(samples=True,gun=1.,smooth=9,bounces=0),
+ # shadows in the map's baked sunlight. reach: how far to look towards the sun, lift: gap above the surface, both in metres
+ sun_shadows=dict(on=True,players=True,props=True,cables=True,world=True,edge=[.1,.45],reach=150.,lift=.01),
  # smoke. tint: how much of the team colour in the recording to keep; CS2's own picture shows none of it. density: times the importer's.
  # white: how much sun it passes on. sky, fill: the light it gives off by itself, at its top and everywhere, in `color`; more of it hides the sun's shading
- smoke=dict(on=True,tint=0.,density=4.,white=.95,sky=.4,fill=0.,color=[.88,1.,1.15],bright=1.), fire=dict(on=True),
- flash=dict(on=True,silenced=.2,strength=2.8,size=.085,power=[.55,1,1,.8,.3,.12],grow=[.6,1,1.15,1.1,.9,.8],cards=[[0,1.],[.75,.7],[1.5,.45]],seed=4),
- flash_light=dict(on=True,watts=14.,color=[1,.5,.18],radius=.02),
+ smoke=dict(on=True,wisps=False,edge=[.05,.35],tint=0.,density=4.,white=.95,sky=.6,fill=0.,color=[.88,1.,1.15],bright=1.15), fire=dict(on=True),
+ # cs2: the gun's own effect from the game, a new pick of flames and streaks each shot; its strength, size, wide halo and how long to follow it. simple: one round flame, set by the second line
+ flash=dict(on=True,cs2=dict(on=True,strength=.75,size=.9,drift=.3,glow=.05,steady=0.,late=1.,late_size=1.,tint=[1.,1.,1.],first=.75,first_pistol=.35,smoke_light=.35,streak=[.6,2.4],haze=0.,haze_size=8.,haze_color=[1.,.45,.25],haze_vary=[.5,1.2],seconds=.12,seed=4,always=['ak47'],
+  guns=dict(ak47=dict(size=.8,drift=.08,glow=0.,steady=.062,late=.3,late_size=.6,tint=[1.,1.12,.75],haze=.35))),   # what was matched to CS2 for one gun; steady: seconds its flame stands before it drops
+  silenced=.2,strength=2.8,size=.085,power=[.55,1,1,.8,.3,.12],grow=[.6,1,1.15,1.1,.9,.8],cards=[[0,1.],[.75,.7],[1.5,.45]],seed=4),
+ flash_light=dict(on=True,watts=180.,color=[1,.36,.14],radius=.02,fade='Constant',gun_only=True,ahead=-.05,above=.1),
  casing=dict(on=True,none=['revolver'],delay=2,distance=.46,drift=.02,spin=.55,path=[[.800,.667],[.840,.550],[.877,.430],[.925,.325],[.975,.230],[1.03,.140],[1.09,.06]],color=[.42,.27,.09],
    sizes=dict(ak47=[.039,.0057,.0043],mp9=[.019,.0050,.0049],glock=[.019,.0050,.0049],ssg08=[.051,.0060,.0044]),default=[.045,.0048,.0034]),   # length, radius, neck radius in metres
  tracer=dict(on=True,color=[1,.86,.6],strength=2.2,radius=.0065,taper=.12,parts=[[.08,.99,.8],[.5,1,.15]]),   # parts: from, to (share of the way), opacity, per frame. taper keeps the near end as thin in the picture as the far one
- blood=dict(on=True,color=[.27,.003,.005],front=17,size=.50,density=1.9,frames=14,drops=22,drop_size=.018,drop_frames=30,seed=7),
+ # bullet hits from CS2's own particle files. sparks: brightness; glow: how much of the wide halo CS2 only draws for its bloom; layers: how many see-through cards may overlap; seconds: how long to follow each hit
+ impacts=dict(on=True,particles=True,holes=True,hole_size=1.,sparks=1.,glow=.2,chip_size=1.2,dust=.5,seconds=1.5,layers=64,seed=5),
+ explosion=dict(on=True,fire=1.,glow=.2,seconds=3.,seed=2),   # a grenade's blast: how bright its fire is, its wide halo
+ scorch=dict(on=True,strength=1.,seed=3),
+ blood=dict(on=True,cs2=True,brightness=6.,cloud_size=1.6,cloud_time=1.5,wall=2,floor=1,size_on_wall=1.,spread=.07,reach=11.,   # cs2: the game's own effect and splatter; False: the simple one, set by what follows
+  color=[.27,.003,.005],front=17,size=.50,density=1.9,frames=14,drops=22,drop_size=.018,drop_frames=30,seed=7),
  render=dict(samples=32,percent=50,denoise=True,textures=0))   # textures: largest side in pixels, 0 = as imported
 def merge(d=None):
-    s=copy.deepcopy(DEFAULTS)
-    for k,v in (d or {}).items():
-        if k not in s: raise ValueError(f'unknown setting "{k}"; known: {", ".join(s)}')
-        bad=set(v)-set(s[k])
-        if bad: raise ValueError(f'unknown value(s) {sorted(bad)} in "{k}"; known: {", ".join(s[k])}')
-        s[k].update(v)
-    return s
+    """The defaults with d's values over them, however deep. A name that isn't a setting is an error."""
+    def over(a,b,where):
+        for k,v in b.items():
+            if k not in a and where not in('casing.sizes.','flash.cs2.guns.'): raise ValueError(f'unknown setting {where}{k}')
+            if isinstance(a.get(k),dict) and isinstance(v,dict): over(a[k],v,where+k+'.')
+            else: a[k]=v
+        return a
+    return over(copy.deepcopy(DEFAULTS),d or {},'')
 def load(file=None): return merge(json.load(open(file,encoding='utf8')) if file else None)

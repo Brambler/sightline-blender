@@ -21,12 +21,16 @@ def shots_of(take,first,last,out):
             if e['kind']=='player_hurt' and e['weapon'] not in('inferno','hegrenade'): H.append((f,e['attacker'])); P[f]=[x['world'][:3] for x in r['entities'] if x['role']=='player']
     best=max(fit,key=lambda u:(fit[u][1]/sum(fit[u]),fit[u][1]),default=None); me=best if best is not None and fit[best][1]/sum(fit[best])>.8 else None
     S=[s[:2] for s in S if me is not None and s[2]==me]; F={s[0] for s in S}; H=[dict(frame=f,players=P[f]) for f,u in H if u==me and f in F]; json.dump(dict(shots=S,hits=H,muzzle=M),open(str(out),'w')); return S,H
-def finish(q,shot_file,local):
-    """`local`: game (.../game/csgo), cache, source2viewer. Returns what was built."""
+def finish(q,shot_file,local,extras=None):
+    """`local`: game (.../game/csgo), cache, source2viewer. `extras`: the demo's bullets and grenades (JSON). Returns what was built."""
     main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); FP=bpy.data.scenes['First-person models']
     if any(q['map'].values()):
         import map_fixes; bpy.context.window.scene=main; G=str(local['game']); M_=main.get('mvm_map_asset','')
         map_fixes.apply(q['map'],os.path.join(str(local['cache']),'map-fixes'),str(local['source2viewer']),G+'/pak01_dir.vpk',[x for x in [G+'/maps/'+os.path.splitext(M_)[0]+'.vpk'] if os.path.exists(x)])
+    lamps=bpy.data.collections.get('Stationary light highlights'); n=0   # the importer's lamps for shine only; Cycles ignores the way it says so, and they lit walls and smoke as well
+    for o in (lamps.all_objects if lamps else []): o.visible_diffuse=o.visible_volume_scatter=o.visible_transmission=False; n+=1
+    print('LIGHT lamps kept to highlights',n)
+    if q['sun_shadows']['on']: import sun_shadows; sun_shadows.apply(main,q['sun_shadows'])
     if q['gun']['on']:
         if q['gun']['custom']:
             import custom_gun; cg=q['gun']['custom']; custom_gun.DESIGNS[cg](next(o for o in FP.objects if o.type=='MESH' and o.name.startswith('weapon') and custom_gun.ON.get(cg,'') in o.name))
@@ -34,14 +38,18 @@ def finish(q,shot_file,local):
         if not probe_light.steady(q['light']['smooth'],q['light']['gun']): steady_light.fix(q['light']['smooth'],q['light']['gun'])
         one_scene.join(q['gun']['shrink'])
         if shot_file:
-            import shots; SH=shots.add(shot_file,bpy.data.objects['Gun space'],q['flash'],q['flash_light'],q['casing'])
-            import hits; hits.add(shot_file,bpy.data.objects['Gun space'],q['tracer'],q['blood'])
+            import shots; SH=shots.add(shot_file,bpy.data.objects['Gun space'],q['flash'],q['flash_light'],q['casing'],local,q['impacts'])
+            import hits,impacts; landed=impacts.add(shot_file,q['impacts'],q['scorch'],local,extras,q['blood'],q['explosion']); hits.add(shot_file,bpy.data.objects['Gun space'],q['tracer'],q['blood'],landed)
     E_=main.collection.children.get('Effects')
     for c in (E_.children_recursive if E_ else []):
         print('ONE effects',c.name,len(c.all_objects)); n=c.name.lower()
         for k in('smoke','fire'):
             if k in n and not q[k]['on']: c.hide_render=True
+        if n.startswith('explosion_child_smoke') and not q['smoke']['wisps']: c.hide_render=True   # loose streaks CS2 doesn't show above the cloud
     for m in {x for o in (E_.all_objects if E_ else []) if 'mvm_smoke_color' in o for x in o.data.materials if x}:
+        w=next((n for n in m.node_tree.nodes if n.bl_idname=='ShaderNodeMath' and n.operation=='POWER' and abs(n.inputs[1].default_value-1.85)<1e-4),None)
+        if w and q['smoke']['edge']:   # the importer feathers CS2's cells outwards; thick smoke would make that rim solid
+            T=m.node_tree; to=[l.to_socket for l in w.outputs[0].links]; e=T.nodes.new('ShaderNodeMapRange'); e.interpolation_type='SMOOTHSTEP'; e.label='Smoke edge'; e.location=(w.location.x+60,w.location.y-160); e.inputs[1].default_value,e.inputs[2].default_value=q['smoke']['edge']; T.links.new(w.outputs[0],e.inputs[0]); [T.links.new(e.outputs[0],t) for t in to]
         for n in m.node_tree.nodes:
             d={'Smoke density':'density','Skylight':'sky','Ambient fill':'fill'}.get(n.label) if n.bl_idname=='ShaderNodeValue' else None
             if d: n.outputs[0].default_value*=q['smoke'][d]
@@ -63,7 +71,7 @@ def finish(q,shot_file,local):
     nx=bg.outputs['Image'].links[0].to_node; t.links.new((bg if nx.bl_idname=='CompositorNodeAlphaOver' else nx).outputs['Image'],next(x for x in t.nodes if x.bl_idname=='NodeGroupOutput').inputs['Image']); t.nodes.remove(fg)
     B=lambda n:next((len(c.all_objects) for c in (E_.children_recursive if E_ else []) if c.name.startswith(n)),0); d=json.load(open(shot_file)) if shot_file else dict(shots=[],hits=[])
     return dict(scene=main.name,frames=main.frame_end,fps=main.render.fps,shots=len(d['shots']),hits=len(d['hits']),smokes=B('Recorded smoke'),fire=B('Recorded fire'))
-def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_size=1024,tell=None,map_file=None):
+def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_size=1024,tell=None,map_file=None,extras=None):
     """`take`: a SourceMVM recording folder, only read. `local` as in finish(), plus sourcemvm (its folder with src/) and map_data_tool.
     `map_file`: another map or a small .blend instead of the recorded map; a .blend gets no map lighting."""
     import runpy,shutil; q=settings.merge(options); src=os.path.join(str(local['sourcemvm']),'src','Python','blender'); src in sys.path or sys.path.insert(0,src); fixed=os.path.join(str(scratch),'take'); os.makedirs(fixed)
@@ -78,4 +86,4 @@ def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_si
     if tell: mvm.export_progress=lambda m:(said(m),tell(m))
     try: mvm.main([str(a) for a in('--take',fixed,'--output',os.path.join(str(scratch),'scene.blend'),'--gameinfo',os.path.join(str(local['game']),'gameinfo.gi'),'--vrf',local['source2viewer'],'--cache',local['cache'],'--in-tick',in_tick,'--out-tick',out_tick,'--engine','cycles','--max-texture',texture_size,*(('--map',map_file) if map_file else ()),*(('--full-map',) if str(map_file).endswith('.blend') else ('--map-data-tool',local['map_data_tool'],'--baked-lighting','--keep-map-fragments','--visible-area')))])
     finally: mvm.export_progress=said
-    r=finish(q,shot_file,local); v=os.path.join(str(scratch),'scene-volumes'); r['folders']=[v] if os.path.isdir(v) else []; return r
+    r=finish(q,shot_file,local,extras); v=os.path.join(str(scratch),'scene-volumes'); r['folders']=[v] if os.path.isdir(v) else []; return r
