@@ -1,0 +1,32 @@
+# Never commit Valve assets, demos, or anything made from them
+*.dem
+*.vpk
+*.v*_c
+*.gltf
+*.glb
+*.bin
+*.blend
+*.blend[0-9]*
+*.exr
+*.mov
+*.avi
+*.mp4
+*.wav
+*.png
+*.jpg
+*.npz
+*.npy
+*.tga
+*.cam
+# Demo data and Sightline files (names, SteamIDs, paths)
+*.sltimeline
+*.slbodies
+*.sightline
+*.campath.xml
+job.json
+batch.json
+scene.jsonl
+# Work folders and builds
+/work/
+target/
+__pycache__/
