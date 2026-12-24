@@ -809,7 +809,7 @@ def quality(scene, shot, s):
     # Every cut-out leaf in front of the ground takes one; past the limit a ray comes back black, as black clumps of grass.
     c.transparent_max_bounces = 128
     c.volume_bounces = 0
-    # Even haze in 9.6 s a frame instead of 17.4, and it looks the same. Lumpy smoke hasn't been compared: it keeps the slow way.
+    # Even haze in 9.6 s a frame instead of 17.4, and it looks the same. Thick smoke turns flat and brighter with it, so that keeps the slow way.
     smoky = shot.doc["kind"] == "pov" or any(e["kind"] == "smoke" for e in shot.doc["effects"])
     c.volume_biased = not smoky
     c.use_adaptive_sampling, c.adaptive_threshold = True, 0.02

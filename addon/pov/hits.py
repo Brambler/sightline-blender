@@ -20,7 +20,33 @@ def mist(color):
     d=N('ShaderNodeBsdfDiffuse'); d.inputs[0].default_value=(*color,1); g=N('ShaderNodeBsdfTranslucent'); g.inputs[0].default_value=(*color,1); mx=N('ShaderNodeMixShader'); L(d.outputs[0],mx.inputs[1]); L(g.outputs[0],mx.inputs[2]); t=N('ShaderNodeBsdfTransparent'); x=N('ShaderNodeMixShader'); L(k.outputs[0],x.inputs[0]); L(t.outputs[0],x.inputs[1]); L(mx.outputs[0],x.inputs[2]); o=N('ShaderNodeOutputMaterial'); L(x.outputs[0],o.inputs['Surface']); return m
 def show(o,frames):
     for f,v in [(max(frames[0]-1,0),True),(frames[0],False),(frames[-1]+1,True)]: o.hide_render=v; o.keyframe_insert('hide_render',frame=f)
-def add(file,space,T,B,landed=None):
+def others(bullets,T,main,mesh,new,off,seed=9):
+    """The other players' tracers. The demo has where each shot started, its direction and how far it may miss, but not where it went, so the miss is
+    drawn at random. CS2 shows other players a little late (T['late'] frames), and the line runs on by T['others_step'] metres in each frame."""
+    from blender_take import source_position,SOURCE_TO_BLENDER
+    R=random.Random(seed); t0=main.get('mvm_demo_in_tick',0); n=0
+    mine={o.name for k in('First person in the map','Gun','Effects','Viewmodel') for c in [bpy.data.collections.get(k)] if c for o in c.all_objects}
+    def end(o,d):
+        dg=bpy.context.evaluated_depsgraph_get(); q=o
+        for _ in range(12):   # through our own gun, hands and effects
+            ok,p,_n,_i,ob,_m=main.ray_cast(dg,q,d)
+            if not ok: return o+d*60
+            if ob.name not in mine: return p
+            q=p+d*.02
+        return o+d*60
+    for i,b in enumerate(bullets):
+        f=b['packet_tick']+off-t0+1; a,y=[math.radians(x) for x in b['angles'][:2]]; m,w=R.random()*b.get('spread',.01),R.random()*math.tau
+        if f<1 or f+T['late']>main.frame_end: continue
+        main.frame_set(f); o=source_position(b['origin']); eye=main.camera.matrix_world.translation
+        if (o-eye).length<40*U: continue   # the watched player's own
+        d=(SOURCE_TO_BLENDER.to_3x3()@Vector((math.cos(a)*math.cos(y),math.cos(a)*math.sin(y),-math.sin(a)))).normalized(); s=d.cross(Vector((0,0,1))).normalized(); d=(d+s*m*math.cos(w)+s.cross(d)*m*math.sin(w)).normalized()
+        st=o+d*30*U-Vector((0,0,6*U)); v=end(o+d*30*U,d)-st; k_=T['others_step']/max(v.length,.01); G=[(f+T['late']+j,(max(0,j*k_-.03),min(1,(j+1)*k_),T['others_strength'])) for j in range(min(6,math.ceil(1/k_))) if f+T['late']+j<=main.frame_end]; h=new(f'Tracer of others {i}',mesh); h.visible_shadow=False
+        if not G: continue
+        for x,(u0,u1,al) in G:
+            h.location=st+v*u0; h.rotation_quaternion=v.to_track_quat('Z','Y'); h.scale=(T['others_radius'],T['others_radius'],v.length*(u1-u0)); h.color=(al,al,al,1); [h.keyframe_insert(k,frame=x) for k in('location','rotation_quaternion','scale','color')]
+        show(h,[x for x,_ in G]); n+=1
+    print('ONE tracers of others',n)
+def add(file,space,T,B,landed=None,extras=None):
     """landed: {frame: (eye, direction, point or None)} from impacts.add."""
     from blender_take import scene_transform,source_position
     d=json.load(open(file)); main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); cam=main.camera; N=main.frame_end; R=random.Random(B['seed']); col=bpy.data.collections.new('Tracers and blood'); (main.collection.children.get('Effects') or main.collection).children.link(col); hit={x['frame']:x for x in d['hits']}
@@ -51,4 +77,8 @@ def add(file,space,T,B,landed=None):
                 for x in G: t=(x-f)/main.render.fps; vt=v+Vector((0,0,-9.8*t)); o.location=end+v*t+Vector((0,0,-4.9*t*t)); o.rotation_quaternion=vt.to_track_quat('Z','Y'); o.scale=(s*.7,s*.7,s*1.8); [o.keyframe_insert(q,frame=x) for q in('location','rotation_quaternion','scale')]
                 if G: show(o,G)
             count[1]+=1
+    if T['on'] and T['others'] and extras:
+        rod=me.copy(); rod.name='Tracer of others'
+        for v in rod.vertices: r_=math.hypot(v.co.x,v.co.y); v.co.x/=r_; v.co.y/=r_
+        others(json.load(open(extras)).get('bullets',[]),T,main,rod,new,T['ticks_ahead'])
     print('ONE tracers',count[0],'blood',count[1])

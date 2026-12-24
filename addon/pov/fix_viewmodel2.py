@@ -2,7 +2,7 @@
 The arms and the gun's moving parts are often read before the game has updated them, so a reading is either this frame's or
 exactly the last frame's. The arms' root bone (fixed to the model's origin) and the trigger (fixed to the gun) show which.
 Each reading goes back to its own frame; a frame nobody read is filled from its two neighbours. Stowed guns are dropped."""
-import json,sys,numpy as np
+import copy,json,sys,numpy as np
 inv=np.linalg.inv
 def rot(q):
     x,y,z,w=np.array(q)/np.linalg.norm(q); return np.array([[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],[2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],[2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
@@ -55,7 +55,15 @@ if __name__=='__main__':
     for o in O:
         for a in o['assets']: A[a['id']]=a
         o['entities']=[e for e in o['entities'] if not(e['role']=='viewAttachment' and '/weapon' in A[e['asset']]['model'])]
-        S.append([next(e for e in o['entities'] if e['role']==r) for r in('viewArms','viewWeapon')])
+        S.append([next((e for e in o['entities'] if e['role']==r),None) for r in('viewArms','viewWeapon')])
+    # CS2 can show no gun, or no hands, for a moment: just after a jump in the demo, or while a gun is changed. Such a frame borrows them from the nearest whole one, for what follows only: they are never written.
+    whole=[i for i in range(n) if all(S[i])]; lent=[i for i in range(n) if not all(S[i])]
+    if not whole: raise RuntimeError('The recording shows no gun in any frame.')
+    for i in lent:
+        k=min(whole,key=lambda k:abs(k-i)); a,g=(copy.deepcopy(e) for e in S[k]); D=M(S[i][0]['world'])@inv(M(a['world'])) if S[i][0] else np.eye(4)
+        for e in(a,g): e['world']=put(e['world'],D@M(e['world'])); e['bones']=[put(b,D@M(b)) for b in e['bones']]
+        S[i]=[a,g]
+    if lent: print(len(lent),'frames without a gun or hands, the first and last:',lent[0],lent[-1])
     G=[M(g['bones'][0]) for _,g in S]; W=[M(a['world']) for a,_ in S]; Wg=[M(g['world']) for _,g in S]; every=[True]*n
     late,bad=old(Wg,[M(a['bones'][0]) for a,_ in S],every); names=A[S[0][0]['asset']]['bones']
     pose=np.array([[(inv(M(a['bones'][0]))@np.r_[a['bones'][names.index(b)][:3],1])[:3] for b in('hand_L','hand_R','finger_index_1_L','finger_index_1_R','arm_lower_L')] for a,_ in S]); was=late; late,vague=settle(Wg,[M(a['bones'][0]) for a,_ in S],pose); print(vague,'frames with a still view;',int((late!=was).sum()),'settled as one frame old by the hands'' own movement')
