@@ -1,0 +1,6 @@
+#!/bin/bash
+# quick.sh <take> <in tick> <out tick> <name> <shots json>   The clip on a plain ground instead of the map: gun, players, smoke and camera, little memory.
+TAG=$1; IN=$2; OUT=$3; N=$4; J=$5; cd "$(dirname "$0")/.."; W=$(cygpath -m "$PWD"); M=$(cygpath -m "$SOURCEMVM"); G="C:/Program Files (x86)/Steam/steamapps/common/Counter-Strike Global Offensive/game/csgo"; T=$(ls -d "$M"/takes/fixed-$TAG/Blender_*); BL="$(cygpath -m "$LOCALAPPDATA/Microsoft/WindowsApps/blender-launcher.exe")"
+python -u scripts/watch.py 3 2 120 -- "$BL" --background --factory-startup --python "$W/smvm/logrun.py" -- "$W/smvm/standin.log" "$W/smvm/standin.py" "$W/smvm/$J" "$W/smvm/bl/standin-$N.blend" || { tail -5 smvm/standin.log; exit 1; }
+python -u scripts/watch.py ${CAP:-6} 2 1500 -- "$BL" --background --factory-startup --python "$W/smvm/logrun.py" -- "$W/smvm/import-$N.log" "$M/src/Python/blender/blender_take.py" --take "$T" --map "$W/smvm/bl/standin-$N.blend" --output "$W/smvm/bl/$N.blend" --gameinfo "$G/gameinfo.gi" --vrf "$(cygpath -m "$LOCALAPPDATA")/Sightline/tools/vrf-cli-21.2/Source2Viewer-CLI.exe" --cache "$M/cache" --in-tick $IN --out-tick $OUT --engine cycles --max-texture 1024 --full-map
+R=$?; grep "SourceMVM:\|LOGRUN\|Error" "smvm/import-$N.log" | tail -30 | cut -c1-250; exit $R

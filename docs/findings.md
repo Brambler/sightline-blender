@@ -101,3 +101,25 @@ The result is close to CS2 indoors and out. Indoors it is a little browner and t
 The demo itself holds the shape of every smoke, tick by tick, and every burning molotov cell. SourceMVM's `BlenderSmokeDemo.exe` reads them (`journal.sh`, 8 s for three clips), and the importer turns a `smoke-journal.json` in the take folder into volumes and flames. No extra recording is needed. Its launcher does this step itself, which is why our own launches didn't have it.
 
 **Safety:** the hook replaces HLAE's DLL, reads game memory directly and can break with any CS2 update. CS2 was started through Sightline's `Cs2CommandLine` (`-insecure`), not SourceMVM's launcher, whose `build.bat` force-closes CS2 and HLAE. Bug reports are only sent on request, and a source build has no address to send them to. `scene.jsonl` holds player names and SteamIDs.
+
+## Gun, map and effects in one scene (24 December)
+
+Tested on two frames of the AK clip, beside CS2's own picture. The clip has not been rendered in motion yet.
+
+- **One scene works.** `one_scene.py` hangs the gun and hands from the world camera, squeezed in depth by the ratio of the two lenses (1.73 for a 60 degree gun lens in a 90 degree view). Every point stays on its pixel, and the map's light, smoke and fog reach the gun. Blender leaves the gun's own camera stale after the move, so its places are kept in `one_scene.VIEW`.
+- **Smoke** comes from `smoke-journal.json`: both clouds sit where CS2 has them. The recording holds a team colour per cloud (orange-brown or blue) that CS2's picture hardly shows. `settings.py` drops it by default (`smoke.tint`).
+- **Shots.** The take lists every shot, and the muzzle per frame. In CS2 at 64 fps the flash starts on the shot's frame, is brightest 1-3 frames later and gone after 5; the casing shows from frame 2 and leaves the picture after about 5 more; the tracer lasts one frame, starts close to the gun and is as thin at both ends in the picture; blood grows for about 10 frames.
+- **Where a bullet landed is not recorded.** A hit goes to the player nearest the aim, a miss to the middle of the picture. Spread and recoil are left out: two of the five hits in the AK clip were 8-10 degrees off the middle.
+- **Settings.** Every effect has a switch and values in `settings.py`; a JSON file changes only what it names, and unknown names are refused.
+
+### Not right yet
+
+- CS2's direction signs are dark: a tint darkens the panel. The importer leaves it out, so the text is white on pale grey.
+- The radiation signs on the containers and the rail lines on the ground are missing. The importer has no code for projected decals, which is probably how CS2 draws them (not confirmed).
+- The tops of the cooling towers have a pale blue haze CS2 doesn't show. Not looked into.
+
+### Working faster, and sharing the PC
+
+- `quick.sh` imports a clip onto a plain ground instead of the map: 40 seconds instead of 14 minutes, and a few seconds a frame. Tune effects there, then check them on the map.
+- `importer.py` saves an early copy before the last texture steps.
+- `watch.py` matches processes by id and start time. By id alone it could stop a stranger's process, because Windows reuses ids; that stopped one of our renders. `test_watch.py` covers it.
