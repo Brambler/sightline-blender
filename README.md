@@ -4,6 +4,8 @@ A CS2 player's view, from a [Sightline](https://github.com/Brambler/sightline) r
 
 **Status:** a working proof on one 4-second clip (243 frames, 1080p60). There is no add-on yet. [docs/findings.md](docs/findings.md) has what was measured, what doesn't work, and what the 3D gun ([proof/sourcemvm](proof/sourcemvm)) can do. The owner chose the 3D gun, built on SourceMVM, for the first version.
 
+Finished edits made from flat layers (space, toy bricks, Paper recoil) are in [edits](edits/README.md), with what we learned in [docs/creative-edits.md](docs/creative-edits.md).
+
 ## How the proof works
 
 1. Sightline records a POV shot in CS2 with the extra commands in [proof/layer-commands.cfg](proof/layer-commands.cfg). HLAE writes the gun, players, particles, HUD and depth as separate videos, and Sightline logs the camera for every frame.
