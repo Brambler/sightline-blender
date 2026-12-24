@@ -84,6 +84,7 @@ def finish(q,shot_file,local,extras=None):
     t=main.compositing_node_group; L=[x for x in t.nodes if x.bl_idname=='CompositorNodeRLayers']; fg=next(x for x in L if x.scene!=main); bg=next(x for x in L if x.scene==main)
     nx=bg.outputs['Image'].links[0].to_node; t.links.new((bg if nx.bl_idname=='CompositorNodeAlphaOver' else nx).outputs['Image'],next(x for x in t.nodes if x.bl_idname=='NodeGroupOutput').inputs['Image']); t.nodes.remove(fg)
     B=lambda n:next((len(c.all_objects) for c in (E_.children_recursive if E_ else []) if c.name.startswith(n)),0); d=json.load(open(shot_file)) if shot_file else dict(shots=[],hits=[])
+    if q['light']['once'] or q['light']['sun_shine']: import stored_light; stored_light.apply(main,q['light'])
     if q['light']['gun_apart']: import gun_bounce; print('LIGHT no bounced light on the gun, materials',gun_bounce.apply())   # for a scene whose map has bounces
     A=arrange(main); print('ONE collections',A)
     return dict(collections=A,scene=main.name,frames=main.frame_end,fps=main.render.fps,shots=len(d['shots']),hits=len(d['hits']),smokes=B('Recorded smoke'),fire=B('Recorded fire'))

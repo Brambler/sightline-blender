@@ -11,6 +11,7 @@ The scripts behind the 3D gun results in [docs/findings.md](../../docs/findings.
 | Read bullets and earlier grenades from a demo copy | `tools/extras` |
 | Import into Blender | `import.sh` |
 | Add gun, light and effects to an imported scene | `recording.py` with `settings.py`; effects in `shots.py`, `flash_fx.py`, `hits.py`, `impacts.py`, `explosion.py`, `sun_shadows.py` (particles: `fx_sim.py`) |
+| Use the map's stored light once, with the sun's shine | `stored_light.py` (switches `light.once`, `light.sun_shine`); `stored_light_test.py` checks it without a map, `lightpair.py` draws frames before and after, `passes.py` splits a frame into its kinds of light |
 | Try values on one loaded scene | `vary.py` |
 | Lay every frame of a burst under CS2's | `strip.py`, `starts.py` |
 | Get a scene ready for another computer | `onescene.py`, `sendable.py`, `search.py` |

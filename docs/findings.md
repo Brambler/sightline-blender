@@ -136,9 +136,35 @@ Traps:
 - The importer spreads the smoke's cells outwards. With thick smoke that rim turns solid, so `smoke.edge` cuts it back.
 - CS2's flash light hardly fades along the gun. Blender's own falloff lit the ground and left the gun dark.
 
+### Stored light was counted one bounce too many (24 December)
+
+Shaded walls came out up to 1.65 times as bright as CS2's. The map's stored light already holds the light going from wall to wall, so bounces were set to 0. **Blender still adds one:** a diffuse ray at the last allowed bounce goes on to the next surface and picks up its glow, and every wall lit by stored light glows. Finding it took one frame split into its kinds of light (`passes.py`), next to CS2's picture taken back through the tone curve.
+
+`stored_light.py` has two fixes, both on by default and only for what is lit by stored light:
+- **`light.once`**: that glow is dark to diffuse rays, and walls no longer count as lamps. Drawing got faster too: frame 117 went from 13.9 to 10.8 s on an RTX 4070 Ti.
+- **`light.sun_shine`**: the importer keeps the sun off surfaces whose stored light has it, which also took its shine away and left asphalt too dark. A second sun gives them the shine alone. It reaches exactly the 1,671 meshes the first sun leaves out.
+
+Brightness before the tone curve, with CS2 as 1.00:
+
+| Place | Frame | Before | After |
+|---|---|---|---|
+| Garage back wall, right wall | 230 | 1.35, 1.65 | 1.05, 1.07 |
+| Red container, front and side | 230 | 1.29, 1.34 | 1.07, 1.15 |
+| Asphalt in the sun | 230, 117 | 0.87 to 0.91, 0.90 | 0.97, 0.97 |
+| Garage wall | 117 | 1.43 | 1.17 |
+| Red container, front | 117 | 1.37 | 1.24 |
+| Blue wall in the sun | 230, 117 | 0.99, 1.01 | 0.91, 0.92 |
+| Gun side | 230, 117 | 0.98, 1.10 | 0.98, 1.07 |
+| Whole picture, typical difference in stops | 230, 117 | 0.124, 0.160 | 0.076, 0.094 |
+
+The gun needed no lift. One cost: very rough surfaces mirror glowing walls less than they should, clear in `stored_light_test.py`'s made-up corner and not visible on Nuke. `lightpair.py` draws frames before and after.
+
 ### Not right yet
 
-- Nuke's sunlit container and blue wall are 14 to 24 % brighter than CS2's, and the asphalt 15 to 19 % darker (frame 117 of the AK clip); cause unknown. The container's orange cast was ours: see "Memory" below.
+- Garage floors reflect too much: 1.6 times CS2's brightness on frame 230 of the AK clip; cause unknown.
+- In the sun, blue walls are 8 to 9 % too dark, and the front of the red container is still 7 to 24 % too bright.
+- Smoke is too bright: about 1.2 times CS2 in the middle and twice at a doorway. Its own glow depends on height only.
+- See-through surfaces such as fences and leaves cast no mesh shadow: `sun_shadows.py` leaves them out, because its ray meets the whole card.
 - The second shot of an AK burst throws its casing a little lower than CS2's. Casing paths after the first shot are measured for the AK only.
 - MP9: when it fires, the fingertips nearest the muzzle get about half of CS2's light; knuckles, sleeve and gun are close. Checked in the small test scene, not on the map yet.
 - Other players' guns: no muzzle flash is drawn on them.
