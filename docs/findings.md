@@ -37,14 +37,53 @@ A second Nuke clip recorded with it off, in another thread, fits at -2.00 ticks 
 **Problems, and what fixed them** (scripts in `proof/sourcemvm`):
 
 - **Carried items in front of the camera.** With TrueView on, the player's whole inventory is recorded as attached to the arms (6 extra models a frame). With `cl_demo_predict 0` there are none.
-- **Arms off the gun.** In 174 of 288 frames the arms sit up to 3.7 inches from the gun, as one rigid piece. `fix_viewmodel.py` moves them so the right hand keeps its firing position; the left hand then lands within 0.06 inches. Only tested while the AK is held: a reload or a weapon switch may need something better.
-- **Bolt, trigger and magazine release off the gun** in 141 frames, by 3.4 inches. The release never moves on an AK, so its error is subtracted from the others. The bolt then travels 5.6 inches along one axis, only while firing.
+- **Arms and gun parts off the gun.** Every bone reading SourceMVM takes is either from the current frame or from exactly the one before (0 of 1,242 frames across three takes fit neither). Read against the wrong frame, the arms sat up to 3.7 inches off. `fix_viewmodel2.py` decides which it was and puts each reading in its own frame, so it assumes nothing about how the hands hold the gun and works through reloads and weapon switches.
+  - The arms' root bone against the camera tells the two apart. While the view stands still both fit, and the hands' own movement decides.
+  - Each moving part (slide, bolt, magazine, trigger) has to be decided separately: a Glock's slide can be current while its trigger is a frame old.
 - **Gun jitter.** The importer works out the gun's camera by unprojecting a rounded (float32) matrix at two points only 2 inches apart, so its zoom and sideways shift wobbled every frame: the gun's on-screen motion changed by 5.4 px a frame on average (18 at worst, 960 px wide, first 60 frames). The recording itself is smooth. `sourcemvm.patch` uses the player camera and the recorded `viewFov` instead: 0.22 px, against 0.18 in CS2 (`steady.py`). `steady_cam.py` repairs a scene imported before the fix. Stills don't show this; check consecutive frames.
 - **Stray light on the gun.** With `--baked-lighting` the importer also lights the gun with 13 map highlight lights (`light_barn highlight`). The gun's scene has no walls to block them, so a speckled blue-white patch showed on the metal in many frames. `bl_gun.py` takes them out and re-renders only the gun layer (under 1 s a frame at 540p); `over.py` lays it over finished frames.
-- **Gun colour jumps.** The importer lights the gun by the map's baked light on the ground under the player (`source_ground_light`), which can switch in one frame between two pieces of ground: twice in this take, about 15 levels of 255, where CS2 doesn't change. `bl_gun.py ... hold=<frame>` renders the frames around a jump with the other sample and `gun_fade.py` crossfades over 30 frames. The two jump frames are typed in by hand; an importer should find and blend them.
+- **Gun colour jumps** (now fixed generally, see [lighting](#lighting-the-gun)). The importer lights the gun by the map's baked light on the ground under the player (`source_ground_light`), which can switch in one frame between two pieces of ground: twice in this take, about 15 levels of 255, where CS2 doesn't change. `steady_light.py` reads that light's colour per frame and smooths it over time.
 - **Gun position over the whole take**, after both fixes: within 1.6 px of CS2's own gun in all 255 frames (960 px wide), firing included, wobbling 1.1 px at most from one frame to the next (`steady_match.py`).
 - **Importer stops on Nuke's water** (a 3-value colour for a 4-value input). `sourcemvm.patch`.
 - **Slow shader bundle.** The build spent over 13 minutes on SourceMVM's own fog and sky shaders without finishing; the patch leaves them out. It also retargets two small .NET tools.
 - **Not in the import as run:** smoke, muzzle flash and blood. SourceMVM documents options for smoke and effects; not tried.
+
+### Reloads, a second gun and other guns (24 December)
+
+One more CS2 launch recorded two takes with `cl_demo_predict 0`: an MP9 firing, reloading, switching to a flashbang and back (398 frames, indoors), and a Scout player who switches to a Glock, fires, reloads and picks up an AK (512 frames, mostly outdoors).
+
+Distance between the 3D gun and CS2's own, 960 px wide (`match.py`):
+
+| | Median | 95% | Worst |
+|---|---|---|---|
+| MP9 firing | 0.37 | 0.61 | 0.79 |
+| MP9 reload | 0.54 | 0.81 | 1.02 |
+| MP9 to flashbang and back | 0.45 | 1.49 | 13.07 |
+| Glock drawn from the Scout | 0.31 | 0.51 | 9.15 |
+| Glock firing | 0.27 | 0.52 | 0.64 |
+| Glock reload | 0.26 | 0.74 | 0.99 |
+
+- **Field of view differs per player.** The AK and MP9 player's gun view was 60, the Scout player's 68. Always take `viewFov` from the recording. `steady_cam.py` assumes 60 and is only for scenes imported before `sourcemvm.patch`.
+- **Two bad frames, not fixed:** one frame as the flashbang comes up (13 px, blend frame 234 of the MP9 take) and one as the Glock is drawn (9 px, frame 62). Both are arm readings put in the wrong frame just after a new weapon appears.
+- Muzzle flash, smoke, blood and shell casings are still missing, as in the first take.
+
+### Custom and modified guns (24 December)
+
+**Both work, with nothing changed in the recording.** `custom_gun.py` swaps the gun's mesh for another one on the same bones. A replacement only has to sit where the original sits and say which bone each part follows (`weapon_offset`, `bolt` or `slide`, `clip` or `magazine`, `trigger`); recoil, slide, magazine and hands then come from the recording.
+
+- Modelled from scratch: a sci-fi rifle on the AK, and a pistol on the Glock.
+- CS2's own model changed: an AK with a drum magazine, suppressor, sight and new paint, and an MP9 with a clear magazine of lit rounds.
+- The hands keep the original gun's grip, so a replacement needs its grip, handguard and magazine in about the same places.
+- The original gun's show and hide keys must be copied to the new one, lights on it included, or it stays in view after a weapon switch.
+
+### Lighting the gun
+
+The importer renders the gun in a scene of its own with no map in it. Indoors nothing blocked the sun or sky, so black gloves looked like chrome; and one spot of floor lit the whole gun, which made it flat and sometimes blue.
+
+1. `skyvis.py` traces from the gun to the sun and sky through the whole map (about 25 s a take).
+2. `pano.py` renders a 64x32 all-round picture of the map from the gun's place every 12 frames (about 6 s each).
+3. `steady_light.py` lights the gun with those pictures and the traced sun. Where the cut-down map has a hole in it, it uses the room's average colour.
+
+The result is close to CS2 indoors and out. Indoors it is a little browner and the highlights on the gloves are weaker.
 
 **Safety:** the hook replaces HLAE's DLL, reads game memory directly and can break with any CS2 update. CS2 was started through Sightline's `Cs2CommandLine` (`-insecure`), not SourceMVM's launcher, whose `build.bat` force-closes CS2 and HLAE. Bug reports are only sent on request, and a source build has no address to send them to. `scene.jsonl` holds player names and SteamIDs.

@@ -1,0 +1,4 @@
+#!/bin/bash
+TAG=$1; IN=$2; OUT=$3; shift 3; cd "$(dirname "$0")/.."; W=$(cygpath -m "$PWD"); G="C:/Program Files (x86)/Steam/steamapps/common/Counter-Strike Global Offensive/game/csgo"; T=$(ls -d smvm/fixed-$TAG/Blender_*)
+python -u scripts/watch.py 12 2.2 2400 -- "$(cygpath -m "$LOCALAPPDATA/Microsoft/WindowsApps/blender-launcher.exe")" --background --factory-startup --python "$W/smvm/logrun.py" -- "$W/smvm/impb-$TAG.log" "$W/smvm/src/Python/blender/blender_take.py" --take "$W/$T" --output "$W/smvm/bl/$TAG-baked.blend" --gameinfo "$G/gameinfo.gi" --vrf "$(cygpath -m "$LOCALAPPDATA")/Sightline/tools/vrf-cli-21.2/Source2Viewer-CLI.exe" --cache "$W/smvm/cache" --in-tick $IN --out-tick $OUT --map-data-tool "$W/smvm/src/build/source2-release/bin/x64/MapDataTool.exe" --baked-lighting --engine cycles --max-texture 1024 "$@"
+echo "watch exit $?"; tail -15 smvm/impb-$TAG.log | cut -c1-400

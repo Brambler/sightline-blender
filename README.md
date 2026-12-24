@@ -2,7 +2,7 @@
 
 A CS2 player's view, from a [Sightline](https://github.com/Brambler/sightline) recording, in Blender: the map re-rendered through the player's own camera, with CS2's gun, hands, crosshair and kill feed back on top.
 
-**Status:** a working proof on one 4-second clip (243 frames, 1080p60). There is no add-on yet. [docs/findings.md](docs/findings.md) has what was measured, what doesn't work, and the open choice between flat layers and a full 3D gun.
+**Status:** a working proof on one 4-second clip (243 frames, 1080p60). There is no add-on yet. [docs/findings.md](docs/findings.md) has what was measured, what doesn't work, and what the 3D gun ([proof/sourcemvm](proof/sourcemvm)) can do. The owner chose the 3D gun, built on SourceMVM, for the first version.
 
 ## How the proof works
 

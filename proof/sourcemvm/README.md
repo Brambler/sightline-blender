@@ -1,0 +1,17 @@
+# The 3D gun with SourceMVM
+
+The scripts behind the 3D gun results in [docs/findings.md](../../docs/findings.md), as they were run. They expect a work folder with `scripts/watch.py` and, in `smvm/`, these files, a SourceMVM build in `src/` (commit `75cbf8d` plus `sourcemvm.patch`), takes in `capture-<take>/`, and scratch folders `bl/` and `fx/`.
+
+| Step | Script |
+|---|---|
+| Find moments worth recording (reloads, weapon switches) | `clips/` |
+| Start CS2 through Sightline, record takes | `launcher-main.rs`, `record2.py` |
+| Put every bone reading in the frame it belongs to | `fix_viewmodel2.py` |
+| Import into Blender | `import.sh` |
+| Work out the light around the gun | `cams.py`, `skyvis.py` (on the importer's cached map), `pano.py`, `steady_light.py` |
+| Render the map without the gun | `run_worlds.py` (uses `world.sh`, `bl_world.py`) |
+| Render the gun, optionally another one | `gun.sh` (uses `bl_gun.py`, `custom_gun.py`): `BLEND=mp9-baked bash gun.sh <out> 64 1 398 vis=mp9 around custom=parts_mp9` |
+| Check it against CS2 | `match.py`, `sheet2.py` |
+| Put layers together with sound | `over.py`, `stack.py` |
+
+`scene.jsonl` and the SteamID files the recorder reads hold names and SteamIDs. Never commit them.
