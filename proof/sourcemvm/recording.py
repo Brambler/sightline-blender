@@ -30,13 +30,8 @@ def finish(q,shot_file,local):
     if q['gun']['on']:
         if q['gun']['custom']:
             import custom_gun; cg=q['gun']['custom']; custom_gun.DESIGNS[cg](next(o for o in FP.objects if o.type=='MESH' and o.name.startswith('weapon') and custom_gun.ON.get(cg,'') in o.name))
-        steady_light.fix(q['light']['smooth'])
-        if not q['light']['floor']:   # the walls around the gun light it, so the spot of floor light is not needed
-            for o in FP.objects:
-                if o.type=='MESH' and steady_light.COL in o:
-                    for cb,c in steady_light.fcurves(o):
-                        if steady_light.COL in c.data_path: cb.fcurves.remove(c)
-                    o[steady_light.COL]=(0.,0.,0.)
+        import probe_light; q['light']['samples'] and probe_light.apply(local)
+        if not probe_light.steady(q['light']['smooth'],q['light']['gun']): steady_light.fix(q['light']['smooth'],q['light']['gun'])
         one_scene.join(q['gun']['shrink'])
         if shot_file:
             import shots; SH=shots.add(shot_file,bpy.data.objects['Gun space'],q['flash'],q['flash_light'],q['casing'])
@@ -48,10 +43,12 @@ def finish(q,shot_file,local):
             if k in n and not q[k]['on']: c.hide_render=True
     for m in {x for o in (E_.all_objects if E_ else []) if 'mvm_smoke_color' in o for x in o.data.materials if x}:
         for n in m.node_tree.nodes:
+            d={'Smoke density':'density','Skylight':'sky','Ambient fill':'fill'}.get(n.label) if n.bl_idname=='ShaderNodeValue' else None
+            if d: n.outputs[0].default_value*=q['smoke'][d]
             if n.bl_idname=='ShaderNodeVolumePrincipled':
                 for k in('Color','Emission Color'):
                     if n.inputs[k].is_linked: print('ONE smoke',k,'is driven, left alone'); continue
-                    v=n.inputs[k].default_value; g=.2126*v[0]+.7152*v[1]+.0722*v[2]; old=[round(x,2) for x in v[:3]]; n.inputs[k].default_value=(*[min(1,q['smoke']['bright']*(g*(1-q['smoke']['tint'])*w+v[i]*q['smoke']['tint'])) for i,w in enumerate(q['smoke']['color'])],1); print('ONE smoke',k,old,'->',[round(x,2) for x in n.inputs[k].default_value[:3]])
+                    v=n.inputs[k].default_value; g=.2126*v[0]+.7152*v[1]+.0722*v[2]; old=[round(x,2) for x in v[:3]]; z=q['smoke']; t=z['tint']; base=[z['white']]*3 if k=='Color' else [z['bright']*g*w for w in z['color']]; n.inputs[k].default_value=(*[min(1,b*(1-t)+x*t) for b,x in zip(base,v)],1); print('ONE smoke',k,old,'->',[round(x,2) for x in n.inputs[k].default_value[:3]])
     P_=next((c for c in (E_.children_recursive if E_ else []) if c.name=='Source 2 particles'),None); done=0
     for m in {x for o in (P_.all_objects if P_ else []) if o.type=='MESH' for x in o.data.materials if x}:   # smoke wisps have the team colour fixed in their shader
         for n in m.node_tree.nodes:
@@ -61,7 +58,7 @@ def finish(q,shot_file,local):
     print('ONE smoke wisps recoloured',done)
     print('ONE colour',main.view_settings.view_transform,main.view_settings.look,main.view_settings.exposure)
     if main.view_settings.view_transform=='AgX': main.view_settings.view_transform='Standard'
-    main.cycles.diffuse_bounces=q['light']['bounces']   # the importer sets none, and the gun then stays dark
+    main.cycles.diffuse_bounces=q['light']['bounces']   
     t=main.compositing_node_group; L=[x for x in t.nodes if x.bl_idname=='CompositorNodeRLayers']; fg=next(x for x in L if x.scene!=main); bg=next(x for x in L if x.scene==main)
     nx=bg.outputs['Image'].links[0].to_node; t.links.new((bg if nx.bl_idname=='CompositorNodeAlphaOver' else nx).outputs['Image'],next(x for x in t.nodes if x.bl_idname=='NodeGroupOutput').inputs['Image']); t.nodes.remove(fg)
     B=lambda n:next((len(c.all_objects) for c in (E_.children_recursive if E_ else []) if c.name.startswith(n)),0); d=json.load(open(shot_file)) if shot_file else dict(shots=[],hits=[])

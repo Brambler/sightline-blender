@@ -31,7 +31,7 @@ diff --git a/Deps/release/injector b/Deps/release/injector
 -Subproject commit f9a3bed554f06ce68f83bca8ba373c6e8610f415
 +Subproject commit f9a3bed554f06ce68f83bca8ba373c6e8610f415-dirty
 diff --git a/Python/blender/blender_take.py b/Python/blender/blender_take.py
-index db5841c..e448272 100644
+index db5841c..b7846ed 100644
 --- a/Python/blender/blender_take.py
 +++ b/Python/blender/blender_take.py
 @@ -140,7 +140,9 @@ def camera_frame(tick, values, aspect):
@@ -45,7 +45,17 @@ index db5841c..e448272 100644
          vertical = math.tan(math.radians(row["viewFov"]) * 0.5) * 0.75 if "viewFov" in row else camera.vertical_slope
          return CameraFrame(camera.tick, camera.position, camera.rotation, vertical * aspect, vertical, camera.index)
  
-@@ -3465,4 +3467,5 @@ if __name__ == "__main__":
+@@ -3282,6 +3284,9 @@ def main(argv):
+         except (OSError, RuntimeError, ValueError) as error:
+             sampler = None
+             print(f"SourceMVM: light probe volumes unavailable: {error}", flush=True)
++        else:
++            if sampler is None:
++                print("SourceMVM: no usable light probe volumes; props and models keep the light of the ground below.", flush=True)
+         if sampler:
+             replayed = [obj for name in ("Players", "Weapons", "Entities")
+                         if (collection := scene.collection.children.get(name)) for obj in collection.all_objects]
+@@ -3465,4 +3470,5 @@ if __name__ == "__main__":
      try:
          main(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
      except (OSError, ValueError, KeyError) as error:
@@ -64,6 +74,26 @@ index abec79f..110915d 100644
              socket.default_value = value
  
      # Scalars
+diff --git a/Python/blender/blender_take_stationary.py b/Python/blender/blender_take_stationary.py
+index 4d05558..c5430cc 100644
+--- a/Python/blender/blender_take_stationary.py
++++ b/Python/blender/blender_take_stationary.py
+@@ -23,7 +23,14 @@ VERSION = 1  # Bump when the shading changes, so cached atlases are rebuilt.
+ 
+ def authored(entry, name, default):
+     value = entry.get("properties", {}).get(name)
+-    return default if value is None else value.get("value", default)
++    if value is None:
++        return default
++    value = value.get("value", default)
++    # Newer maps write some numbers as text, quotes included: "2" with the quotes would not parse,
++    # and all of the map's light probe volumes were dropped for it.
++    if isinstance(value, str) and len(value) > 1 and value[0] == value[-1] == '"':
++        value = value[1:-1]
++    return value
+ 
+ 
+ def number(entry, name, default):
 diff --git a/ShaderBuilder/ShaderBuilder.csproj b/ShaderBuilder/ShaderBuilder.csproj
 index d03f0ff..2d99fb7 100644
 --- a/ShaderBuilder/ShaderBuilder.csproj

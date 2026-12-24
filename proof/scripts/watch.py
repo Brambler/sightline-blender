@@ -1,6 +1,7 @@
 """Run a command and stop it above a memory cap, or when free RAM stays under a floor for 10 s. Counts and stops only this command's own
 process tree. A cap over 6 GiB first waits its turn for this PC's large-job slot, when SLOT (or its default folder) exists.
-watch.py <cap GiB> <min free GiB> <timeout s> -- cmd...   or   ... --attach <pid>   MARGIN = GiB that must be free on top of the cap to start"""
+watch.py <cap GiB> <min free GiB> <timeout s> -- cmd...   or   ... --attach <pid>   MARGIN = GiB that must be free on top of the cap to start,
+WAIT = seconds to wait for that much"""
 import os,sys,time,subprocess,atexit,psutil
 class Tree:
     """The root and what descends from it, by process identity (id and start time). Windows reuses ids: a dead child's id can belong to a
@@ -44,6 +45,8 @@ def main():
     cap,floor,to=map(float,sys.argv[1:4]); at=sys.argv[4]=='--attach'; margin=float(os.environ.get('MARGIN',4)); slot=os.environ.get('SLOT','D:/Sightline-Builds/HEAVY-JOB.txt')
     if not at:
         if cap>6 and os.path.isdir(os.path.dirname(slot)): take(slot,cap,to)
+        t=time.time()   # other jobs come and go: with WAIT, give free RAM that many seconds to come back
+        while ram()<cap+margin and time.time()-t<float(os.environ.get('WAIT',0)): time.sleep(3)
         if ram()<cap+margin: print(f'NOT STARTED: cap {cap:.1f} + {margin:.1f} GiB needed, free RAM {ram():.1f}'); sys.exit(8)
     p=None if at else psutil.Popen(sys.argv[5:]); tree=Tree(psutil.Process(int(sys.argv[5]) if at else p.pid)); t0=time.time(); peak=0; low=99; since=None
     while True:

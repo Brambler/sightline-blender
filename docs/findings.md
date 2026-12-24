@@ -104,7 +104,7 @@ The demo itself holds the shape of every smoke, tick by tick, and every burning 
 
 ## Gun, map and effects in one scene (24 December)
 
-Tested on two frames of the AK clip, beside CS2's own picture. The clip has not been rendered in motion yet.
+Checked on single frames of the AK and MP9 clips, beside CS2's own picture.
 
 - **One scene works.** `one_scene.py` hangs the gun and hands from the world camera, squeezed in depth by the ratio of the two lenses (1.73 for a 60 degree gun lens in a 90 degree view). Every point stays on its pixel, and the map's light, smoke and fog reach the gun. Blender leaves the gun's own camera stale after the move, so its places are kept in `one_scene.VIEW`.
 - **Smoke** comes from `smoke-journal.json`: both clouds sit where CS2 has them. The recording holds a team colour per cloud (orange-brown or blue) that CS2's picture hardly shows. `settings.py` drops it by default (`smoke.tint`).
@@ -112,11 +112,17 @@ Tested on two frames of the AK clip, beside CS2's own picture. The clip has not 
 - **Where a bullet landed is not recorded.** A hit goes to the player nearest the aim, a miss to the middle of the picture. Spread and recoil are left out: two of the five hits in the AK clip were 8-10 degrees off the middle.
 - **Settings.** Every effect has a switch and values in `settings.py`; a JSON file changes only what it names, and unknown names are refused.
 
+- **Light on the gun, players and props.** CS2 stores light samples through the map (94 boxes on Nuke) and lights moving things from them. SourceMVM's importer has code for this, but newer maps write one number as text (`"2"`, quotes included), so it dropped every box without a word and used the ground below: a nearly black or blue gun indoors. `sourcemvm.patch` fixes the reader. `probe_light.py` does the same for a scene that is already imported (33-63 s, no new import); `recording.py` calls it. With the samples the gun, gloves and sleeve match CS2's colours in three indoor frames and one outdoor frame. Bounces from the walls stay off: the samples hold them already, and the importer drops walls the player never sees.
+- **Map materials.** `map_fixes.py` puts back what the importer leaves out: tint masks (dark sign panels, container trim), a second texture layer (the radiation signs, which are not projected decals as first written here) and the moving masks of the cooling-tower steam, which the importer drew as plain haze.
+- **Smoke shading.** The importer lets the cloud glow by itself, which hides the sun's shading. Four times the density, white smoke and less glow (`smoke` in `settings.py`) give CS2's blue-grey folds.
+
 ### Not right yet
 
-- CS2's direction signs are dark: a tint darkens the panel. The importer leaves it out, so the text is white on pale grey.
-- The radiation signs on the containers and the rail lines on the ground are missing. The importer has no code for projected decals, which is probably how CS2 draws them (not confirmed).
-- The tops of the cooling towers have a pale blue haze CS2 doesn't show. Not looked into.
+- Scorch marks and the rail lines on the ground are missing.
+- Indoors some doors and pipes are too blue and too matte. The light samples didn't change that; cause unknown.
+- The cloud's side inside a doorway should be much darker, and the cloud is about a fifth too tall.
+- Sparks where a bullet lands are missing, and CS2 varies the flash's shape per shot (a ball, or a star with long rays).
+- Molotov fire is imported but never in view in the three clips, so it has not been compared with CS2.
 
 ### Working faster, and sharing the PC
 

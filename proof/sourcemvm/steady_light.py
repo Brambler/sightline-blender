@@ -6,7 +6,7 @@ KEY,COL='source_ground_light','source_ground_color'
 def fcurves(o):
     a=o.animation_data and o.animation_data.action
     return [(cb,c) for l in a.layers for st in l.strips for cb in st.channelbags for c in cb.fcurves] if a else []
-def fix(sigma=9):
+def fix(sigma=9,gain=1.):
     main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); N=main.frame_end; O=[o for o in bpy.data.scenes['First-person models'].objects if o.type=='MESH' and KEY in o]; done=set(); img=None
     for o in O:
         for m in o.data.materials:
@@ -30,7 +30,7 @@ def fix(sigma=9):
             st=lambda a:np.abs(np.diff(a,axis=0)).max()/max(a.mean(),1e-6); print('LIGHT biggest step, share of the mean: %.3f -> %.3f'%(st(raw),st(memo[k][1])),'mean',raw.mean(0).round(3))
         for cb,c in F: cb.fcurves.remove(c)
         o[KEY]=(0.,0.,0.)
-        for f,v in enumerate(memo[k][1],1): o[COL]=tuple(map(float,v)); o.keyframe_insert(f'["{COL}"]',frame=f)
+        for f,v in enumerate(memo[k][1],1): o[COL]=tuple(float(x)*gain for x in v); o.keyframe_insert(f'["{COL}"]',frame=f)
 def shade(vis,sigma=4,bounce=.45):
     """The gun's own scene has no map in it, so indoors nothing stops the sun or the sky's reflections. Follow what skyvis.py traced
     per frame; where the sky is hidden, shiny parts reflect the colour of the light under the player instead."""
