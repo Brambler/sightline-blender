@@ -193,7 +193,7 @@ Leaving out map parts that never come into view saved nothing: this camera turns
 
 ### Draw with CUDA, not OptiX
 
-On an RTX 4070 Ti, Cycles through OptiX left out parts of a chain-link fence and the wires above it. CUDA, on the same card and from the same file, drew them, and matched a Mac. The time for a frame is the same. `graphics_card.py` picks CUDA first. Checked on one full frame of the map; the cause is unknown.
+On an RTX 4070 Ti, Cycles through OptiX left out parts of a chain-link fence and the wires above it. CUDA, on the same card and from the same file, drew them, and matched a Mac. Whole frames took about as long either way (frame 117 at 960x540: 16.1 s with OptiX, 13.9 s with CUDA), but those times include preparing the scene and removing noise, and other work ran on the PC. The drawing alone may be slower with CUDA: the add-on once measured 4.5 s against 6.6 s. `graphics_card.py` picks CUDA first. Checked on one full frame of the map; the cause is unknown.
 
 The noise removal is OpenImageDenoise (prefilter Fast), because every computer has it. OptiX's own needs an NVIDIA card, and `denoise_test.py` showed no difference in smoke, flame or gun.
 
