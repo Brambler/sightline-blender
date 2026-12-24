@@ -23,7 +23,7 @@ After it: `Source map fog`, then back faces hidden from the camera. The occlusio
 - They are taken at the camera, per frame, and stored on each gun part as `source_probe_px` ... `source_probe_nz`. The group `Source probe irradiance` mixes them by the surface's direction, takes base colour, metallic and occlusion, and feeds Emission Color.
 - `probe_light.apply()` puts them on an imported scene, before `one_scene.join()`. `probe_light.steady(9, 1.0)` smooths them over about 9 frames, or the gun's brightness jumps at the edges of the map's light boxes.
 - An unpatched SourceMVM drops these samples on newer maps without saying so and uses the ground's colour (`source_ground_light`). The gun then turns dark or blue indoors. `sourcemvm.patch` fixes the reader.
-- **Diffuse bounces must be 0.** The samples already hold the light from the walls; with bounces it is counted twice.
+- **No bounced light on the gun.** The samples already hold the light from the walls; with bounces it is counted twice. Either set the scene's diffuse bounces to 0, or, when the map should have bounces, switch on `light.gun_apart` (`gun_bounce.py`): every surface then looks black to a diffuse ray that started within 1.2 m of the camera. Tested with 4 bounces: gun and glove measure the same as with 0. Run it last, after any new materials.
 - A new light setup (dusk, storm) has to replace or scale these six colours. Otherwise the gun keeps the map's daylight whatever the lamps do. `light.gun` scales them all.
 
 ## 3. Direct light and reflections
@@ -46,4 +46,4 @@ After it: `Source map fog`, then back faces hidden from the camera. The occlusio
 
 ## Quick test
 
-If the gun looks wrong, check in this order: `source_probe_*` on the gun parts, diffuse bounces 0, view transform Standard, one post-processing group.
+If the gun looks wrong, check in this order: `source_probe_*` on the gun parts, no bounced light on the gun, view transform Standard, one post-processing group.

@@ -26,16 +26,43 @@ class Tree:
             try: print('  stopping',q.pid,q.name(),flush=True); q.kill()   # psutil checks again that the id was not reused
             except psutil.Error: pass
 ram=lambda: psutil.virtual_memory().available/2**30
+ME=os.environ.get('SLOT_NAME','recording-to-scene'); OWNER=os.environ.get('OWNER_FOLDER','render-in-blender-try')
+def nextfile(slot): return os.path.join(os.path.dirname(slot),'HEAVY-NEXT.txt')
+def reserved(slot):
+    """Who is named as next in line, on the first line of HEAVY-NEXT.txt beside the slot; None if nobody."""
+    try: return (open(nextfile(slot),encoding='utf-8-sig',errors='replace').readline().strip() or None)
+    except OSError: return None
+def owner_busy():
+    """Is a Blender open that was started from the owner's own test copy? Theirs goes first."""
+    for q in psutil.process_iter(['name']):
+        if not (q.info['name'] or '').lower().startswith('blender'): continue
+        for x in [q]+(q.parents() if q.is_running() else []):
+            for get in(x.cwd,x.exe,lambda:' '.join(x.cmdline())):
+                try:
+                    if OWNER in get(): return True
+                except (psutil.Error,OSError): pass
+    return False
+def hold(slot):
+    """Why we may not take the slot just now, or None."""
+    n=reserved(slot)
+    if n and n!=ME: return f'reserved for {n}'
+    return "the owner's Blender is open" if owner_busy() else None
 def take(slot,cap,to):
     """One large job at a time: whoever creates the file holds the slot. Only our own file is removed again."""
-    me=f'pid: {os.getpid()}'; t=time.time(); said=0
+    me=f'pid: {os.getpid()}'; t=time.time(); said=0; limit=float(os.environ.get('SLOT_LIMIT',7000)); poll=float(os.environ.get('SLOT_POLL',10))
     while True:
+        why=hold(slot) if not os.path.exists(slot) else None
+        if why:
+            if time.time()-said>300: said=time.time(); print('waiting:',why,flush=True)
+            if time.time()-t>limit: sys.exit('gave up waiting for the slot')
+            time.sleep(poll); continue
         try: f=os.open(slot,os.O_CREAT|os.O_EXCL|os.O_WRONLY); break
         except FileExistsError:
             if time.time()-said>300: said=time.time(); print('waiting for the slot:',open(slot,errors='replace').read()[:200].replace('\n',' | '),flush=True)
-            if time.time()-t>7000: sys.exit('gave up waiting for the slot')
-            time.sleep(15)
-    os.write(f,f'holder: recording-to-scene\njob: Blender, up to {cap:.0f} GB\nstarted: {time.strftime("%H:%M")}, at most {to/60:.0f} min\n{me}\n'.encode()); os.close(f)
+            if time.time()-t>limit: sys.exit('gave up waiting for the slot')
+            time.sleep(poll)
+    os.write(f,f'holder: recording-to-scene\njob: Blender, up to {cap:.0f} GB\nstarted: {time.strftime("%H:%M")}, {os.environ.get("SLOT_NOTE") or f"at most {to/60:.0f} min"}\n{me}\n'.encode()); os.close(f)
+    if reserved(slot)==ME: os.remove(nextfile(slot)); print('reservation used',flush=True)
     @atexit.register
     def give():
         try:

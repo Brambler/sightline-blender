@@ -15,7 +15,7 @@ The add-on sets the camera, light, look and quality after that. Everything this 
 
 - HLAE's own loader, with its `-hookDllPath` pointing at SourceMVM's `AfxHookSource2.dll`: commit `75cbf8d` plus `sourcemvm.patch`, built from source.
 - The command line comes from `Cs2CommandLine` (always `-insecure`), plus `+sv_lan 1 -netconport 29010 -afxFixNetCon -afxFreeMouse`.
-- `APPDATA` points at a work folder, so SourceMVM leaves nothing in the user's own.
+- **Back up the user's `%APPDATA%\HLAE` before the start and put it back after CS2 closes.** The hook writes to the real folder whatever `APPDATA` is set to: `filmmaker_settings.json`, `filmmaker_demo_organizer.txt`, `easter_eggs.json`, `bugreports\session.log` and `source_mvm\environment` (28 MB of lighting caches after one Nuke recording). Pointing `APPDATA` at a work folder, as our launcher does, does not stop it. Our own recordings of 24 December ran without this backup.
 - Settings are saved before the start and put back after CS2 closes (`SettingsGuard`).
 
 ## Recording (`record3.py`, over the local console port)
@@ -55,7 +55,26 @@ All of these, or refuse it:
 
 ## Names
 
-`scene.jsonl` holds SteamIDs, and SourceMVM's importer keeps **player names in the scene's action slots**, even after objects are renamed. `import_recording()` does **not** remove them yet. Until it does, treat its scene as holding names.
+`scene.jsonl` holds SteamIDs and player names, and SourceMVM's importer writes the names into the scene, action slots included. `import_recording()` replaces them in its working copy **before** the import ("Player 1", "Player 2", ...), then searches the open scene and stops with an error if one is left (`private.py`). `search.py <scene.blend> <recording>` searches a saved file, uncompressed; it prints counts, never a name.
+
+- A nickname can be an ordinary word. One matched a folder on this PC, so file paths are checked by file name only.
+- The importer's notes on where models were copied from hold this PC's user folder (`C:\Users\...`). They are not used for drawing, and no player's name is in them.
+- Scenes imported before this still hold names. `private.clean()` is meant for those and is untested; importing again is safer.
+
+## A folder that draws on another computer
+
+`full_import.py` makes `scene.blend` with `textures/` and one `smoke-N/` folder per cloud, all with relative paths. The smoke is one picture **per frame**: copying only the file the scene names loses the cloud. It stops if a picture would be missing. The folder holds Valve's files.
+
+Checked on the full AK clip on Nuke (255 frames), 24 December:
+
+- `search.py`: 492 MB of saved scene, no player name and no SteamID. `sendable.py`: no scripts, linked files, absolute picture paths or Python drivers.
+- Import, save and all: 7 minutes, 3.4 GiB at the most. The folder is 662 MB without `work/`.
+- **Never send `work/`**: it is the raw recording, SteamIDs included.
+- Those times need the faster ray code from "Render in Blender" (`blender_take_rays.py` and the changed `blender_take_lightmaps.py`, passed in as `local['importer_fixes']`). SourceMVM's own asks every object for every ray, and that step ran for more than 26 minutes. Against a scene made the old way, 98.9 % of decal faces and 96.6 % of props take their light from the same place. For the others the light is nearly always equal: 3 faces and 24 props differ by more than half a stop, 0.58 at the most (`lightuv.py`, `lightuv_diff.py`, `lightuv_light.py`).
+
+## Where things are in the scene
+
+`Gun`: gun, hands, sleeves, muzzle flash and its lamp. `Effects`: `Casings`, `Smoke`, `Fire`, `Impacts`, beside the importer's own groups.
 
 ## Keep the raw recording until the scene is checked
 

@@ -6,15 +6,15 @@ DEFAULTS=dict(
  gun=dict(on=True,shrink=None,custom=None),                 # shrink: depth squeeze, None = from the two lenses
  # light. samples: the light CS2 stores through the map, for the gun, players and props; off = the ground below them. gun: its strength on the
  # gun. smooth: frames. bounces: 0, because the stored light already holds what the walls give back
- light=dict(samples=True,gun=1.,smooth=9,bounces=0),
+ light=dict(gun_apart=False,samples=True,gun=1.,smooth=9,bounces=0),
  # shadows in the map's baked sunlight. reach: how far to look towards the sun, lift: gap above the surface, both in metres
  sun_shadows=dict(on=True,players=True,props=True,cables=True,world=True,edge=[.1,.45],reach=150.,lift=.01),
  # smoke. tint: how much of the team colour in the recording to keep; CS2's own picture shows none of it. density: times the importer's.
  # white: how much sun it passes on. sky, fill: the light it gives off by itself, at its top and everywhere, in `color`; more of it hides the sun's shading
- smoke=dict(on=True,wisps=False,edge=[.05,.35],tint=0.,density=4.,white=.95,sky=.6,fill=0.,color=[.88,1.,1.15],bright=1.15), fire=dict(on=True),
+ smoke=dict(on=True,wisps=False,edge=[.05,.35],tint=0.,density=4.,white=.95,sky=.6,fill=0.,color=[.62,.8,1.03],bright=1.15), fire=dict(on=True),
  # cs2: the gun's own effect from the game, a new pick of flames and streaks each shot; its strength, size, wide halo and how long to follow it. simple: one round flame, set by the second line
- flash=dict(on=True,cs2=dict(on=True,strength=.75,size=.9,drift=.3,glow=.05,steady=0.,late=1.,late_size=1.,tint=[1.,1.,1.],first=.75,first_pistol=.35,smoke_light=.35,streak=[.6,2.4],haze=0.,haze_size=8.,haze_color=[1.,.45,.25],haze_vary=[.5,1.2],seconds=.12,seed=4,always=['ak47'],
-  guns=dict(ak47=dict(size=.8,drift=.08,glow=0.,steady=.062,late=.3,late_size=.6,tint=[1.,1.12,.75],haze=.35))),   # what was matched to CS2 for one gun; steady: seconds its flame stands before it drops
+ flash=dict(on=True,cs2=dict(on=True,strength=.75,size=.9,drift=.3,glow=.05,steady=0.,play=1.,late=1.,late_size=1.,tint=[1.,1.,1.],first=.75,first_pistol=.35,smoke_light=.35,streak=[.6,2.4],haze=0.,haze_size=8.,haze_color=[1.,.45,.25],haze_vary=[.5,1.2],seconds=.12,seed=4,always=['ak47'],
+  guns=dict(ak47=dict(size=.72,drift=.08,glow=0.,steady=.062,play=.55,late=.3,late_size=.6,tint=[1.,1.12,.75],haze=.35))),   # what was matched to CS2 for one gun; steady: seconds its flame stands before it drops
   silenced=.2,strength=2.8,size=.085,power=[.55,1,1,.8,.3,.12],grow=[.6,1,1.15,1.1,.9,.8],cards=[[0,1.],[.75,.7],[1.5,.45]],seed=4),
  flash_light=dict(on=True,watts=180.,color=[1,.36,.14],radius=.02,fade='Constant',gun_only=True,ahead=-.05,above=.1),
  casing=dict(on=True,none=['revolver'],delay=2,distance=.46,drift=.02,spin=.55,path=[[.800,.667],[.840,.550],[.877,.430],[.925,.325],[.975,.230],[1.03,.140],[1.09,.06]],color=[.42,.27,.09],
@@ -24,7 +24,7 @@ DEFAULTS=dict(
  impacts=dict(on=True,particles=True,holes=True,hole_size=1.,sparks=1.,glow=.2,chip_size=1.2,dust=.5,seconds=1.5,layers=64,seed=5),
  explosion=dict(on=True,fire=1.,glow=.2,seconds=3.,seed=2),   # a grenade's blast: how bright its fire is, its wide halo
  scorch=dict(on=True,strength=1.,seed=3),
- blood=dict(on=True,cs2=True,brightness=6.,cloud_size=1.6,cloud_time=1.5,wall=2,floor=1,size_on_wall=1.,spread=.07,reach=11.,   # cs2: the game's own effect and splatter; False: the simple one, set by what follows
+ blood=dict(on=True,cs2=True,brightness=6.,cloud_size=1.6,cloud_time=1.5,wall=2,floor=1,size_on_wall=1.,spread=.07,reach=14.,   # cs2: the game's own effect and splatter; False: the simple one, set by what follows
   color=[.27,.003,.005],front=17,size=.50,density=1.9,frames=14,drops=22,drop_size=.018,drop_frames=30,seed=7),
  render=dict(samples=32,percent=50,denoise=True,textures=0))   # textures: largest side in pixels, 0 = as imported
 def merge(d=None):

@@ -21,6 +21,20 @@ def shots_of(take,first,last,out):
             if e['kind']=='player_hurt' and e['weapon'] not in('inferno','hegrenade'): H.append((f,e['attacker'])); P[f]=[x['world'][:3] for x in r['entities'] if x['role']=='player']
     best=max(fit,key=lambda u:(fit[u][1]/sum(fit[u]),fit[u][1]),default=None); me=best if best is not None and fit[best][1]/sum(fit[best])>.8 else None
     S=[s[:2] for s in S if me is not None and s[2]==me]; F={s[0] for s in S}; H=[dict(frame=f,players=P[f]) for f,u in H if u==me and f in F]; json.dump(dict(shots=S,hits=H,muzzle=M),open(str(out),'w')); return S,H
+KINDS=dict(Casings=(),Smoke=('recorded smoke','explosion_child_smoke'),Fire=('recorded fire','explosions'),Impacts=('bullet impacts','scorch marks','tracers and blood'))
+def arrange(main):
+    """Sorts what a recording adds into two collections of the scene: Gun (gun, hands, sleeves, flash and its lamp) and Effects, with one collection
+    in it per kind. Other effects the importer made keep their own place inside Effects. Objects keep their names and parents."""
+    import bpy; top=main.collection.children; g=bpy.data.collections.get('First person in the map'); E=top.get('Effects')
+    if g: g.name='Gun'
+    if not E: E=bpy.data.collections.new('Effects'); top.link(E)
+    K={}
+    for k in KINDS: K[k]=bpy.data.collections.new(k); E.children.link(K[k]); K[k].name=k
+    for c in [c for c in E.children if c not in K.values()]:
+        k=next((k for k,w in KINDS.items() if any(c.name.lower().startswith(x) for x in w)),None)
+        if k: E.children.unlink(c); K[k].children.link(c)
+    for o in [o for o in (g.objects if g else []) if o.name.lower().startswith('casing')]: g.objects.unlink(o); K['Casings'].objects.link(o)
+    return {c.name:len(c.all_objects) for c in ([g] if g else [])+list(K.values())}
 def finish(q,shot_file,local,extras=None):
     """`local`: game (.../game/csgo), cache, source2viewer. `extras`: the demo's bullets and grenades (JSON). Returns what was built."""
     main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); FP=bpy.data.scenes['First-person models']
@@ -70,20 +84,29 @@ def finish(q,shot_file,local,extras=None):
     t=main.compositing_node_group; L=[x for x in t.nodes if x.bl_idname=='CompositorNodeRLayers']; fg=next(x for x in L if x.scene!=main); bg=next(x for x in L if x.scene==main)
     nx=bg.outputs['Image'].links[0].to_node; t.links.new((bg if nx.bl_idname=='CompositorNodeAlphaOver' else nx).outputs['Image'],next(x for x in t.nodes if x.bl_idname=='NodeGroupOutput').inputs['Image']); t.nodes.remove(fg)
     B=lambda n:next((len(c.all_objects) for c in (E_.children_recursive if E_ else []) if c.name.startswith(n)),0); d=json.load(open(shot_file)) if shot_file else dict(shots=[],hits=[])
-    return dict(scene=main.name,frames=main.frame_end,fps=main.render.fps,shots=len(d['shots']),hits=len(d['hits']),smokes=B('Recorded smoke'),fire=B('Recorded fire'))
+    if q['light']['gun_apart']: import gun_bounce; print('LIGHT no bounced light on the gun, materials',gun_bounce.apply())   # for a scene whose map has bounces
+    A=arrange(main); print('ONE collections',A)
+    return dict(collections=A,scene=main.name,frames=main.frame_end,fps=main.render.fps,shots=len(d['shots']),hits=len(d['hits']),smokes=B('Recorded smoke'),fire=B('Recorded fire'))
+def quality(s,q):
+    """Render settings on the finished scene."""
+    c=s.cycles; r=s.render; r.engine='CYCLES'; c.device='GPU'; c.samples=q['render']['samples']; c.use_denoising=True; c.denoiser='OPTIX'; c.denoising_use_gpu=True; r.resolution_percentage=q['render']['percent']; r.use_persistent_data=True
+    r.image_settings.file_format='PNG'; r.image_settings.color_mode='RGB'; r.use_simplify=True; c.texture_limit_render=str(q['render']['textures'] or 'OFF')
 def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_size=1024,tell=None,map_file=None,extras=None):
-    """`take`: a SourceMVM recording folder, only read. `local` as in finish(), plus sourcemvm (its folder with src/) and map_data_tool.
+    """`take`: a SourceMVM recording folder, only read. `local` as in finish(), plus sourcemvm (its folder with src/) and map_data_tool. importer_fixes: a folder with a newer blender_take_lightmaps.py and what it imports, used in place of SourceMVM's own.
     `map_file`: another map or a small .blend instead of the recorded map; a .blend gets no map lighting."""
-    import runpy,shutil; q=settings.merge(options); src=os.path.join(str(local['sourcemvm']),'src','Python','blender'); src in sys.path or sys.path.insert(0,src); fixed=os.path.join(str(scratch),'take'); os.makedirs(fixed)
+    import runpy,shutil; q=settings.merge(options); src=os.path.join(str(local['sourcemvm']),'src','Python','blender'); src in sys.path or sys.path.insert(0,src); new=local.get('importer_fixes'); new and (sys.path.insert(0,str(new)),__import__('blender_take_lightmaps')); fixed=os.path.join(str(scratch),'take'); os.makedirs(fixed)
     for n in os.listdir(str(take)):   # all but the scene, which is written anew; the importer also wants the recorded picture
         p=os.path.join(str(take),n)
         if n!='scene.jsonl': (shutil.copytree if os.path.isdir(p) else shutil.copy2)(p,os.path.join(fixed,n))
     tell and tell('Steadying the gun and hands'); keep=sys.argv; sys.argv=['fix',os.path.join(str(take),'scene.jsonl'),os.path.join(fixed,'scene.jsonl')]
     try: runpy.run_path(os.path.join(h,'fix_viewmodel2.py'),run_name='__main__')
     finally: sys.argv=keep
+    import private; names=private.blank(fixed)   # no name or SteamID ever gets into the scene
     shot_file=os.path.join(str(scratch),'shots.json'); shots_of(fixed,in_tick,out_tick,shot_file)
     import blender_take as mvm; said=mvm.export_progress
     if tell: mvm.export_progress=lambda m:(said(m),tell(m))
     try: mvm.main([str(a) for a in('--take',fixed,'--output',os.path.join(str(scratch),'scene.blend'),'--gameinfo',os.path.join(str(local['game']),'gameinfo.gi'),'--vrf',local['source2viewer'],'--cache',local['cache'],'--in-tick',in_tick,'--out-tick',out_tick,'--engine','cycles','--max-texture',texture_size,*(('--map',map_file) if map_file else ()),*(('--full-map',) if str(map_file).endswith('.blend') else ('--map-data-tool',local['map_data_tool'],'--baked-lighting','--keep-map-fragments','--visible-area')))])
     finally: mvm.export_progress=said
-    r=finish(q,shot_file,local,extras); v=os.path.join(str(scratch),'scene-volumes'); r['folders']=[v] if os.path.isdir(v) else []; return r
+    r=finish(q,shot_file,local,extras); left=private.check(names)
+    if left: raise RuntimeError(f'a player name or ID is still in the scene: {left}')
+    v=os.path.join(str(scratch),'scene-volumes'); r['folders']=[v] if os.path.isdir(v) else []; return r

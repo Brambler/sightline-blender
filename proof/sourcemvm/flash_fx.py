@@ -33,10 +33,10 @@ def add(shots,muzzle,view,files,Q,ALL,new,fps,slow=1.):
             for b in B:
                 for s in b.shapes(F_['glow']):
                     if s['bloom'] and not F_['glow']: continue   # drawn as one soft glow below
-                    e_=getattr(b,'flame',False); s=dict(s,blood=False,power=s['power']*F_['strength'],a=s['a']*(dim if e_ else 1),c=tuple(x*y for x,y in zip(s['c'],F_['tint'])),r=s['r']*F_['size']*(small if e_ else 1),small=0.,big=s['big'] or 9e9)
+                    e_=getattr(b,'flame',False); s=dict(s,blood=False,power=s['power']*F_['strength'],a=s['a']*(dim if e_ else 1),c=tuple(x*y for x,y in zip(s['c'],F_['tint'])),r=s['r']*F_['size']*(small if e_ else 1),frame=s['frame']*(F_['play'] if e_ else 1),small=0.,big=s['big'] or 9e9)
                     z,pw=F_['streak'] if s['kind']=='trail' and 'steam' in str(s['tex']) else (1.,1.); s['r']*=z; s['power']*=pw; s['c']=tuple(1-(1-x)*.55 if z!=1. else x for x in s['c'])   # pale side streaks
                     for k in('x','tail'):
-                        if k in s: v=m@impacts.Vector([a*U*F_['size']*z for a in s[k]]); s[k]=[a/U for a in v]
+                        if k in s: v=m@impacts.Vector([a*U*F_['size']*z*(small if e_ else 1) for a in s[k]]); s[k]=[a/U for a in v]
                     S.append((s,[(F_['smoke_light'],)*3]*6))
             if F_['haze'] and not late and any(getattr(b,'flame',False) for b in B):
                 e=view(f)[0].translation; x=e.lerp(m@impacts.Vector((2*U,0,0)),.75); S.append((dict(kind='sprite',tex='soft',x=[a/U for a in x],r=F_['haze_size']*.75,a=1.,c=tuple(F_['haze_color']),power=F_['haze']*much*(.35 if f==f0 else 1.),add=True,lum=False,ramp=None,flip=False,seq=0,frame=0.,roll=0.,rnd=0.,fresh=0.,lit=0.,small=0.,big=9e9,fade=(9e9,1e10),blood=False),[(1,)*3]*6))
