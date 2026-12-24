@@ -41,6 +41,7 @@ def add(file,space,F,G_,Z,local=None,Q=None):
         flash_fx.add([(f,k) for f,k in d['shots'] if f<=N],muzzle,view,files,Q or {},F['cs2'],flat,main.render.fps); main.cycles.transparent_max_bounces=max(main.cycles.transparent_max_bounces,64)
     for num,(f0,kind) in enumerate(d['shots']):
         POWER=[p*(F['silenced'] if 'silencer' in kind or kind=='mp5sd' else 1) for p in F['power']]
+        g={**G_,**G_['guns'].get(kind,{})}; lamp=g['power']; hush=F['silenced'] if 'silencer' in kind or kind=='mp5sd' else 1   # the light on the gun keeps its own time
         FR=[f for f in range(f0,f0+len(POWER)) if f<=N and d['muzzle'][f-1] and (f==f0 or not any(s==f for s,_ in d['shots']))]
         for f in range(f0+1,f0+len(POWER)):   # a new shot takes over from the last
             if f not in FR: FR=[x for x in FR if x<f]; break
@@ -55,10 +56,11 @@ def add(file,space,F,G_,Z,local=None,Q=None):
                 for x in('location','rotation_quaternion','scale','color'): o.keyframe_insert(x,frame=f)
             lo.location=p+fw*G_['ahead']+C.to_quaternion()@Vector((0,1,0))*G_['above']; lo.keyframe_insert('location',frame=f)
         for o in(*O,lo): key(o,'hide_render',[False]*len(FR),f0,True)
-        key(lo,(ld,'energy'),[G_['on']*G_['watts']*POWER[f-f0] for f in FR],f0,0.)
+        key(lo,(ld,'energy'),[g['on']*g['watts']*lamp[f-f0]*hush if f-f0<len(lamp) else 0. for f in FR],f0,0.)
         if Z['on'] and not any(k in kind for k in Z['none']):
             c=new(f'Casing {num}',cases.get(kind) or cases.setdefault(kind,casing(kind,Z))); ax=Vector((R.uniform(-1,1),R.uniform(-1,1),R.uniform(-.4,.4))).normalized(); base=Euler((R.uniform(-.2,.2),math.pi/2,R.uniform(-.2,.2))).to_quaternion(); G=[f for f in range(f0+Z['delay'],f0+Z['delay']+len(PATH)) if f<=N]
+            soon=num and d['shots'][num-1][1]==kind and f0-d['shots'][num-1][0]<=Z['burst']*main.render.fps; way=Z['later'][kind] if soon and kind in Z['later'] else PATH; wide=1+(R.uniform(-1,1)*Z['vary'] if way is not PATH else 0)
             for i,f in enumerate(G):
-                C,k=view(f); z=Z['distance']+Z['drift']*i; x,y=PATH[i]; asp=main.render.resolution_y/main.render.resolution_x; c.location=C@Vector(((2*x-1)*k*z,(1-2*y)*k*asp*z,-z)); c.rotation_quaternion=C.to_quaternion()@Quaternion(ax,Z["spin"]*i)@base; c.keyframe_insert('location',frame=f); c.keyframe_insert('rotation_quaternion',frame=f)
+                C,k=view(f); z=Z['distance']+Z['drift']*i; x,y=way[min(i,len(way)-1)]; x=way[0][0]+(x-way[0][0])*wide; asp=main.render.resolution_y/main.render.resolution_x; c.location=C@Vector(((2*x-1)*k*z,(1-2*y)*k*asp*z,-z)); c.rotation_quaternion=C.to_quaternion()@Quaternion(ax,Z["spin"]*i)@base; c.keyframe_insert('location',frame=f); c.keyframe_insert('rotation_quaternion',frame=f)
             if G: key(c,'hide_render',[False]*len(G),G[0],True)
     print('ONE shots',len(d['shots']),'flash',F['on'],'light',G_['on'],'casing',Z['on'])

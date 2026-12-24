@@ -199,6 +199,10 @@
               "Sunset clouds"
             ],
             [
+              "blue",
+              "Blue evening clouds"
+            ],
+            [
               "stars",
               "Starry night"
             ],
@@ -293,6 +297,31 @@
             1.0
           ],
           "help": "Tints the haze."
+        }
+      ]
+    },
+    {
+      "id": "snow",
+      "kind": "mood",
+      "label": "Snow",
+      "settings": [
+        {
+          "id": "ground",
+          "label": "Snow on the ground",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "How much of the open ground, roofs and ledges is white. Under a roof it stays bare."
+        },
+        {
+          "id": "falling",
+          "label": "Falling snow",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 3.0,
+          "help": "How thick the snow falls. 1 is a steady snowfall, 3 is close to a blizzard. None falls indoors."
         }
       ]
     },

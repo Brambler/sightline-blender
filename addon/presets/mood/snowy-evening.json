@@ -1,0 +1,38 @@
+{
+  "label": "Snowy evening",
+  "about": "Falling snow, white ground, blue light and warm windows.",
+  "order": 10,
+  "settings": {
+    "world": {
+      "wet": 0.4
+    },
+    "light": {
+      "sun": "off",
+      "height": 1,
+      "sky": "blue",
+      "sky_strength": 0.45,
+      "lamps": 10,
+      "windows": 0.35,
+      "windows_strength": 2.0
+    },
+    "air": {
+      "haze": 0.3,
+      "haze_colour": [
+        0.72,
+        0.84,
+        1.0
+      ]
+    },
+    "snow": {
+      "ground": 1.0,
+      "falling": 1.0
+    },
+    "players": {
+      "light": 0.5
+    },
+    "finish": {
+      "exposure": 2.0,
+      "bloom": 0.35
+    }
+  }
+}

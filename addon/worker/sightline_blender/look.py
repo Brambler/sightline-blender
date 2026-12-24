@@ -133,6 +133,8 @@ def apply(shot, settings):
     players(shot, settings["players"], settings["world"]["style"])
     light(scene, settings["light"], settings["players"])
     air(shot, settings["air"])
+    from . import snow      # it uses this file's tools
+    snow.apply(shot, settings["snow"], settings["finish"]["exposure"])
     effects(shot, settings["effects"])
     camera(scene, shot, settings["camera"])
     finish(scene, shot, settings["finish"])
@@ -374,6 +376,8 @@ SKIES = {
              "strength": 1.0},
     "storm": {"picture": "sky_storm", "dome": (0.25, 0.29, 0.35), "gain": 0.22, "warm": 0.15, "fill": 1.15,
               "strength": 1.0},
+    "blue": {"picture": "sky_storm", "dome": (0.25, 0.29, 0.35), "gain": 0.22, "warm": 0.15, "fill": 1.15,
+             "strength": 1.0, "tint": (0.40, 0.70, 1.32)},
     "stars": {"picture": None, "dome": (0.0021, 0.0034, 0.007), "gain": 0.0, "warm": 0.0, "fill": 1.15, "stars": 1.0,
               "strength": 1.0},
 }
@@ -477,6 +481,10 @@ def light(scene, s, players):
         if sky.get("stars"):        # more light from the night sky, not bigger stars
             sky["stars"] /= max(1.0, s["sky_strength"])
         lifelike.world(scene, {"toward": aim, "sky": sky})
+        if "tint" in sky:
+            k = Nodes(scene.world.node_tree)
+            for b in [n for n in k.tree.nodes if n.type == "BACKGROUND"]:
+                k.put(b.inputs["Color"], k.mix(k.current(b.inputs["Color"]), sky["tint"], 1.0, "MULTIPLY"))
         return
     world = bpy.data.worlds.new("Sky")
     world.use_nodes = True
@@ -801,6 +809,9 @@ def quality(scene, shot, s):
     # Every cut-out leaf in front of the ground takes one; past the limit a ray comes back black, as black clumps of grass.
     c.transparent_max_bounces = 128
     c.volume_bounces = 0
+    # Even haze in 9.6 s a frame instead of 17.4, and it looks the same. Lumpy smoke hasn't been compared: it keeps the slow way.
+    smoky = shot.doc["kind"] == "pov" or any(e["kind"] == "smoke" for e in shot.doc["effects"])
+    c.volume_biased = not smoky
     c.use_adaptive_sampling, c.adaptive_threshold = True, 0.02
     c.use_denoising, c.denoiser = s["denoise"], "OPENIMAGEDENOISE"
     c.denoising_use_gpu = True      # on the processor it takes longer than drawing the frame
