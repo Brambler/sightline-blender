@@ -27,7 +27,7 @@ def add(shots,muzzle,view,files,Q,ALL,new,fps,slow=1.):
                 for p in b.parts: p[F.LIFE]=max(p[F.LIFE],F_['streak_life'])
         much=G.uniform(*F_['haze_vary']); weak=H.random()<F_['weak']; k_=F_['weak_look'] if weak else dict(strength=1.,size=1.,tint=F_['tint'])   # some shots only give a large, dim, red puff
         for f in range(f0,f0+math.ceil(F_['seconds']/dt)):
-            m=muzzle(f)
+            m=muzzle(f); k_=({**F_['weak_look'],**F_['weak_first']} if f==f0 else F_['weak_look']) if weak else k_   # a weak shot starts as a faint tan puff
             for b in B:
                 for _ in range(steps): b.step(dt*((.5 if getattr(b,'flame',False) else F_['streak_start']) if f==f0 else 1)/steps)
             if m is None: break

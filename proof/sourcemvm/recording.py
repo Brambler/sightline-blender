@@ -38,12 +38,13 @@ def arrange(main):
 def finish(q,shot_file,local,extras=None):
     """`local`: game (.../game/csgo), cache, source2viewer. `extras`: the demo's bullets and grenades (JSON). Returns what was built."""
     main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); FP=bpy.data.scenes['First-person models']
-    if any(q['map'].values()):
+    if any(q['map'][k] for k in('tint_masks','second_layer','steam')):
         import map_fixes; bpy.context.window.scene=main; G=str(local['game']); M_=main.get('mvm_map_asset','')
         map_fixes.apply(q['map'],os.path.join(str(local['cache']),'map-fixes'),str(local['source2viewer']),G+'/pak01_dir.vpk',[x for x in [G+'/maps/'+os.path.splitext(M_)[0]+'.vpk'] if os.path.exists(x)])
     lamps=bpy.data.collections.get('Stationary light highlights'); n=0   # the importer's lamps for shine only; Cycles ignores the way it says so, and they lit walls and smoke as well
     for o in (lamps.all_objects if lamps else []): o.visible_diffuse=o.visible_volume_scatter=o.visible_transmission=False; n+=1
     print('LIGHT lamps kept to highlights',n)
+    if q['map']['doubled_cards']: import doubles; print('ONE doubled cards parted, could not move',doubles.part_all())   # the add-on's own doubles.py
     if q['sun_shadows']['on']: import sun_shadows; sun_shadows.apply(main,q['sun_shadows'])
     if q['gun']['on']:
         if q['gun']['custom']:
@@ -60,17 +61,24 @@ def finish(q,shot_file,local,extras=None):
         for k in('smoke','fire'):
             if k in n and not q[k]['on']: c.hide_render=True
         if n.startswith('explosion_child_smoke') and not q['smoke']['wisps']: c.hide_render=True   # loose streaks CS2 doesn't show above the cloud
-    for m in {x for o in (E_.all_objects if E_ else []) if 'mvm_smoke_color' in o for x in o.data.materials if x}:
+    import smoke_shape; SM={}   # a cloud's own material, and how open the sky above it is
+    for o in (E_.all_objects if E_ else []):
+        if 'mvm_smoke_color' in o:
+            up_=smoke_shape.open_sky(main,o); print('ONE smoke',o.name,'sky above it %.2f'%up_); SM.update({x:up_ for x in o.data.materials if x})
+    for m,up_ in SM.items():
         w=next((n for n in m.node_tree.nodes if n.bl_idname=='ShaderNodeMath' and n.operation=='POWER' and abs(n.inputs[1].default_value-1.85)<1e-4),None)
         if w and q['smoke']['edge']:   # the importer feathers CS2's cells outwards; thick smoke would make that rim solid
             T=m.node_tree; to=[l.to_socket for l in w.outputs[0].links]; e=T.nodes.new('ShaderNodeMapRange'); e.interpolation_type='SMOOTHSTEP'; e.label='Smoke edge'; e.location=(w.location.x+60,w.location.y-160); e.inputs[1].default_value,e.inputs[2].default_value=q['smoke']['edge']; T.links.new(w.outputs[0],e.inputs[0]); [T.links.new(e.outputs[0],t) for t in to]
         for n in m.node_tree.nodes:
-            d={'Smoke density':'density','Skylight':'sky','Ambient fill':'fill'}.get(n.label) if n.bl_idname=='ShaderNodeValue' else None
-            if d: n.outputs[0].default_value*=q['smoke'][d]
+            if n.bl_idname=='ShaderNodeTexNoise' and q['smoke']['detail'] is not None: n.inputs['Detail'].default_value=q['smoke']['detail']
+            if n.bl_idname=='ShaderNodeTexImage' and q['smoke']['shape']['on']: n.interpolation='Linear'   # cell by cell shows as blocks
+            d={'Smoke density':'density','Skylight':'sky','Ambient fill':'fill','Edge movement':'drift'}.get(n.label) if n.bl_idname=='ShaderNodeValue' else None
+            if d: n.outputs[0].default_value*=q['smoke'][d]*(min(1,max(q['smoke']['indoors'],2*up_)) if d=='sky' else 1)
+            if n.bl_idname=='ShaderNodeMath' and n.operation=='POWER' and abs(n.inputs[1].default_value-2)<1e-4: n.inputs[1].default_value=q['smoke']['top']   # the importer spreads the sky's light over the whole upper half
             if n.bl_idname=='ShaderNodeVolumePrincipled':
                 for k in('Color','Emission Color'):
                     if n.inputs[k].is_linked: print('ONE smoke',k,'is driven, left alone'); continue
-                    v=n.inputs[k].default_value; g=.2126*v[0]+.7152*v[1]+.0722*v[2]; old=[round(x,2) for x in v[:3]]; z=q['smoke']; t=z['tint']; base=[z['white']]*3 if k=='Color' else [z['bright']*g*w for w in z['color']]; n.inputs[k].default_value=(*[min(1,b*(1-t)+x*t) for b,x in zip(base,v)],1); print('ONE smoke',k,old,'->',[round(x,2) for x in n.inputs[k].default_value[:3]])
+                    v=n.inputs[k].default_value; old=[round(x,2) for x in v[:3]]; z=q['smoke']; t=z['tint']; base=(list(z['white']) if isinstance(z['white'],(list,tuple)) else [z['white']]*3) if k=='Color' else [z['bright']*w for w in z['color']]; n.inputs[k].default_value=(*[min(1,b*(1-t)+x*t) for b,x in zip(base,v)],1); print('ONE smoke',k,old,'->',[round(x,2) for x in n.inputs[k].default_value[:3]])
     P_=next((c for c in (E_.children_recursive if E_ else []) if c.name=='Source 2 particles'),None); done=0
     for m in {x for o in (P_.all_objects if P_ else []) if o.type=='MESH' for x in o.data.materials if x}:   # smoke wisps have the team colour fixed in their shader
         for n in m.node_tree.nodes:
@@ -85,6 +93,7 @@ def finish(q,shot_file,local,extras=None):
     nx=bg.outputs['Image'].links[0].to_node; t.links.new((bg if nx.bl_idname=='CompositorNodeAlphaOver' else nx).outputs['Image'],next(x for x in t.nodes if x.bl_idname=='NodeGroupOutput').inputs['Image']); t.nodes.remove(fg)
     B=lambda n:next((len(c.all_objects) for c in (E_.children_recursive if E_ else []) if c.name.startswith(n)),0); d=json.load(open(shot_file)) if shot_file else dict(shots=[],hits=[])
     if q['light']['once'] or q['light']['sun_shine']: import stored_light; stored_light.apply(main,q['light'])
+    print('ONE smoke with its own sun',smoke_shape.sun(main,[o for o in (E_.all_objects if E_ else []) if 'mvm_smoke_color' in o],q['smoke']['sun']))   # after the sun's shine, which goes by what the sun leaves out
     if q['light']['gun_apart']: import gun_bounce; print('LIGHT no bounced light on the gun, materials',gun_bounce.apply())   # for a scene whose map has bounces
     A=arrange(main); print('ONE collections',A)
     return dict(collections=A,scene=main.name,frames=main.frame_end,fps=main.render.fps,shots=len(d['shots']),hits=len(d['hits']),smokes=B('Recorded smoke'),fire=B('Recorded fire'))
@@ -105,6 +114,7 @@ def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_si
     import private; names=private.blank(fixed)   # no name or SteamID ever gets into the scene
     shot_file=os.path.join(str(scratch),'shots.json'); shots_of(fixed,in_tick,out_tick,shot_file)
     import blender_take as mvm; said=mvm.export_progress
+    if q['smoke']['shape']['on']: import blender_take_smoke,smoke_shape; smoke_shape.install(blender_take_smoke,q['smoke']['shape'])
     if tell: mvm.export_progress=lambda m:(said(m),tell(m))
     try: mvm.main([str(a) for a in('--take',fixed,'--output',os.path.join(str(scratch),'scene.blend'),'--gameinfo',os.path.join(str(local['game']),'gameinfo.gi'),'--vrf',local['source2viewer'],'--cache',local['cache'],'--in-tick',in_tick,'--out-tick',out_tick,'--engine','cycles','--max-texture',texture_size,*(('--map',map_file) if map_file else ()),*(('--full-map',) if str(map_file).endswith('.blend') else ('--map-data-tool',local['map_data_tool'],'--baked-lighting','--keep-map-fragments','--visible-area')))])
     finally: mvm.export_progress=said
