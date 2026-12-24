@@ -21,8 +21,8 @@ def mist(color):
 def show(o,frames):
     for f,v in [(max(frames[0]-1,0),True),(frames[0],False),(frames[-1]+1,True)]: o.hide_render=v; o.keyframe_insert('hide_render',frame=f)
 def others(bullets,T,main,mesh,new,off,seed=9):
-    """The other players' tracers. The demo has where each shot started, its direction and how far it may miss, but not where it went, so the miss is
-    drawn at random. CS2 shows other players a little late (T['late'] frames), and the line runs on by T['others_step'] metres in each frame."""
+    """The other players' tracers. The demo has where each shot started, its direction and how far it may miss, but not where it went. streaks.py reads
+    that from the recording's own picture; without it the miss is drawn at random. CS2 shows other players a little late (T['late'] frames), and the line runs on by T['others_step'] metres in each frame."""
     from blender_take import source_position,SOURCE_TO_BLENDER
     R=random.Random(seed); t0=main.get('mvm_demo_in_tick',0); n=0
     mine={o.name for k in('First person in the map','Gun','Effects','Viewmodel') for c in [bpy.data.collections.get(k)] if c for o in c.all_objects}
@@ -36,11 +36,13 @@ def others(bullets,T,main,mesh,new,off,seed=9):
         return o+d*60
     for i,b in enumerate(bullets):
         f=b['packet_tick']+off-t0+1; a,y=[math.radians(x) for x in b['angles'][:2]]; m,w=R.random()*b.get('spread',.01),R.random()*math.tau
-        if f<1 or f+T['late']>main.frame_end: continue
+        late=b.get('late',T['late'])
+        if f<1 or f+late>main.frame_end or 'miss' in b and not b['miss']: continue   # miss None: CS2's picture shows no streak for it (streaks.py)
         main.frame_set(f); o=source_position(b['origin']); eye=main.camera.matrix_world.translation
         if (o-eye).length<40*U: continue   # the watched player's own
+        if b.get('miss'): m,w=b['miss']   # read from the recording's picture (streaks.py)
         d=(SOURCE_TO_BLENDER.to_3x3()@Vector((math.cos(a)*math.cos(y),math.cos(a)*math.sin(y),-math.sin(a)))).normalized(); s=d.cross(Vector((0,0,1))).normalized(); d=(d+s*m*math.cos(w)+s.cross(d)*m*math.sin(w)).normalized()
-        st=o+d*30*U-Vector((0,0,6*U)); v=end(o+d*30*U,d)-st; k_=T['others_step']/max(v.length,.01); G=[(f+T['late']+j,(max(0,j*k_-.03),min(1,(j+1)*k_),T['others_strength'])) for j in range(min(6,math.ceil(1/k_))) if f+T['late']+j<=main.frame_end]; h=new(f'Tracer of others {i}',mesh); h.visible_shadow=False
+        st=o+d*30*U-Vector((0,0,6*U)); v=end(st,d)-st; k_=T['others_step']/max(v.length,.01); G=[(f+late+j,(max(0,j*k_-.03),min(1,(j+1)*k_),T['others_strength'])) for j in range(min(6,math.ceil(1/k_))) if f+late+j<=main.frame_end]; h=new(f'Tracer of others {i}',mesh); h.visible_shadow=False
         if not G: continue
         for x,(u0,u1,al) in G:
             h.location=st+v*u0; h.rotation_quaternion=v.to_track_quat('Z','Y'); h.scale=(T['others_radius'],T['others_radius'],v.length*(u1-u0)); h.color=(al,al,al,1); [h.keyframe_insert(k,frame=x) for k in('location','rotation_quaternion','scale','color')]
@@ -80,5 +82,5 @@ def add(file,space,T,B,landed=None,extras=None):
     if T['on'] and T['others'] and extras:
         rod=me.copy(); rod.name='Tracer of others'
         for v in rod.vertices: r_=math.hypot(v.co.x,v.co.y); v.co.x/=r_; v.co.y/=r_
-        others(json.load(open(extras)).get('bullets',[]),T,main,rod,new,T['ticks_ahead'])
+        others(json.load(open(extras)).get('bullets',[]),T,main,rod,new,main.get('ticks_ahead',T['ticks_ahead']))
     print('ONE tracers',count[0],'blood',count[1])

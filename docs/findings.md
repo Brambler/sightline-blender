@@ -114,7 +114,6 @@ Checked on single frames of the AK and MP9 clips, beside CS2's own picture.
 
 - **Light on the gun, players and props.** CS2 stores light samples through the map (94 boxes on Nuke) and lights moving things from them. SourceMVM's importer has code for this, but newer maps write one number as text (`"2"`, quotes included), so it dropped every box without a word and used the ground below: a nearly black or blue gun indoors. `sourcemvm.patch` fixes the reader. `probe_light.py` does the same for a scene that is already imported (33-63 s, no new import); `recording.py` calls it. With the samples the gun, gloves and sleeve match CS2's colours in three indoor frames and one outdoor frame. Bounces from the walls stay off: the samples hold them already, and the importer drops walls the player never sees.
 - **Map materials.** `map_fixes.py` puts back what the importer leaves out: tint masks (dark sign panels, container trim), a second texture layer (the radiation signs, which are not projected decals as first written here) and the moving masks of the cooling-tower steam, which the importer drew as plain haze.
-- **Smoke shading.** The importer lets the cloud glow by itself, which hides the sun's shading. Four times the density, white smoke and less glow (`smoke` in `settings.py`) give CS2's blue-grey folds.
 
 ### Impacts, blood, scorch marks, blasts and flashes from the game's own files
 
@@ -122,9 +121,10 @@ The recording doesn't say where a bullet landed, but the demo does: every bullet
 
 - **`fx_sim.py`** plays the small particle files of CS2 itself (emitters, forces, fades, colour ramps), so sizes, counts and timing come from the game. **`impacts.py`** turns them into cards in Blender: sparks, dust, chips and bullet holes by the surface that was hit, scorch marks under old grenades, blood in the air, and stains on the wall behind.
 - **`flash_fx.py`** plays each gun's own muzzle flash; a gun it doesn't know is looked up in its model. Every shot picks its flames and side streaks anew, as CS2 does, so single shots never match but a row of them does. The AK is matched shot by shot (four bright frames, then a sharp drop, and a wide soft glow); the MP9 frame by frame over a burst; the Glock on a few shots; other guns are only known to find their effect.
-- **Not every shot flashes alike.** Of the AK clip's 17 shots, five give only a large, dim, red puff, and the rest the full yellow flame (`weak`, `weak_look`). An MP9 shot is a red or yellow puff for two frames, then pale streaks in an X for frames 1 to 3 (`streak_*`), or only a small wisp. Compare every frame of a burst (`strip.py`), not single good ones: ours first drew every AK shot at full strength, and single frames hid that.
+- **Not every shot flashes alike.** Of the AK clip's 17 shots, five give only a large, dim, red puff, and the rest the full yellow flame (`weak`, `weak_look`). An MP9 shot is a red or yellow puff for two frames, then pale streaks in an X for frames 1 to 3 (`streak_*`), or only a small wisp. Compare every frame of a burst (`strip.py`), not single good ones: ours first drew every AK shot at full strength, and single frames hid that. CS2's weak AK shot starts as a faint tan puff (`weak_first`) and is soft pink for three frames after. The AK's flame was twice CS2's area over all 17 shots (median 2,153 against 912 pixels at 960x540), so its size went from .78 to .57.
 - **The flash's light on the hands** starts one frame after the flame and lasts three, for the AK and the MP9 alike (`flash_light.power`). For the MP9 it sits at the muzzle and fades with distance; for the AK it sits above it. A gun can have its own value for any of these settings.
-- **Other players' shots.** The long bright lines in the MP9 clip are the opponent's bullets passing. `tools/extras` lists every bullet in the demo with its start, direction and possible miss, and `hits.py` draws them two frames after the shot, 16 m a frame, as CS2 does. The miss itself isn't in the demo, so it is drawn at random: the line starts in the right place at the right time, but doesn't follow CS2's exactly.
+- **Other players' shots.** The long bright lines in the MP9 clip are the opponent's bullets passing. `tools/extras` lists every bullet in the demo with its start, direction and possible miss. The miss itself isn't in the demo (the seed it carries doesn't reproduce it), but CS2's own picture in the recording shows the line. `streaks.py <take> <extras> <out>` turns a line about the shooter's gun in each picture, keeps the angle that got brighter for one frame, and writes the miss and the exact frame into the extras. Eight of ten streaks in the MP9 clip and four in the AK clip were found, all inside the bullet's own spread; a bullet with no streak in CS2's picture gets none. For a shooter outside the picture the miss is still drawn at random.
+- **Demo and picture are about one tick apart**, for bullets and grenades alike (three takes: 17 of 17 shots, 20 of 20 shots, and an HE blast). We first assumed 13 to 20 ticks. The shots of a burst come at an even beat, so that also seemed to fit, but each shot then used the bullet of two or three shots earlier, up to 10 degrees off, and the opponent's streaks came 18 frames late. `impacts.line_up` now tries every offset on the whole clip and takes the one whose bullets start nearest the eye. Line up a whole burst and its ends, never single shots. Where the shots can't be paired for certain (the player stands still in the middle of a burst, or most shots have no bullet) nothing is guessed: the import prints a warning and the shots go to the middle of the picture.
 - **`explosion.py`** draws an HE blast: dark smoke with fire in its cracks.
 - **`sun_shadows.py`**: the thin lines on Nuke's ground are **shadows of cables overhead**, not rails as first written here. The importer took sun shadows from the baked light only, which is too coarse for them. Now the map's own meshes block the sun, and the bake is only a rough guide.
 
@@ -133,7 +133,6 @@ Traps:
 - Many effect pictures keep their shape in their **brightness**, not in alpha (`RGBALPHA` in the file). Read as alpha, a blast is a black square.
 - Blender draws only **one** of several see-through cards at the same depth. Give each layer its own.
 - Layers marked "only in the bloom pass" are blurred widely by CS2. Drawn sharp they are far too strong; one soft round glow stands in for them.
-- The importer spreads the smoke's cells outwards. With thick smoke that rim turns solid, so `smoke.edge` cuts it back.
 - CS2's flash light hardly fades along the gun. Blender's own falloff lit the ground and left the gun dark.
 
 ### Stored light was counted one bounce too many (24 December)
@@ -159,11 +158,22 @@ Brightness before the tone curve, with CS2 as 1.00:
 
 The gun needed no lift. One cost: very rough surfaces mirror glowing walls less than they should, clear in `stored_light_test.py`'s made-up corner and not visible on Nuke. `lightpair.py` draws frames before and after.
 
+### Smoke: its outline, its sun and its colour (24 December)
+
+Our clouds were white, round and hard, like cauliflower. CS2's are grey-blue, bright on top, and dark where a roof keeps the sun off. Four causes:
+
+- **Outline.** CS2 records which 12-unit cells hold smoke, with gaps between them. The importer fills the gaps with a round blob: 10,372 cells where 1,642 were recorded. `smoke_shape.py` wraps the recorded cells instead, pads them by 1.7 cells and softens the edge. It adds nothing further than 4.7 cells from recorded smoke, so smoke can't fill the room next door.
+- **Sun.** The importer's cloud mostly glows by itself, and that hides the sun's shading. The smoke now has its own copy of the sun, 1.65 times as strong as the walls' sun, and far less glow. The sharp diagonal line under the garage roof comes from that.
+- **Top.** What glow is left stays at the very top (`smoke.top`). CS2's top is about twice as bright as its middle.
+- **A ceiling above.** Such a cloud must not get a white top. `open_sky` looks straight up from 25 points; with less than half of them free, the glow goes down, to `smoke.indoors` at least.
+
+On the full map CS2 is within 1.0 to 1.2 times ours at the foot, middle and top of the cloud in frame 20. `smoke.shape.on` false gives the importer's dome back.
+
 ### Not right yet
 
 - Garage floors reflect too much: 1.6 times CS2's brightness on frame 230 of the AK clip; cause unknown.
 - In the sun, blue walls are 8 to 9 % too dark, and the front of the red container is still 7 to 24 % too bright.
-- Smoke is too bright: about 1.2 times CS2 in the middle and twice at a doorway. Its own glow depends on height only.
+- Smoke: our cloud rises to a point where CS2's has a flat top, and once it has spread out its middle is about 1.4 times too bright.
 - See-through surfaces such as fences and leaves cast no mesh shadow: `sun_shadows.py` leaves them out, because its ray meets the whole card.
 - The second shot of an AK burst throws its casing a little lower than CS2's. Casing paths after the first shot are measured for the AK only.
 - MP9: when it fires, the fingertips nearest the muzzle get about half of CS2's light; knuckles, sleeve and gun are close. Checked in the small test scene, not on the map yet.
@@ -178,7 +188,7 @@ The gun needed no lift. One cost: very rough surfaces mirror glowing walls less 
 
 ### Memory: never use Blender's own texture limit
 
-Simplify's texture limit also shrinks the map's baked light, two pictures of 8192 pixels. At 512, Nuke's domes came out 9 % too dark and the container orange; at 256 the domes had dark stripes. It was easy to miss by eye in crops and obvious in numbers (`samepic.py`).
+Simplify's texture limit also shrinks the map's baked light, two pictures of 8192 pixels. At 512, Nuke's domes came out 9 % too dark and the container orange; at 256 the domes had dark stripes. It was easy to miss by eye in crops and obvious in numbers (`samepic.py`). Later it caught us again: blue shine on pipes and doors indoors, a blue spot in the garage and a grey roller all came from a leftover 512 in a test's settings, not from the lamps or the map. If blue turns up indoors, check this limit first (`render.textures`, 0 by default).
 
 `fit.py` and `fit_pictures.py` make pictures smaller by kind instead: the map's ordinary textures and the baked light each get their own size, and gun, hands and effects stay whole. The AK clip at 960x540, frames 87 and 117:
 
@@ -196,6 +206,12 @@ Leaving out map parts that never come into view saved nothing: this camera turns
 On an RTX 4070 Ti, Cycles through OptiX left out parts of a chain-link fence and the wires above it. CUDA, on the same card and from the same file, drew them, and matched a Mac. Whole frames took about as long either way (frame 117 at 960x540: 16.1 s with OptiX, 13.9 s with CUDA), but those times include preparing the scene and removing noise, and other work ran on the PC. The drawing alone may be slower with CUDA: the add-on once measured 4.5 s against 6.6 s. `graphics_card.py` picks CUDA first. Checked on one full frame of the map; the cause is unknown.
 
 The noise removal is OpenImageDenoise (prefilter Fast), because every computer has it. OptiX's own needs an NVIDIA card, and `denoise_test.py` showed no difference in smoke, flame or gun.
+
+### The finished video
+
+`makevideo.py` joins frames and the recording's own `audio.wav`, which starts with the recorded video, so the first drawn frame's place there lines them up: all 17 shots sound on their flash's frame. The recording is quiet; one fixed gain brings its loudest peak to -3 dB. Whether a demo holds players' voices can be asked of the demo itself (`demoparser2`'s `parse_voice`; ours has none).
+
+Convert the colours to bt709 and tag them so. FFmpeg's default for pictures is the older bt601, which put parts of a frame up to 11 of 255 off; done right, 99% of small patches are within 2.
 
 ### Working faster, and sharing the PC
 

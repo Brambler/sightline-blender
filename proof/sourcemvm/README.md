@@ -11,10 +11,15 @@ The scripts behind the 3D gun results in [docs/findings.md](../../docs/findings.
 | Read bullets and earlier grenades from a demo copy | `tools/extras` |
 | Import into Blender | `import.sh` |
 | Add gun, light and effects to an imported scene | `recording.py` with `settings.py`; effects in `shots.py`, `flash_fx.py`, `hits.py`, `impacts.py`, `explosion.py`, `sun_shadows.py` (particles: `fx_sim.py`) |
+| Make the video, with sound and right colours | `makevideo.py` |
+| Give smoke CS2's outline, sun and colour | `smoke_shape.py` (settings under `smoke`); `smoke_shape_test.py` needs only Python, `open_sky_test.py` Blender |
+| Part fences and grass whose two sides lie in one place | `doubles.py`, the add-on's own file, copied (`map.doubled_cards`) |
 | Use the map's stored light once, with the sun's shine | `stored_light.py` (switches `light.once`, `light.sun_shine`); `stored_light_test.py` checks it without a map, `lightpair.py` draws frames before and after, `passes.py` splits a frame into its kinds of light |
 | Try values on one loaded scene | `vary.py` |
 | Lay every frame of a burst under CS2's | `strip.py`, `starts.py` |
-| Get a scene ready for another computer | `onescene.py`, `sendable.py`, `search.py` |
+| Find the way other players' bullets passed, from the recording's picture | `streaks.py` (run before the import, on the `extras` file) |
+| Check that every shot gets its own bullet | `line_up_test.py` |
+| Get a scene ready for another computer | `onescene.py` (one scene, no user folder names: `userpaths.py`), `sendable.py` (refuses those names and a texture limit; `sendable_test.py`), `search.py` |
 | Test one effect in an empty scene beside CS2 | `flash_test.py`, `wall_test.py`, `boom_test.py` (`FXCACHE`: a folder for the game's effect files, never committed) |
 | Work out the light around the gun | `cams.py`, `skyvis.py` (on the importer's cached map), `pano.py`, `steady_light.py` |
 | Render the map without the gun | `run_worlds.py` (uses `world.sh`, `bl_world.py`) |

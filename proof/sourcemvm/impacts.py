@@ -250,25 +250,51 @@ def scorch(scene,marks,Q,files,skip=()):
             q=bpy.data.objects.new('Scorch mark',me); q.location=p; col.objects.link(q); plain(q); show(q,max(b['frame'],0),int(gone)); skip.add(q.name); n+=1
             for f,v in((full,Q['strength']*(1.4 if he else 1)),(gone,0)): q.color=(1,1,1,v); q.keyframe_insert('color',frame=int(f))
     scene.cycles.transparent_max_bounces=max(scene.cycles.transparent_max_bounces,64); print('ONE scorch marks',n,[(b['kind'],b['frame']) for b in marks]); return n
+def line_up(shots,bullets,near=16.,turned=14.):
+    """Which bullet is which shot? shots: (demo tick of the frame, eye, view direction in degrees (down, left)); bullets: the same from the demo. The
+    shots of a burst come at an even beat, so a neighbour's bullet fits nearly as well: every offset is tried on the whole clip, and of those that
+    give (almost) every shot a bullet the one wins whose bullets start nearest the eye. No bullet is used twice. Returns ([bullet's number or None],
+    ticks from bullet to picture, what is wrong or None). Where the shots can't be paired for certain nothing is guessed: every shot gets None."""
+    tries=[]
+    for off in range(-12,31):
+        got=[]; far=[]
+        for t,eye,look in shots:
+            best=None
+            for i,(bt,at,aim) in enumerate(bullets):
+                if abs(t-bt-off)>1 or i in got: continue
+                d=math.dist(at,eye); a=math.hypot(aim[0]-look[0],((aim[1]-look[1]+180)%360-180)*math.cos(math.radians(look[0])))
+                if d<near and a<turned and (best is None or (abs(t-bt-off),d)<best[0]): best=((abs(t-bt-off),d),i)
+            got.append(best and best[1]); far+= [best[0][1]] if best else []
+        if far: tries.append((len(far),sum(far)/len(far),off,got))
+    none=[None]*len(shots)
+    if not shots: return none,1,None
+    if not tries: return none,1,'no shot has a bullet that starts near the eye'
+    most=max(x[0] for x in tries); good=sorted((x for x in tries if x[0]>=most*.9),key=lambda x:x[1]+.05*abs(x[2]-1)); n,far,off,got=good[0]
+    if n<.8*len(shots): return none,1,f'only {n} of {len(shots)} shots have a bullet'
+    for m,w,o,g in good:   # another offset that fits as well: the player stood still in the middle of a burst
+        if abs(o-off)>2 and w<far+.25:
+            if m>n: n,far,off,got=m,w,o,g
+            elif m==n and g!=got: return none,1,f'{off} and {o} ticks fit equally well'
+    return got,off,None
 def match(scene,shots,extras,position,turn):
     """The demo's own bullets for the shots in view, by the eye's place and direction: ([bullet per shot or None], demo ticks to add for the picture)."""
-    at=camera_path(scene); B=extras.get('bullets',[]); out=[]; off=[]; used=-1; t0=scene.get('mvm_demo_in_tick',0)
-    for f,_ in shots:
-        M=at(f); eye=M.translation; d=-(M.to_3x3().col[2]).normalized(); best=None
-        for i,b in enumerate(B):
-            if i<=used or not -8<t0+f-1-b['packet_tick']-20<8: continue
-            a,y=[math.radians(x) for x in b['angles'][:2]]; bd=(turn@Vector((math.cos(a)*math.cos(y),math.cos(a)*math.sin(y),-math.sin(a)))).normalized(); o=position(b['origin']); c=(o-eye).length/U+math.degrees(bd.angle(d))*2
-            if (o-eye).length<16*U and math.degrees(bd.angle(d))<14 and (best is None or c<best[0]): best=(c,i,dict(frame=f,dir=bd,**{'from':o}))
-        out.append(best and best[2]); 
-        if best: used=best[1]; off.append(t0+f-1-B[used]['packet_tick'])
-    return out,(sorted(off)[len(off)//2] if off else 20)
+    at=camera_path(scene); B=extras.get('bullets',[]); t0=scene.get('mvm_demo_in_tick',0); back=turn.inverted(); S=[]
+    def degrees(d): return -math.degrees(math.asin(max(-1,min(1,d.z)))),math.degrees(math.atan2(d.y,d.x))
+    for f,_ in shots: M=at(f); S.append((t0+f-1,tuple(M.translation/U),degrees((back@-(M.to_3x3().col[2])).normalized())))
+    got,off,wrong=line_up(S,[(b['packet_tick'],tuple(position(b['origin'])/U),b['angles'][:2]) for b in B]); out=[]
+    for (f,_),i in zip(shots,got):
+        if i is None: out.append(None); continue
+        a,y=[math.radians(x) for x in B[i]['angles'][:2]]; out.append(dict(frame=f,dir=(turn@Vector((math.cos(a)*math.cos(y),math.cos(a)*math.sin(y),-math.sin(a)))).normalized(),**{'from':position(B[i]['origin'])}))
+    scene['ticks_ahead']=off; scene['shots_paired']=wrong or f'{sum(i is not None for i in got)} of {len(got)}'
+    if wrong: print("ONE WARNING shots and bullets can't be paired:",wrong,'- each shot goes to the middle of the picture instead')
+    return out,off
 def add(file,Q,S,local,extras=None,W=None,X=None):
     """Bullet hits (Q) and scorch marks (S) for an imported clip. extras: JSON from the demo with every bullet and grenade; without it bullets go
     where the picture's middle points and there are no scorch marks. Returns {frame: (eye, direction, where it landed or None)}."""
     from blender_take import source_position,SOURCE_TO_BLENDER
     from hits import aim
     scene=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); bpy.context.window.scene=scene; d=json.load(open(file)); E=json.load(open(extras)) if extras else {}; files=Files(os.path.join(str(local['cache']),'impacts'),local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'); at=camera_path(scene); t=time.time()
-    skip={o.name for n in('First person in the map','Effects','Viewmodel') for c in [bpy.data.collections.get(n)] if c for o in c.all_objects}; found,off=match(scene,d['shots'],E,source_position,SOURCE_TO_BLENDER) if E else ([None]*len(d['shots']),20); B=[]
+    skip={o.name for n in('First person in the map','Effects','Viewmodel') for c in [bpy.data.collections.get(n)] if c for o in c.all_objects}; found,off=match(scene,d['shots'],E,source_position,SOURCE_TO_BLENDER) if E else ([None]*len(d['shots']),1); B=[]
     for (f,_),b in zip(d['shots'],found):
         M=at(f); B.append(b or dict(frame=f,dir=-(M.to_3x3().col[2]).normalized(),**{'from':M.translation.copy()}))
     print('ONE bullets from the demo',sum(b is not None for b in found),'of',len(B),'picture is',off,'ticks ahead')
