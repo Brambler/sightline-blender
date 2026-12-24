@@ -1,0 +1,203 @@
+diff --git a/AfxHookSource2/Filmmaker/Environment/EnvironmentRender.cpp b/AfxHookSource2/Filmmaker/Environment/EnvironmentRender.cpp
+index d30b094..43085d1 100644
+--- a/AfxHookSource2/Filmmaker/Environment/EnvironmentRender.cpp
++++ b/AfxHookSource2/Filmmaker/Environment/EnvironmentRender.cpp
+@@ -243,7 +243,7 @@ std::future<std::vector<PreparedShader>> pendingShaders;
+ bool devicePending = false;
+ bool shaderPreparationFailed = false;
+ std::atomic<bool> rendererReady{false};
+-std::vector<PreparedShader> PrepareShaders() {
++std::vector<PreparedShader> PrepareShaders() { if(!std::getenv("MVM_ENV_SHADERS"))throw std::runtime_error("left out of this scratch build");
+     const ULONGLONG started=GetTickCount64();
+     const auto requests=EnvironmentShaderRequests();
+ 
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8dee621..de8d37d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -70,7 +70,7 @@ execute_process(
+ string(REPLACE "\\" "/" VS_INSTALLPATH ${VS_INSTALLPATH})
+ 
+ execute_process(
+-    COMMAND "$ENV{ProgramFiles\(x86\)}\\Microsoft Visual Studio\\Installer\\vswhere.exe" "-latest" "-version" "[17.0,18.0)" "-requires" "Microsoft.Component.MSBuild" "-find" "MSBuild\\**\\**\\Bin\\MSBuild.exe"
++    COMMAND "$ENV{ProgramFiles\(x86\)}\\Microsoft Visual Studio\\Installer\\vswhere.exe" "-latest" "-products" "*" "-version" "[17.0,18.0)" "-requires" "Microsoft.Component.MSBuild" "-find" "MSBuild\\**\\**\\Bin\\MSBuild.exe"
+     OUTPUT_VARIABLE VS_MSBUILD
+     OUTPUT_STRIP_TRAILING_WHITESPACE
+ )
+diff --git a/Deps/release/injector b/Deps/release/injector
+--- a/Deps/release/injector
++++ b/Deps/release/injector
+@@ -1 +1 @@
+-Subproject commit f9a3bed554f06ce68f83bca8ba373c6e8610f415
++Subproject commit f9a3bed554f06ce68f83bca8ba373c6e8610f415-dirty
+diff --git a/Python/blender/blender_take.py b/Python/blender/blender_take.py
+index db5841c..e448272 100644
+--- a/Python/blender/blender_take.py
++++ b/Python/blender/blender_take.py
+@@ -140,7 +140,9 @@ def camera_frame(tick, values, aspect):
+ 
+ def rendered_viewmodel_camera(camera, row, aspect):
+     """Unproject the renderer's viewmodel viewport into a Blender camera."""
+-    if "viewProjectionToWorld" not in row:
++    # Unprojecting the float32 matrix wobbles: its two points are 2 units apart at map-scale
++    # coordinates, so shift and zoom jump several pixels a frame. viewFov is the same lens, exactly.
++    if "viewFov" in row or "viewProjectionToWorld" not in row:
+         vertical = math.tan(math.radians(row["viewFov"]) * 0.5) * 0.75 if "viewFov" in row else camera.vertical_slope
+         return CameraFrame(camera.tick, camera.position, camera.rotation, vertical * aspect, vertical, camera.index)
+ 
+@@ -3465,4 +3467,5 @@ if __name__ == "__main__":
+     try:
+         main(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+     except (OSError, ValueError, KeyError) as error:
++        import traceback; traceback.print_exc()
+         raise SystemExit(f"SourceMVM: {error}") from None
+diff --git a/Python/blender/blender_take_layers.py b/Python/blender/blender_take_layers.py
+index abec79f..110915d 100644
+--- a/Python/blender/blender_take_layers.py
++++ b/Python/blender/blender_take_layers.py
+@@ -61,6 +61,8 @@ class Graph:
+         if isinstance(value, bpy.types.NodeSocket):
+             self.tree.links.new(value, socket)
+         else:
++            if getattr(socket, 'type', '') == 'RGBA' and hasattr(value, '__len__') and len(value) == 3:
++                value = (*value, 1.0)
+             socket.default_value = value
+ 
+     # Scalars
+diff --git a/ShaderBuilder/ShaderBuilder.csproj b/ShaderBuilder/ShaderBuilder.csproj
+index d03f0ff..2d99fb7 100644
+--- a/ShaderBuilder/ShaderBuilder.csproj
++++ b/ShaderBuilder/ShaderBuilder.csproj
+@@ -1,66 +1,66 @@
+-﻿<?xml version="1.0" encoding="utf-8"?>
+-<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+-  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+-  <PropertyGroup>
+-    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+-    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+-    <ProjectGuid>{13FFE5F3-05BA-4EA0-A727-553A156E083E}</ProjectGuid>
+-    <OutputType>Exe</OutputType>
+-    <RootNamespace>ShaderBuilder</RootNamespace>
+-    <AssemblyName>ShaderBuilder</AssemblyName>
+-    <TargetFrameworkVersion>v4.6.2</TargetFrameworkVersion>
+-    <FileAlignment>512</FileAlignment>
+-    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+-    <Deterministic>true</Deterministic>
+-  </PropertyGroup>
+-  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
+-    <DebugSymbols>true</DebugSymbols>
+-    <OutputPath>bin\x64\Debug\</OutputPath>
+-    <DefineConstants>DEBUG;TRACE</DefineConstants>
+-    <DebugType>full</DebugType>
+-    <PlatformTarget>x64</PlatformTarget>
+-    <LangVersion>7.3</LangVersion>
+-    <ErrorReport>prompt</ErrorReport>
+-    <Prefer32Bit>true</Prefer32Bit>
+-  </PropertyGroup>
+-  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'">
+-    <OutputPath>bin\x64\Release\</OutputPath>
+-    <DefineConstants>TRACE</DefineConstants>
+-    <Optimize>true</Optimize>
+-    <DebugType>pdbonly</DebugType>
+-    <PlatformTarget>x64</PlatformTarget>
+-    <LangVersion>7.3</LangVersion>
+-    <ErrorReport>prompt</ErrorReport>
+-    <Prefer32Bit>true</Prefer32Bit>
+-  </PropertyGroup>
+-  <ItemGroup>
+-    <Reference Include="SharpDX.D3DCompiler, Version=4.2.0.0, Culture=neutral, PublicKeyToken=b4dcf0f35e5521f1, processorArchitecture=MSIL">
+-      <HintPath>packages\SharpDX.D3DCompiler.4.2.0\lib\net45\SharpDX.D3DCompiler.dll</HintPath>
+-    </Reference>
+-    <Reference Include="System" />
+-    <Reference Include="System.Core" />
+-    <Reference Include="System.Windows.Forms" />
+-    <Reference Include="System.Xml.Linq" />
+-    <Reference Include="Microsoft.CSharp" />
+-    <Reference Include="System.Data" />
+-    <Reference Include="System.Xml" />
+-  </ItemGroup>
+-  <ItemGroup>
+-    <Compile Include="FxcCompile.cs" />
+-    <Compile Include="Program.cs" />
+-    <Compile Include="Properties\AssemblyInfo.cs" />
+-    <Compile Include="SimplePerlExpression.cs" />
+-  </ItemGroup>
+-  <ItemGroup>
+-    <None Include="App.config" />
+-  </ItemGroup>
+-  <ItemGroup>
+-    <PackageReference Include="SharpDX">
+-      <Version>4.2.0</Version>
+-    </PackageReference>
+-    <PackageReference Include="SharpDX.D3DCompiler">
+-      <Version>4.2.0</Version>
+-    </PackageReference>
+-  </ItemGroup>
+-  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
++﻿<?xml version="1.0" encoding="utf-8"?>
++<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
++  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
++  <PropertyGroup>
++    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
++    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
++    <ProjectGuid>{13FFE5F3-05BA-4EA0-A727-553A156E083E}</ProjectGuid>
++    <OutputType>Exe</OutputType>
++    <RootNamespace>ShaderBuilder</RootNamespace>
++    <AssemblyName>ShaderBuilder</AssemblyName>
++    <TargetFrameworkVersion>v4.7.1</TargetFrameworkVersion><TargetFrameworkRootPath>$(USERPROFILE)/.nuget/packages/microsoft.netframework.referenceassemblies.net471/1.0.3/build</TargetFrameworkRootPath>
++    <FileAlignment>512</FileAlignment>
++    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
++    <Deterministic>true</Deterministic>
++  </PropertyGroup>
++  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
++    <DebugSymbols>true</DebugSymbols>
++    <OutputPath>bin\x64\Debug\</OutputPath>
++    <DefineConstants>DEBUG;TRACE</DefineConstants>
++    <DebugType>full</DebugType>
++    <PlatformTarget>x64</PlatformTarget>
++    <LangVersion>7.3</LangVersion>
++    <ErrorReport>prompt</ErrorReport>
++    <Prefer32Bit>true</Prefer32Bit>
++  </PropertyGroup>
++  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'">
++    <OutputPath>bin\x64\Release\</OutputPath>
++    <DefineConstants>TRACE</DefineConstants>
++    <Optimize>true</Optimize>
++    <DebugType>pdbonly</DebugType>
++    <PlatformTarget>x64</PlatformTarget>
++    <LangVersion>7.3</LangVersion>
++    <ErrorReport>prompt</ErrorReport>
++    <Prefer32Bit>true</Prefer32Bit>
++  </PropertyGroup>
++  <ItemGroup>
++    <Reference Include="SharpDX.D3DCompiler, Version=4.2.0.0, Culture=neutral, PublicKeyToken=b4dcf0f35e5521f1, processorArchitecture=MSIL">
++      <HintPath>packages\SharpDX.D3DCompiler.4.2.0\lib\net45\SharpDX.D3DCompiler.dll</HintPath>
++    </Reference>
++    <Reference Include="System" />
++    <Reference Include="System.Core" />
++    <Reference Include="System.Windows.Forms" />
++    <Reference Include="System.Xml.Linq" />
++    <Reference Include="Microsoft.CSharp" />
++    <Reference Include="System.Data" />
++    <Reference Include="System.Xml" />
++  </ItemGroup>
++  <ItemGroup>
++    <Compile Include="FxcCompile.cs" />
++    <Compile Include="Program.cs" />
++    <Compile Include="Properties\AssemblyInfo.cs" />
++    <Compile Include="SimplePerlExpression.cs" />
++  </ItemGroup>
++  <ItemGroup>
++    <None Include="App.config" />
++  </ItemGroup>
++  <ItemGroup>
++    <PackageReference Include="SharpDX">
++      <Version>4.2.0</Version>
++    </PackageReference>
++    <PackageReference Include="SharpDX.D3DCompiler">
++      <Version>4.2.0</Version>
++    </PackageReference>
++  </ItemGroup>
++  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+ </Project>
+\ No newline at end of file
