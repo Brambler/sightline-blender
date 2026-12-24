@@ -1,0 +1,33 @@
+{
+  "label": "Golden hour",
+  "about": "A low, warm sun under golden clouds, long shadows and light haze.",
+  "order": 3,
+  "settings": {
+    "world": {
+      "wet": 0.4
+    },
+    "light": {
+      "sun": "shot",
+      "height": 13,
+      "sun_strength": 2.1,
+      "warmth": 1.0,
+      "softness": 0.9,
+      "sky": "golden"
+    },
+    "air": {
+      "haze": 0.3,
+      "haze_colour": [
+        1.0,
+        0.82,
+        0.62
+      ]
+    },
+    "players": {
+      "light": 0.8
+    },
+    "finish": {
+      "exposure": 0.35,
+      "bloom": 0.25
+    }
+  }
+}

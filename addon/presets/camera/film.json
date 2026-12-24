@@ -1,0 +1,3 @@
+{"label": "Film", "about": "A cinema lens: soft background, darker corners, a little grain.", "order": 2, "settings": {
+  "camera": {"focus": "middle", "fstop": 4.0, "blur": 0.6},
+  "finish": {"contrast": 1.15, "saturation": 1.12, "vignette": 0.22, "lens": 0.5, "grain": 0.1}}}

@@ -1,0 +1,14 @@
+# The map importer
+
+`Python/blender` is a copy of the Blender importer from SOURCE:MVM, a fork of HLAE (advancedfx), under the MIT licence in `LICENSE`. `third_party/map_library` keeps its own licence beside it. Nothing else of SOURCE:MVM is here.
+
+Changed by Sightline:
+
+- `blender_take_images.py` is new. An image's colour space and alpha mode are only set when they differ from what they are; setting them again made Blender re-read the image and search every material, which took most of a big map's import. The lines that set them call `set_space` and `set_alpha` instead.
+- `batch_world_geometry` in `blender_take.py` removes the pieces it joined all at once instead of one by one, for the same reason.
+- `authored` in `blender_take_stationary.py` reads numbers a map writes as text (`"2"`, quotes included). They didn't parse, and every light sample of newer maps was dropped, which left players and props lit from the ground. The importer says so when it finds none.
+- `blender_take_sketch.py` is new, and `blender_take_layers.py` uses it. Each paint-blended material used to get its own copy of about 340 nodes (190,000 on one map, over half of the scene file). The formulas are now written down first, and materials with the same pattern share one group and pass their own numbers in. The results are identical.
+- `blender_take_parallax.py` is new: three-layer glass (`csgo_simple_3layer_parallax.vfx`) shows all its layers instead of only the inner one, which made windows glow white.
+- `blender_take_rays.py` is new, and `blender_take_lightmaps.py` uses it. Decals and props take their light from the surface beside them, found with short rays. Blender's own test tries every object of the map for each ray; this one keeps the objects' boxes and asks only the few nearby. On a map of 8,600 objects the step went from over 26 minutes to under one.
+
+`MapDataTool.exe` (baked light and grass) is in `../tools`. Without it the import goes on with less.

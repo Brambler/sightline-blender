@@ -1,0 +1,33 @@
+{
+  "label": "Night",
+  "about": "A clear night: moonlight, stars, lit windows and the map's lamps.",
+  "order": 8,
+  "settings": {
+    "light": {
+      "sun": "shot",
+      "height": 38,
+      "sun_strength": 0.035,
+      "warmth": -0.8,
+      "softness": 1.0,
+      "sky": "stars",
+      "lamps": 10,
+      "sky_strength": 5.0,
+      "windows": 0.3
+    },
+    "air": {
+      "haze": 0.15,
+      "haze_colour": [
+        0.8,
+        0.9,
+        1.0
+      ]
+    },
+    "players": {
+      "light": 1.0
+    },
+    "finish": {
+      "exposure": 2.8,
+      "bloom": 0.3
+    }
+  }
+}

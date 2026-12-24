@@ -30,3 +30,5 @@ scene.jsonl
 /work/
 target/
 __pycache__/
+addon/local.json
+!addon/textures/*.png

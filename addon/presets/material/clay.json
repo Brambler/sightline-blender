@@ -1,0 +1,2 @@
+{"label": "Clay model", "about": "A plain model on a table, players in team colours. Renders quickly.", "order": 3, "settings": {
+  "world": {"style": "clay", "backdrop": false}}}

@@ -1,0 +1,35 @@
+{
+  "label": "Fog",
+  "about": "Thick fog with a pale sun behind it. Slow to render.",
+  "order": 6,
+  "settings": {
+    "world": {
+      "wet": 0.8
+    },
+    "light": {
+      "sun": "shot",
+      "height": 20,
+      "sun_strength": 1.1,
+      "warmth": 0.2,
+      "softness": 4,
+      "sky": "colour",
+      "sky_colour": [
+        0.72,
+        0.77,
+        0.8
+      ],
+      "lamps": 2
+    },
+    "air": {
+      "haze": 1.0,
+      "haze_colour": [
+        0.95,
+        0.97,
+        1.0
+      ]
+    },
+    "finish": {
+      "exposure": 0.9
+    }
+  }
+}

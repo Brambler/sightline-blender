@@ -1,0 +1,267 @@
+"""A render job as a folder another machine can take: what to draw, the scene, and nothing else.
+
+    job.json                          never changed; its SHA-256 is the job's name
+    inputs/base/textures/...          as in the render folder, so the scene finds them
+    inputs/versions/001-x/scene.blend
+    frames/000001.png                 what comes back
+    records/000001.json               written after its picture
+
+docs/job-folder.md describes it for whoever builds the machine at the other end.
+"""
+
+import os
+import re
+import shutil
+from pathlib import Path
+
+import bpy
+
+from . import render
+from .files import Stop, file_of, open_scene, read_json, sha256, write_json
+
+FORMAT = "sightline-render-job"
+FIELDS = {"format", "version", "blender", "engine", "scene", "frames_id", "frames", "fps", "size", "inputs"}
+PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
+DEVICES = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)
+SUM = re.compile(r"[0-9a-f]{64}")
+
+
+def good_path(path):
+    """A path a job may name: inside `inputs/`, and one every system reads the same way."""
+    parts = path.split("/") if isinstance(path, str) else []
+    return (len(parts) > 1 and parts[0] == "inputs"
+            and all(PART.fullmatch(p) and not p.endswith(".") and not DEVICES.fullmatch(p) for p in parts))
+
+
+def whole(v, low=1, high=10**7):
+    return isinstance(v, int) and not isinstance(v, bool) and low <= v <= high
+
+
+def read(root):
+    """job.json with every field checked."""
+    job = read_json(root / "job.json")
+    if not isinstance(job, dict) or job.get("format") != FORMAT or job.get("version") != 1:
+        raise Stop("This isn't a render job this version can read.")
+    if set(job) != FIELDS:
+        raise Stop(f"job.json has missing or unknown fields: {', '.join(sorted(set(job) ^ FIELDS))}.")
+    listed = job["inputs"]
+    if not isinstance(listed, list) or not listed or not all(
+            isinstance(i, dict) and set(i) == {"path", "size", "sha256"} and good_path(i["path"])
+            and whole(i["size"], 0, 2**40) and isinstance(i["sha256"], str) and SUM.fullmatch(i["sha256"]) for i in listed):
+        raise Stop("job.json has an input that isn't written as it should be.")
+    if len({i["path"].lower() for i in listed}) != len(listed):
+        raise Stop("job.json names a file twice.")
+    if job["scene"] not in {i["path"] for i in listed} or not job["scene"].endswith(".blend"):
+        raise Stop("job.json's scene isn't one of its inputs.")
+    frames, size = job["frames"], job["size"]
+    if (not isinstance(frames, list) or not frames or not all(whole(f) for f in frames) or len(set(frames)) != len(frames)
+            or not whole(job["fps"], 1, 1000) or not isinstance(size, list) or len(size) != 2
+            or not all(whole(v, 1, 16384) for v in size) or job["engine"] not in ("cycles", "eevee")
+            or not isinstance(job["blender"], str) or not re.fullmatch(r"\d+\.\d+\.\d+", job["blender"])
+            or not isinstance(job["frames_id"], str) or not SUM.fullmatch(job["frames_id"])):
+        raise Stop("job.json has a value that isn't allowed.")
+    return job
+
+
+def check_inputs(root, job):
+    """Every input is there as listed, and nothing else is."""
+    listed = {i["path"]: i for i in job["inputs"]}
+    found = set()
+    for p in (root / "inputs").rglob("*"):
+        if p.is_symlink():
+            raise Stop(f"{p.name} is a link. A job holds its files itself.")
+        if p.is_file():
+            found.add(p.relative_to(root).as_posix())
+    if extra := sorted(found - set(listed)):
+        raise Stop(f"{len(extra)} files aren't listed in job.json, among them {extra[0]}.")
+    if gone := sorted(set(listed) - found):
+        raise Stop(f"{len(gone)} files are missing, among them {gone[0]}.")
+    for path, i in listed.items():
+        f = root / path
+        if f.stat().st_size != i["size"] or sha256(f) != i["sha256"]:
+            raise Stop(f"{path} isn't the file that was sent.")
+
+
+def trees(scene):
+    """Every node tree there is, with the scene's own first."""
+    yield from (t for t in [scene.compositing_node_group] if t)
+    yield from bpy.data.node_groups
+    for kind in ("materials", "worlds", "lights"):
+        yield from (i.node_tree for i in getattr(bpy.data, kind) if i.node_tree)
+
+
+# Pictures have rules of their own below. The rest name where something is written (a render, a bake) or where a text came from.
+NO_READ = {"Image", "ImageUser", "RenderSettings", "BakeSettings", "ImageFormatSettings", "Text", "AssetMetaData", "LibraryWeakReference", "Depsgraph"}
+# Tools, never drawn. Blender keeps its own brushes in a library outside the job.
+TOOLS = {"BRUSH", "PALETTE", "PAINTCURVE", "WINDOWMANAGER", "SCREEN", "WORKSPACE"}
+# Their points and faces hold no file names, and there are millions of them.
+POINTS = {"MESH", "CURVES", "POINTCLOUD", "LATTICE", "KEY", "GREASEPENCIL", "ACTION"}
+
+
+def named_files():
+    """(what names it, the path) for every file or folder the scenes use, found through Blender's own property kinds, so what a new Blender adds is found too."""
+    seen, kinds, todo = set(), {}, list(bpy.data.scenes)
+    while todo:
+        item = todo.pop()
+        kind = item.bl_rna.identifier
+        if (key := (item.as_pointer(), kind)) in seen or kind in NO_READ:
+            continue
+        seen.add(key)
+        if isinstance(item, bpy.types.ID):
+            if item.id_type in TOOLS:
+                continue
+            if item.id_type in POINTS:
+                todo += [item.library] if item.library else []
+                continue
+        if kind not in kinds:
+            props = [p for p in item.bl_rna.properties if p.identifier not in ("rna_type", "original")]
+            kinds[kind] = (
+                [p.identifier for p in props if p.type == "STRING" and p.subtype in ("FILE_PATH", "DIR_PATH")],
+                [(p.identifier, p.type) for p in props if p.type in ("POINTER", "COLLECTION")])
+        if kind == "PointCache" and item.use_disk_cache:
+            raise Stop("The scene keeps a simulation in files of its own, which a job can't hold. Turn Disk Cache off, or make it into keyframes.")
+        paths, parts = kinds[kind]
+        for name in paths:
+            if value := getattr(item, name, ""):
+                yield item, value
+        for name, how in parts:
+            if (value := getattr(item, name, None)) is not None:
+                todo += [p for p in (value if how == "COLLECTION" else (value,)) if isinstance(p, bpy.types.bpy_struct)]
+
+
+def of_sequence(path):
+    """The pictures `path` is one of: the same name but for its last number. Nothing else in the folder."""
+    name = re.fullmatch(r"(.*?)(\d+)(\D*)", path.name)
+    if not name:
+        return [path]
+    same = re.compile(re.escape(name[1]) + r"\d+" + re.escape(name[3]), re.IGNORECASE if os.name == "nt" else 0)
+    return sorted(f for f in path.parent.iterdir() if same.fullmatch(f.name))
+
+
+def files_used(root):
+    """The files the open scene reads, as paths inside `root`. Stop at one outside it."""
+    given, root, used = root, root.resolve(), set()
+
+    def use(named, sequence=False):
+        path = named.resolve()
+        if not path.is_relative_to(root):
+            raise Stop(f"The scene reads a file from outside the job: {named.name}.")
+        if path != (root / named.relative_to(given) if named.is_relative_to(given) else named):
+            raise Stop(f"The scene reads a link, which a job can't hold: {named.name}.")
+        if path.is_dir():
+            raise Stop(f"The scene keeps a folder of its own, which a job can't hold: {path.name}.")
+        if not path.is_file():
+            raise Stop(f"A file the scene reads is missing: {path.name}.")
+        for f in of_sequence(path) if sequence else [path]:
+            if f.resolve() != f:
+                raise Stop(f"The scene reads a link, which a job can't hold: {f.name}.")
+            used.add(f.relative_to(root).as_posix())
+
+    for i in bpy.data.images:
+        if i.filepath and not i.packed_file and i.source in ("FILE", "SEQUENCE", "MOVIE", "TILED"):
+            use(file_of(i), i.source == "SEQUENCE")
+    for item, value in named_files():
+        if value == "<builtin>" or getattr(item, "packed_file", None):
+            continue
+        value = value if os.name == "nt" else value.replace("\\", "/")
+        owner = item.id_data.library if item.id_data else None
+        use(Path(os.path.normpath(bpy.path.abspath(value, library=owner))), getattr(item, "is_sequence", False) is True)
+    return used
+
+
+def check_scene(root, allowed):
+    """The open scene reads only `allowed` files, writes none of its own and brings no code."""
+    if missing := sorted(files_used(root) - set(allowed)):
+        raise Stop(f"The scene reads files the job doesn't hold, among them {missing[0]}.")
+    for t in trees(bpy.context.scene):
+        for n in t.nodes:
+            if n.bl_idname in ("CompositorNodeOutputFile", "ShaderNodeScript"):
+                raise Stop(f"The scene has a node that isn't allowed in a job: {n.name}.")
+    if c := next((c for c in bpy.data.cameras if c.type == "CUSTOM"), None):
+        raise Stop(f"The scene has a camera with code of its own, which isn't allowed in a job: {c.name}.")
+    for s in bpy.data.scenes:
+        if any(len(v.freestyle_settings.modules) for v in s.view_layers):
+            raise Stop("The scene has Freestyle scripts, which aren't allowed in a job.")
+
+
+def pack(folder, version, out):
+    """Write a version, its scene made, as a job in the new folder `out`. Returns the job."""
+    state = read_json(version / "scene.json")
+    if sha256(version / "scene.blend") != state["sha256"]:
+        raise Stop(f"{version.name}'s scene was changed. Preview it once more first.")
+    open_scene(version / "scene.blend")
+    scene, root = bpy.context.scene, folder.root
+    here = version.relative_to(root).as_posix()
+    used = sorted(files_used(root) | {f"{here}/scene.blend"})
+    if bad := [p for p in used if not good_path(f"inputs/{p}")]:
+        raise Stop(f"{bad[0]} has a name another system may not take.")
+    if out.exists() and any(out.iterdir()):
+        raise Stop(f"{out.name} isn't empty.")
+    inputs = []
+    for p in used:
+        target = out / "inputs" / p
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if (root / p).resolve() != root.resolve() / p:
+            raise Stop(f"The scene reads a link, which a job can't hold: {target.name}.")
+        shutil.copyfile(root / p, target)
+        inputs.append({"path": f"inputs/{p}", "size": target.stat().st_size, "sha256": sha256(target)})
+    shot = folder.shot_doc
+    r = scene.render
+    write_json(out / "job.json", {
+        "format": FORMAT, "version": 1, "blender": state["blender"],
+        "engine": "cycles" if r.engine == "CYCLES" else "eevee", "scene": f"inputs/{here}/scene.blend",
+        "frames_id": state["frames_id"],
+        "frames": render.order(list(range(1, shot["time"]["frames"] + 1)), [k["frame"] for k in shot["kills"]]),
+        "fps": shot["time"]["fps"],
+        "size": [r.resolution_x * r.resolution_percentage // 100, r.resolution_y * r.resolution_percentage // 100],
+        "inputs": inputs})
+    job = read(out)
+    check_inputs(out, job)
+    open_scene(out / job["scene"])
+    check_scene(out / "inputs", used)
+    return job
+
+
+def run(root, only, progress):
+    """Render a job's frames, or `only` some of them, into `root`. Returns their records."""
+    job = read(root)
+    if job["blender"] != bpy.app.version_string:
+        raise Stop(f"This job needs Blender {job['blender']}, and this is {bpy.app.version_string}.")
+    if only and (strange := [f for f in only if f not in job["frames"]]):
+        raise Stop(f"Frame {strange[0]} isn't part of this job.")
+    progress.step("check", "Checking the job's files")
+    check_inputs(root, job)
+    progress.step("open", "Opening the scene")
+    open_scene(root / job["scene"])
+    check_scene(root / "inputs", {i["path"].removeprefix("inputs/") for i in job["inputs"]})
+    r = bpy.context.scene.render
+    size = [r.resolution_x * r.resolution_percentage // 100, r.resolution_y * r.resolution_percentage // 100]
+    if size != job["size"] or (r.engine == "CYCLES") != (job["engine"] == "cycles"):
+        raise Stop("The scene isn't set up as job.json says.")
+    device = render.use_gpu()
+    if job["engine"] == "cycles" and bpy.context.scene.cycles.device == "CPU":
+        raise Stop("This machine has no graphics card Cycles can use.")
+    return render.render(root, only or job["frames"], [], job["frames_id"], progress, device)
+
+
+def collect(root, version, job_folder):
+    """Put a job's finished frames into the version they are of. Returns how many were new."""
+    job, state = read(job_folder), read_json(version / "scene.json")
+    if job["frames_id"] != state["frames_id"]:
+        raise Stop(f"These frames aren't of {version.name} as it is now.")
+    (version / "frames").mkdir(exist_ok=True)
+    (version / "records").mkdir(exist_ok=True)
+    new = 0
+    for f in job["frames"]:
+        if not (job_folder / "frames" / f"{f:06}.png").is_file() or render.is_done(version, f, state["frames_id"]):
+            continue
+        record = render.is_done(job_folder, f, state["frames_id"])
+        if record is None:
+            raise Stop(f"Frame {f} didn't arrive whole.")
+        part = version / "frames" / f".{f:06}-{os.getpid()}.part.png"
+        shutil.copyfile(job_folder / "frames" / f"{f:06}.png", part)
+        render.look_at(part, job["size"])
+        os.replace(part, version / "frames" / f"{f:06}.png")
+        write_json(version / "records" / f"{f:06}.json", record)
+        new += 1
+    return new

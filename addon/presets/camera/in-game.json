@@ -1,0 +1,9 @@
+{
+  "label": "As in CS2",
+  "about": "CS2's own colours, and no motion blur. Best with the mood As played.",
+  "order": 2,
+  "settings": {
+    "camera": {"blur": 0.0},
+    "finish": {"tone": "Standard"}
+  }
+}

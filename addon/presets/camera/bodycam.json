@@ -1,0 +1,3 @@
+{"label": "Bodycam", "about": "A small, cheap camera: bent edges, noise and little blur.", "order": 3, "settings": {
+  "camera": {"blur": 0.25},
+  "finish": {"tone": "Standard", "contrast": 1.1, "saturation": 0.85, "vignette": 0.45, "lens": 1.0, "grain": 0.4}}}

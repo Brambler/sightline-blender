@@ -1,0 +1,473 @@
+"""Everything after the import, in Blender, on a made-up scene:
+blender --background --factory-startup --python tests/in_blender.py -- <new folder> <log>"""
+
+import json
+import os
+import shutil
+import sys
+import traceback
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+OUT, LOG = (Path(a) for a in sys.argv[sys.argv.index("--") + 1:][:2])
+log = LOG.open("w", buffering=1, encoding="utf-8")
+os.dup2(log.fileno(), 1)
+os.dup2(log.fileno(), 2)
+sys.stdout = sys.stderr = log
+sys.dont_write_bytecode = True
+sys.path[:0] = [str(HERE), str(HERE.parent / "addon" / "worker")]
+
+import bpy  # noqa: E402
+import numpy as np  # noqa: E402
+import made_up_shot  # noqa: E402
+from sightline_blender import doubles, families, look, parcel, world  # noqa: E402
+from sightline_blender.check import check  # noqa: E402
+from sightline_blender.files import Job, Stop, read_json, sha256  # noqa: E402
+from sightline_blender.folder import Folder  # noqa: E402
+
+
+HERE_LOCAL = {"made": "up"}
+
+
+def fake_import(render_dir, local, job, base, shot, scratch):
+    """Collections, names and controls as SourceMVM's importer leaves them, with three boxes for a map."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    picture = bpy.data.images.new("wall", 64, 64)
+    picture.pixels.foreach_set([0.5, 0.3, 0.2, 1.0] * 4096)
+    picture.filepath_raw, picture.file_format = str(scratch / "wall texture.png"), "PNG"
+    picture.save()
+    walls = bpy.data.materials.new("materials/de_test/plaster_wall.vmat")
+    walls.use_nodes = True
+    n = look.Nodes(walls.node_tree)
+    t = n.new("ShaderNodeTexImage")
+    t.image = bpy.data.images.load(str(scratch / "wall texture.png"))
+    n.put(look.surfaces(walls)[0].inputs["Base Color"], t.outputs[0])
+
+    skin = bpy.data.materials.new("skin")
+    skin.use_nodes = True
+
+    def box(name, at, size, *where, handle=None):
+        bpy.ops.mesh.primitive_cube_add(size=1, location=look.to_blender(at))
+        o = bpy.context.object
+        o.name, o.scale = name, [v * look.UNIT for v in size]
+        o.data.materials.append(skin if handle else walls)
+        o["mvm_source"] = str(scratch / "x.glb")
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+        c = None
+        for w in where:
+            c = look.collection(w, c)
+        c.objects.link(o)
+        if handle:
+            root = bpy.data.objects.new(f"Player {handle}", None)
+            root["source_entity_handle"] = str(handle)
+            c.objects.link(root)
+            o.parent = root
+        return o
+
+    box("floor", (0, 0, -8), (4000, 4000, 16), "Map", "de_test", "Geometry")
+    box("wall", (400, 0, 100), (2000, 16, 300), "Map", "de_test", "Geometry")
+    box("hill", (4000, 0, 100), (100, 4000, 900), "Map", "de_test", "3D skybox")
+    box("body 1", (60, -30, 36), (24, 24, 72), "Players", handle=1)
+    box("body 2", (60, 30, 36), (24, 24, 72), "Players", handle=2)
+    sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
+    sun.data.energy, sun.rotation_euler = 3.0, (0.6, 0.2, 0.0)
+    look.collection("Lighting").objects.link(sun)
+    scene.world = bpy.data.worlds.new("World")
+    scene.world.use_nodes = True
+    s = look.Shot(render_dir / "shot")
+    cam = bpy.data.objects.new("POV camera", bpy.data.cameras.new("POV camera"))
+    scene.collection.objects.link(cam)
+    scene.camera, cam.rotation_euler = cam, (1.43, 0, 3.14159265)
+    for f in range(1, s.frames + 1):
+        cam.location = look.to_blender(s.camera[f - 1])
+        cam.keyframe_insert("location", frame=f)
+        cam.data.keyframe_insert("lens", frame=f)
+    # The real importer saves its scene into the scratch folder first. A second save elsewhere must not leave links to it.
+    bpy.ops.wm.save_as_mainfile(filepath=str(scratch / "import.blend"), copy=False)
+    return {"players": 2, "players_without_a_model": [], "map_file": {"size": 1, "modified": 1}}
+
+
+def pixels(path):
+    image = bpy.data.images.load(str(path), check_existing=False)
+    px = np.array(image.pixels[:])
+    bpy.data.images.remove(image)
+    return px
+
+
+def refused(what, call):
+    try:
+        call()
+    except (Stop, ValueError) as why:
+        print("refused as it should be:", why)
+        return
+    raise AssertionError(f"{what} was not refused")
+
+
+def alike_materials():
+    """Four tints of one material, two of them deep in a group two nodes share, draw the same as one material."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    inner = bpy.data.node_groups.new("Tint", "ShaderNodeTree")
+    inner.interface.new_socket("Out", in_out="OUTPUT", socket_type="NodeSocketColor")
+    mix, end = inner.nodes.new("ShaderNodeRGB"), inner.nodes.new("NodeGroupOutput")
+    mix = inner.nodes.new("ShaderNodeVectorMath")
+    mix.operation = "SCALE"
+    mix.inputs[0].default_value, mix.inputs["Scale"].default_value = (0.2, 0.5, 0.8), 1.0
+    inner.links.new(mix.outputs[0], end.inputs[0])
+    for i in range(6):
+        group = inner.copy()
+        scale = next(n for n in group.nodes if n.type == "VECT_MATH")
+        scale.inputs["Scale"].default_value = 0.2 + 0.15 * i
+        m = bpy.data.materials.new("wall")
+        t = m.node_tree
+        t.nodes.clear()
+        one, two = t.nodes.new("ShaderNodeGroup"), t.nodes.new("ShaderNodeGroup")
+        one.node_tree = two.node_tree = group
+        add, light, out = (t.nodes.new(k) for k in ("ShaderNodeVectorMath", "ShaderNodeEmission", "ShaderNodeOutputMaterial"))
+        add.operation = "MULTIPLY_ADD"
+        add.inputs[2].default_value = (0.1 * i, 0.0, 0.05)
+        t.links.new(one.outputs[0], add.inputs[0])
+        t.links.new(two.outputs[0], add.inputs[1])
+        t.links.new(add.outputs[0], light.inputs[0])
+        t.links.new(light.outputs[0], out.inputs[0])
+        if i == 5:
+            m.use_backface_culling = True     # not alike
+    all_of_them = list(bpy.data.materials)
+    mesh = bpy.data.meshes.new("strip")
+    mesh.from_pydata([(x, y, 0) for x in range(5) for y in (0, 1)], [],
+                     [(2 * x, 2 * x + 2, 2 * x + 3, 2 * x + 1) for x in range(4)])
+    for m in all_of_them[:4]:
+        mesh.materials.append(m)
+    mesh.polygons.foreach_set("material_index", [2, 0, 3, 1])
+    scene.collection.objects.link(bpy.data.objects.new("strip", mesh))
+    other = bpy.data.meshes.new("other")
+    other.from_pydata([(5, 0, 0), (6, 0, 0), (6, 1, 0), (5, 1, 0)], [], [(0, 1, 2, 3)])
+    other.materials.append(all_of_them[5])
+    scene.collection.objects.link(bpy.data.objects.new("other", other))
+    worn = bpy.data.objects.new("worn", other.copy())     # an object that wears its own material keeps it
+    worn.location.x = 1
+    worn.material_slots[0].link = "OBJECT"
+    worn.material_slots[0].material = all_of_them[4]
+    scene.collection.objects.link(worn)
+    camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
+    camera.data.type, camera.data.ortho_scale, camera.location = "ORTHO", 7, (3.5, 0.5, 3)
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    scene.render.engine, scene.cycles.samples, scene.cycles.use_denoising = "CYCLES", 1, False
+    scene.render.resolution_x, scene.render.resolution_y = 70, 10
+    drawn = []
+    for name in ("apart", "alike"):
+        scene.render.filepath = str(OUT.parent / f"{name}.png")
+        bpy.ops.render.render(write_still=True)
+        drawn.append(pixels(OUT.parent / f"{name}.png"))
+        if name == "apart":
+            before, after = families.merge()
+    assert (before, after) == (6, 3), (before, after)
+    assert len(mesh.materials) == 1 and worn.material_slots[0].material == all_of_them[4]
+    assert abs(drawn[0] - drawn[1]).max() < 0.01 and drawn[0].std() > 0.05, abs(drawn[0] - drawn[1]).max()
+
+
+def back_to_back():
+    """Two sides of one card part, each towards its own front; a face with nothing behind it stays."""
+    card = [(0, 0, 0), (1, 0, 0), (1, 1, 0)]
+    mesh = bpy.data.meshes.new("card")
+    mesh.from_pydata([*card, *card, (5, 0, 0), (6, 0, 0), (6, 1, 0)], [], [(0, 1, 2), (5, 4, 3), (6, 7, 8)])
+    assert doubles.part(mesh) == (2, 0)
+    height = [round(v.co.z * 1000, 2) for v in mesh.vertices]
+    assert all(h > 0.5 for h in height[:3]) and all(h < -0.5 for h in height[3:6]) and height[6:] == [0, 0, 0], height
+    assert doubles.part(mesh) == (0, 0)
+    shared = bpy.data.meshes.new("shared")
+    shared.from_pydata(card, [], [(0, 1, 2), (2, 1, 0)])
+    assert doubles.part(shared) == (2, 2)
+
+
+def files_of_every_kind():
+    """A job finds what a scene reads however it is named, and refuses code. Leaves an empty scene open."""
+    root = OUT.with_name("kinds")
+    root.mkdir(exist_ok=True)
+    (root / "x.csv").write_text("a,b\n1,2\n")
+    outside = OUT.with_name("outside.csv")
+    outside.write_text("a\n1\n")
+
+    def light(path):
+        lamp = bpy.data.lights.new("lamp", "POINT")
+        node = lamp.node_tree.nodes.new("ShaderNodeTexIES")
+        node.mode, node.filepath = "EXTERNAL", path
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new("lamp", lamp))
+
+    def moving_mesh(path):
+        bpy.data.objects["Cube"].modifiers.new("cache", "MESH_CACHE").filepath = path
+
+    def nodes(path):
+        tree = bpy.data.node_groups.new("import", "GeometryNodeTree")
+        tree.nodes.new("GeometryNodeImportCSV").inputs["Path"].default_value = path
+        bpy.data.objects["Cube"].modifiers.new("import", "NODES").node_group = tree
+
+    def fresh():
+        bpy.ops.wm.read_factory_settings()
+        bpy.ops.wm.save_as_mainfile(filepath=str(root / "s.blend"))
+
+    fresh()
+    parcel.check_scene(root, set())
+    for put in (light, moving_mesh, nodes):
+        fresh()
+        put("//x.csv")
+        assert parcel.files_used(root) == {"x.csv"}, put.__name__
+        refused(f"{put.__name__}: a file the job doesn't list", lambda: parcel.check_scene(root, set()))
+        fresh()
+        put(str(outside))
+        refused(f"{put.__name__}: a file outside", lambda: parcel.files_used(root))
+    # A sequence brings its own pictures and nothing else that lies beside them.
+    for name in ("cloud_001.png", "cloud_002.png", "cloud_note.txt", "private.png", "cloud_003.jpg"):
+        (root / name).write_bytes(b"x")
+    fresh()
+    clouds = bpy.data.images.new("clouds", 4, 4)
+    clouds.source, clouds.filepath = "SEQUENCE", "//cloud_001.png"
+    assert parcel.files_used(root) == {"cloud_001.png", "cloud_002.png"}, parcel.files_used(root)
+    try:
+        (root / "cloud_004.png").symlink_to(outside)
+    except OSError:
+        print("links aren't allowed for this user, so the link test is skipped")
+    else:
+        refused("a link in a sequence", lambda: parcel.files_used(root))
+        (root / "cloud_004.png").unlink()
+    fresh()
+    cloth = bpy.data.objects["Cube"].modifiers.new("cloth", "CLOTH")
+    parcel.files_used(root)
+    cloth.point_cache.use_disk_cache = True
+    refused("a simulation kept in files", lambda: parcel.files_used(root))
+    fresh()
+    bpy.data.cameras[0].type = "CUSTOM"
+    refused("a camera with code", lambda: parcel.check_scene(root, set()))
+    fresh()
+    bpy.context.view_layer.freestyle_settings.modules.new()
+    refused("a Freestyle script", lambda: parcel.check_scene(root, set()))
+    fresh()
+
+
+def short_rays():
+    """The map importer's own ray test finds what Blender's finds."""
+    import random
+    from mathutils import Euler, Vector
+    sys.path.insert(0, str(HERE.parent / "addon" / "sourcemvm" / "Python" / "blender"))
+    from blender_take_rays import NearRays
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    dice = random.Random(7)
+    for i in range(60):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8) if i % 3 else bpy.ops.mesh.primitive_plane_add()
+        o = bpy.context.object
+        o.location = [dice.uniform(-6, 6) for _ in range(3)]
+        o.rotation_euler = Euler([dice.uniform(0, 6) for _ in range(3)])
+        o.scale = [dice.choice((-1, 1)) * dice.uniform(0.3, 2) for _ in range(3)]
+        o.hide_viewport = i % 10 == 9
+    bpy.context.view_layer.update()
+    graph = bpy.context.evaluated_depsgraph_get()
+    near, hits = NearRays(graph), 0
+    for _ in range(400):
+        start = Vector([dice.uniform(-6, 6) for _ in range(3)])
+        way = Vector([dice.gauss(0, 1) for _ in range(3)]).normalized()
+        reach = dice.choice((0.1, 1, 5))
+        a, b = bpy.context.scene.ray_cast(graph, start, way, distance=reach), near.ray_cast(start, way, reach)
+        assert a[0] == b[0], (start, way, reach)
+        if a[0]:
+            hits += 1
+            assert (a[1] - b[1]).length < 1e-4 and a[2].dot(b[2]) > 0.999 and a[3] == b[3], (a, b)
+            assert a[4].original == b[4].original
+    assert hits > 50, hits
+
+
+def main():
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    files_of_every_kind()
+    alike_materials()
+    short_rays()
+    back_to_back()
+    world.import_shot = fake_import
+    made_up_shot.write(OUT / "shot")
+    addon = HERE.parent / "addon"
+    folder, job = Folder(OUT, addon), Job(OUT)
+    folder.about["needs"] = {"import_gb": 3, "render_gb": 3, "disk_gb": 2}    # the made-up shot is small
+    fast = {"quality": {"samples": 4}}
+
+    one = folder.new(["golden-hour"], changes=[fast])
+    receipt = folder.make(one, HERE_LOCAL, job)
+    assert receipt["status"] == "done" and receipt["video"]["frames"] == 16, receipt
+    assert not check(folder)["problems"], check(folder)
+    assert not world.lost_textures(OUT), world.lost_textures(OUT)
+    before = {p.relative_to(OUT).as_posix(): sha256(p) for d in ("base", "shot", f"versions/{one.name}")
+              for p in (OUT / d).rglob("*") if p.is_file()}
+
+    # Resume: one frame gone, one cut short; only those two are rendered again.
+    gone, cut = one / "frames" / "000004.png", one / "frames" / "000011.png"
+    first_time = gone.read_bytes()
+    gone.unlink()
+    whole = cut.read_bytes()
+    cut.write_bytes(whole[:2000])
+    kept = (one / "frames" / "000007.png").stat().st_mtime_ns
+    folder.make(one, HERE_LOCAL, job)
+    assert gone.is_file() and cut.stat().st_size > 2000 and (one / "frames" / "000007.png").stat().st_mtime_ns == kept
+    # The same frame comes out the same, which is what lets another machine take over.
+    for p, old in ((gone, first_time), (cut, whole)):
+        (OUT / "old.png").write_bytes(old)
+        far = np.abs(pixels(p) - pixels(OUT / "old.png"))
+        print(f"{p.name} rendered again differs by at most {far.max() * 255:.0f} of 255, on average {far.mean() * 255:.4f}")
+        assert far.mean() < 0.004
+    (OUT / "old.png").unlink()
+    assert b"File" not in whole and b":\\" not in whole[-200:] and b"Date" not in whole, "the picture carries notes"
+
+    # A finished version is never drawn over.
+    as_made = (one / "settings.json").read_bytes()
+    values = read_json(one / "settings.json")
+    values["finish"]["exposure"] = 2.0
+    (one / "settings.json").write_text(json.dumps(values))
+    refused("changed settings on finished frames", lambda: folder.make(one, HERE_LOCAL, job))
+    (one / "settings.json").write_bytes(as_made)
+
+    # The cache drops what is oldest first.
+    cache = OUT / "cache"
+    (cache / "old map").mkdir(parents=True)
+    for k, name in enumerate(("old map/a.glb", "b.png", "c.png")):
+        (cache / name).write_bytes(b"x" * 1000)
+        os.utime(cache / name, (k + 1, k + 1))
+    world.trim_cache(cache, 2e-6)
+    assert sorted(p.name for p in cache.iterdir()) == ["b.png", "c.png"], list(cache.iterdir())
+    shutil.rmtree(cache)
+
+    # Asking again for a version that has no frames yet gives the same one; one with frames is left alone.
+    again = folder.new(["low-sun"])
+    assert folder.new(["low-sun"]) == again and folder.new(["low-sun"], "draft") != again
+    for d in folder.versions()[1:]:
+        shutil.rmtree(d)
+    assert folder.new(["golden-hour"], changes=[fast]) != one
+    shutil.rmtree(folder.versions()[-1])
+
+    # Every preset, and every kind of setting.
+    for name in folder.presets:
+        v = folder.new([name], changes=[fast, {"camera": {"focus": "player"}}])
+        got = folder.make(v, HERE_LOCAL, job, preview=True, frames=[1, 9, 16])
+        assert got["status"] == "preview" and (v / "preview" / "sheet.png").is_file()
+    mixed = folder.new(["bodycam", "night", "bricks"], "draft")
+    values, about = read_json(mixed / "settings.json"), read_json(mixed / "version.json")
+    assert mixed.name.endswith("-night-bodycam-toy-bricks"), mixed.name
+    assert about["presets"] == {"mood": "night", "camera": "bodycam", "material": "bricks"}, about
+    # Another mood takes the old one's place, and nothing else's.
+    values["light"]["height"], values["finish"]["grain"], values["effects"]["smoke"] = 77.0, 0.9, False
+    (mixed / "settings.json").write_text(json.dumps(values))
+    dawn = folder.new(["golden-hour"], parent=mixed.name)
+    now, about = read_json(dawn / "settings.json"), read_json(dawn / "version.json")
+    assert (now["light"]["height"], now["finish"]["grain"], now["world"]["style"], now["quality"]["samples"]) \
+        == (13.0, 0.9, "bricks", 8) and now["effects"]["smoke"] is False and now["players"]["glow"] == 0.0, now
+    assert about["presets"]["mood"] == "golden-hour" and about["presets"]["camera"] == "bodycam", about
+    refused("two moods", lambda: folder.new(["night", "low-sun"]))
+    v = folder.new(name="Everything on", changes=[fast, {
+        "world": {"wet": 1.0}, "light": {"sky": "real", "sun": "custom"}, "air": {"haze": 0.5},
+        "players": {"team_colours": 1.0, "glow": 1.0}, "camera": {"zoom": 2.0, "focus": "distance", "blur": 1.0},
+        "finish": {"tone": "Standard", "exposure": 0.5, "contrast": 1.2, "saturation": 0.5, "tint": [1.0, 0.9, 0.8],
+                   "bloom": 1.0, "vignette": 1.0, "grain": 1.0}, "quality": {"engine": "eevee"}}])
+    got = folder.make(v, HERE_LOCAL, job, preview=True, frames=list(range(1, 11)))
+    assert got["video"], got
+
+    # What an LLM does: a copy, a script, a look, then the frames.
+    two = folder.new(parent=one.name, by="a test", name="Gold")
+    (two / "change.py").write_text(
+        "import bpy\ndef change(scene, shot, tools):\n"
+        "    hit = tools.seen(1, .5, .5)\n    assert hit and abs(hit[1].length - 1) < 1e-3, hit\n"
+        "    assert tools.seen(1, .5, .5)[0] == hit[0] and scene.frame_current == 1\n"
+        "    ground = tools.solid(hit[0]).ray_cast(hit[0] + hit[1] + bpy.data.objects['floor'].location * 0, (0, 0, -1))\n"
+        "    assert ground[0] and abs(ground[0].z) < 1e-3 and ground[1].z ** 2 > .99, ground\n"
+        "    light = tools.lamp(*hit, watts=5)\n    assert light.name in scene.collection.children['Look'].all_objects\n"
+        "    gold = tools.material('Gold', (1, .6, .1), roughness=.2, metallic=1)\n"
+        "    for o in tools.map(): o.data.materials[0] = gold\n"
+        "    bpy.ops.mesh.primitive_monkey_add(size=1, location=tools.place(shot.kills[0]['at']))\n"
+        "    tools.key(tools.add(bpy.context.object), 'scale', {1: (0, 0, 0), 9: (1, 1, 1)})\n")
+    folder.make(two, HERE_LOCAL, job, preview=True)
+    from sightline_blender.folder import see_through
+    assert [see_through(n) for n in ("ch2_blend_asphalt_gravel_grass_001", "grass_tall_a", "sheet_glass", "decal_dirt",
+                                     "brick_wall")] == [False, True, True, True, False]
+    held = {f: f.read_bytes() for f in two.rglob("*") if f.is_file()}
+    find = two.parent / "find.py"
+    find.write_text("def change(scene, shot, tools):\n    p = shot.camera[0]\n    at = tools.place(p)\n"
+                    "    assert abs(at[0] - p[1] * .0254) < 1e-6 and abs(at[1] + p[0] * .0254) < 1e-6\n"
+                    "    scene.camera.name = 'MEASURED'\n    print('MEASURED', at)\n")
+    folder.measure(two, HERE_LOCAL, job, find)
+    assert bpy.context.scene.camera.name == "MEASURED"
+    find.unlink()
+    assert held == {f: f.read_bytes() for f in two.rglob("*") if f.is_file()}
+    text = (two / "change.py").read_text()
+    (two / "change.py").write_text(text.replace("(1, .6, .1)", "(.2, .6, .1)"))
+    folder.make(two, HERE_LOCAL, job, preview=True)
+    folder.make(two, HERE_LOCAL, job, frames=[1, 2, 3])
+    (two / "change.py").write_text("def change(scene, shot, tools):\n    nothing.at_all\n")
+    refused("a changed script on finished frames", lambda: folder.make(two, HERE_LOCAL, job))
+    three = folder.new(parent=two.name, by="a test")
+    refused("a broken script", lambda: folder.make(three, HERE_LOCAL, job, preview=True))
+
+    # Changed by hand in Blender: a copy, saved over, then rendered as it was saved.
+    four = folder.new(parent=one.name, by="you", copy_scene=True)
+    bpy.ops.wm.open_mainfile(filepath=str(four / "scene.blend"), load_ui=False)
+    bpy.data.objects["wall"].hide_render = True
+    bpy.ops.wm.save_mainfile()
+    folder.make(four, HERE_LOCAL, job, preview=True)
+    folder.make(four, HERE_LOCAL, job, frames=[1])
+    assert read_json(four / "scene.json")["by_hand"] and not (four / "change.py").exists()
+    far = np.abs(pixels(four / "frames" / "000001.png") - pixels(one / "frames" / "000001.png"))
+    assert far.mean() > 0.01, "the change by hand isn't in the picture"
+    refused("a copy of a scene with a look", lambda: folder.new(["night"], parent=one.name, copy_scene=True))
+
+    # A job for another machine: packed, rendered on its own, and put back.
+    away = OUT.with_name("job")
+    shutil.rmtree(away, ignore_errors=True)
+    five = folder.new(["night"], changes=[fast])
+    folder.make(five, HERE_LOCAL, job, preview=True)
+    packed = parcel.pack(folder, five, away)
+    assert packed["frames"][0] == 9 and len(packed["frames"]) == 16, packed["frames"]    # the kill first
+    assert not world.notes_of_this_pc(away / packed["scene"]), world.notes_of_this_pc(away / packed["scene"])
+    away_job = Job(away)
+    assert len(parcel.run(away, [1, 9], away_job)) == 2
+    assert parcel.collect(OUT, five, away) == 2 and parcel.collect(OUT, five, away) == 0
+    folder.make(five, HERE_LOCAL, job, frames=[1, 2, 9])
+    refused("frames of another version", lambda: parcel.collect(OUT, one, away))
+    stray = away / "inputs" / "extra.png"
+    stray.write_bytes(b"x")
+    refused("a file that isn't listed", lambda: parcel.run(away, [2], away_job))
+    stray.unlink()
+    as_sent = (away / "job.json").read_text(encoding="utf-8")
+    for what, change in {
+            "an unknown field": {"command": "rm"}, "a path outside": {"scene": "inputs/../x.blend"},
+            "another Blender": {"blender": "4.5.14"}, "no frames": {"frames": []}}.items():
+        (away / "job.json").write_text(json.dumps({**json.loads(as_sent), **change}), encoding="utf-8")
+        refused(what, lambda: parcel.run(away, [2], away_job))
+    for path in ("inputs/../a", "inputs/con.png", "inputs/a b", "inputs//a", "/inputs/a", "inputs/a.", "inputs/a\\b", "a.blend"):
+        assert not parcel.good_path(path), path
+
+    folder.guide()
+    guide = (OUT / "START_HERE.md").read_text(encoding="utf-8")
+    assert "light.warmth" in guide and "{" not in guide.replace("{group", ""), "a gap in the guide"
+    assert (OUT / "tools" / "run.cmd").is_file() and (OUT / "tools" / "worker" / "run.py").is_file()
+
+    after = {k: sha256(OUT / k) for k in before}
+    different = [k for k in before if before[k] != after[k] and not k.endswith(("receipt.json", ".mp4", "scene.json"))
+                 and "/records/" not in k and not k.endswith(("000004.png", "000011.png", "sheet.png"))]
+    assert not different, different
+    text = "".join(p.read_text(encoding="utf-8", errors="replace") for p in OUT.rglob("*.json"))
+    assert ":\\\\" not in text and "Users" not in text, "a path got into the folder's notes"
+    bpy.ops.wm.open_mainfile(filepath=str(one / "scene.blend"), load_ui=False)
+    for i in bpy.data.images:
+        if i.source == "FILE":
+            assert i.filepath.startswith("//") and Path(bpy.path.abspath(i.filepath)).is_file(), i.filepath
+    assert [m.frame for m in bpy.context.scene.timeline_markers] == [9]
+    job.finish("done", "all good")
+
+
+try:
+    main()
+    print("PASSED")
+    code = 0
+except BaseException:
+    traceback.print_exc()
+    print("FAILED")
+    code = 1
+log.flush()
+os._exit(code)

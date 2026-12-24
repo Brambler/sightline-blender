@@ -1,0 +1,32 @@
+{
+  "label": "Clearing storm",
+  "about": "Strong sun against dark clouds, on wet ground.",
+  "order": 4,
+  "settings": {
+    "world": {
+      "wet": 1.0
+    },
+    "light": {
+      "sun": "shot",
+      "height": 23,
+      "sun_strength": 4.6,
+      "warmth": 0.45,
+      "softness": 0.7,
+      "sky": "storm"
+    },
+    "air": {
+      "haze": 0.23,
+      "haze_colour": [
+        0.93,
+        0.965,
+        1.0
+      ]
+    },
+    "players": {
+      "light": 0.8
+    },
+    "finish": {
+      "bloom": 0.15
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "format": "sightline-blender-addon",
+  "version": "0.1.0",
+  "shot_versions": [1, 2],
+  "blender": {"min": "5.3", "below": "5.4"},
+  "worker": "worker/run.py",
+  "settings": "settings.json",
+  "presets": "presets",
+  "sourcemvm": "sourcemvm",
+  "needs": {"import_gb": 8, "render_gb": 6, "disk_gb": 10}
+}

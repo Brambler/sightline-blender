@@ -1,0 +1,692 @@
+{
+  "format": "sightline-blender-settings",
+  "version": 1,
+  "about": "Every setting a render can have. Sightline draws its panel from this list, and settings.json in a version holds the values. A value left out is its default.",
+  "kinds_about": "The three choices that make a look. Each setting belongs to at most one, so any mood goes with any camera style and any material. presets/<kind>/<name>.json holds the presets.",
+  "kinds": [
+    {
+      "id": "mood",
+      "label": "Mood",
+      "about": "Light, sky, weather and air."
+    },
+    {
+      "id": "camera",
+      "label": "Camera style",
+      "about": "The lens and the film."
+    },
+    {
+      "id": "material",
+      "label": "Materials",
+      "about": "What the map and players are made of."
+    }
+  ],
+  "groups": [
+    {
+      "id": "world",
+      "kind": "material",
+      "label": "World",
+      "settings": [
+        {
+          "id": "style",
+          "label": "Style",
+          "type": "choice",
+          "default": "game",
+          "options": [
+            [
+              "game",
+              "CS2's own"
+            ],
+            [
+              "clay",
+              "Clay model"
+            ],
+            [
+              "bricks",
+              "Toy bricks"
+            ]
+          ],
+          "help": "What the map and players are made of. CS2's own keeps the game's textures."
+        },
+        {
+          "id": "colour",
+          "label": "Clay colour",
+          "type": "colour",
+          "default": [
+            0.62,
+            0.58,
+            0.53
+          ],
+          "help": "The colour of the map in the Clay model style."
+        },
+        {
+          "id": "wet",
+          "kind": "mood",
+          "label": "Wet ground",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "After rain: ground darkens and shines, with puddles as it goes up. CS2's own style only."
+        },
+        {
+          "id": "weathering",
+          "label": "Weathering",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "Dirt, rain streaks, rough concrete and asphalt, and bare metal on worn edges. CS2's own style only. Slower to render."
+        },
+        {
+          "id": "backdrop",
+          "label": "Distant scenery",
+          "type": "bool",
+          "default": true,
+          "help": "The buildings and hills far outside the map."
+        }
+      ]
+    },
+    {
+      "id": "light",
+      "kind": "mood",
+      "label": "Light and sky",
+      "settings": [
+        {
+          "id": "sun",
+          "label": "Sun",
+          "type": "choice",
+          "default": "map",
+          "options": [
+            [
+              "map",
+              "Where the map has it"
+            ],
+            [
+              "shot",
+              "Where it suits this shot"
+            ],
+            [
+              "custom",
+              "Placed by you"
+            ],
+            [
+              "off",
+              "No sun"
+            ]
+          ],
+          "help": "Where it suits this shot tries every direction at the height below, and takes one that lights what the camera sees. Placed by you uses the direction too."
+        },
+        {
+          "id": "direction",
+          "label": "Sun direction",
+          "type": "number",
+          "default": 60.0,
+          "min": -180.0,
+          "max": 180.0,
+          "unit": "°",
+          "help": "Where the sun stands, as a CS2 yaw angle: 0 is east on the map (+X), 90 is north (+Y)."
+        },
+        {
+          "id": "height",
+          "label": "Sun height",
+          "type": "number",
+          "default": 25.0,
+          "min": 1.0,
+          "max": 90.0,
+          "unit": "°",
+          "help": "Above the horizon. Low gives long shadows."
+        },
+        {
+          "id": "sun_strength",
+          "label": "Sun strength",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 5.0,
+          "help": "1 is a normal sunny day."
+        },
+        {
+          "id": "warmth",
+          "label": "Sun warmth",
+          "type": "number",
+          "default": 0.0,
+          "min": -1.0,
+          "max": 1.0,
+          "help": "Above 0 is golden, below 0 is blue moonlight."
+        },
+        {
+          "id": "softness",
+          "label": "Shadow softness",
+          "type": "number",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 20.0,
+          "unit": "°",
+          "help": "How wide the sun is. 0.5 is the real sun, 10 is thin cloud."
+        },
+        {
+          "id": "sky",
+          "label": "Sky",
+          "type": "choice",
+          "default": "map",
+          "options": [
+            [
+              "map",
+              "The map's"
+            ],
+            [
+              "real",
+              "Real sky from the sun"
+            ],
+            [
+              "clouds",
+              "Broken clouds"
+            ],
+            [
+              "golden",
+              "Golden clouds"
+            ],
+            [
+              "overcast",
+              "Grey clouds"
+            ],
+            [
+              "storm",
+              "Dark clouds"
+            ],
+            [
+              "dusk",
+              "Sunset clouds"
+            ],
+            [
+              "stars",
+              "Starry night"
+            ],
+            [
+              "colour",
+              "Plain colour"
+            ]
+          ],
+          "help": "Real sky is worked out from the sun's height: blue at noon, orange when low. The clouds are painted pictures, turned so their bright side faces the sun."
+        },
+        {
+          "id": "sky_strength",
+          "label": "Sky strength",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 5.0,
+          "help": "How much light comes from the sky. It fills the shadows."
+        },
+        {
+          "id": "sky_colour",
+          "label": "Sky colour",
+          "type": "colour",
+          "default": [
+            0.62,
+            0.75,
+            0.9
+          ],
+          "help": "For the plain sky."
+        },
+        {
+          "id": "lamps",
+          "label": "Map lamps",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 20.0,
+          "help": "The map's own lamps. 10 suits a night. Many maps have none outdoors, so some shots show no change."
+        },
+        {
+          "id": "windows",
+          "label": "Lit windows",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "Lights on behind this share of the window panes. Only shows when it is dark: 0.3 suits a night."
+        },
+        {
+          "id": "windows_strength",
+          "label": "Window light",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 10.0,
+          "help": "How bright the lit windows are. 1 suits a night; a dusk or snow needs about 2."
+        },
+        {
+          "id": "windows_colour",
+          "label": "Window colour",
+          "type": "colour",
+          "default": [
+            1.0,
+            0.66,
+            0.36
+          ],
+          "help": "The colour of the light behind the windows. Every room differs a little from it."
+        }
+      ]
+    },
+    {
+      "id": "air",
+      "kind": "mood",
+      "label": "Air",
+      "settings": [
+        {
+          "id": "haze",
+          "label": "Haze",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "Dust in the air: distance fades and sunbeams show. Slower to render."
+        },
+        {
+          "id": "haze_colour",
+          "label": "Haze colour",
+          "type": "colour",
+          "default": [
+            0.9,
+            0.92,
+            1.0
+          ],
+          "help": "Tints the haze."
+        }
+      ]
+    },
+    {
+      "id": "players",
+      "label": "Players",
+      "settings": [
+        {
+          "id": "show",
+          "label": "Show players",
+          "type": "bool",
+          "default": true,
+          "help": "Players move by Sightline's estimate from the demo: walking, running and crouching, without shooting, jumping or falling."
+        },
+        {
+          "id": "light",
+          "kind": "mood",
+          "label": "Light on players",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 2.0,
+          "help": "An extra light that only reaches players, as a film crew would use, so nobody is lost in the shade."
+        },
+        {
+          "id": "team_colours",
+          "kind": "material",
+          "label": "Team colours",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "Paints players in their team's colour. Clay and bricks always do."
+        },
+        {
+          "id": "glow",
+          "kind": "mood",
+          "label": "Glow",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "Players light up in their team's colour."
+        }
+      ]
+    },
+    {
+      "id": "effects",
+      "label": "Effects",
+      "settings": [
+        {
+          "id": "smoke",
+          "label": "Smoke grenades",
+          "type": "bool",
+          "default": true,
+          "help": "Smoke clouds where and when they were. In a player view they have their real shape; on a camera path the shape is a guess. Slower to render."
+        },
+        {
+          "id": "smoke_density",
+          "label": "Smoke density",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.1,
+          "max": 4.0,
+          "help": "How thick smoke clouds are."
+        },
+        {
+          "id": "fire",
+          "label": "Fire",
+          "type": "bool",
+          "default": true,
+          "help": "A warm light where a molotov burns."
+        },
+        {
+          "id": "grenades",
+          "label": "Grenades in the air",
+          "type": "bool",
+          "default": true,
+          "help": "A small ball along each grenade's real flight."
+        },
+        {
+          "id": "muzzle_flash",
+          "label": "Muzzle flash",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0,
+          "help": "How bright the player's own muzzle flash is, and its light on the gun and hands. Player views only."
+        }
+      ]
+    },
+    {
+      "id": "camera",
+      "kind": "camera",
+      "label": "Camera and lens",
+      "settings": [
+        {
+          "id": "zoom",
+          "label": "Zoom",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.25,
+          "max": 8.0,
+          "help": "Makes the lens longer. 1 is the path's own field of view."
+        },
+        {
+          "id": "blur",
+          "label": "Motion blur",
+          "type": "number",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "How long the shutter is open, as a share of a frame. 0.5 is a film camera, 0 is off."
+        },
+        {
+          "id": "focus",
+          "label": "Background blur",
+          "type": "choice",
+          "default": "off",
+          "options": [
+            [
+              "off",
+              "Off"
+            ],
+            [
+              "distance",
+              "Focus at a distance"
+            ],
+            [
+              "middle",
+              "What the camera looks at"
+            ],
+            [
+              "player",
+              "Follow the nearest player in view"
+            ]
+          ],
+          "help": "Blurs what is not in focus."
+        },
+        {
+          "id": "focus_distance",
+          "label": "Focus distance",
+          "type": "number",
+          "default": 10.0,
+          "min": 0.2,
+          "max": 200.0,
+          "unit": "m",
+          "help": "For Focus at a distance."
+        },
+        {
+          "id": "fstop",
+          "label": "f-stop",
+          "type": "number",
+          "default": 2.8,
+          "min": 0.05,
+          "max": 22.0,
+          "help": "Lower blurs more. A map is big: below 1 gives a miniature look."
+        }
+      ]
+    },
+    {
+      "id": "finish",
+      "kind": "camera",
+      "label": "Colour and finish",
+      "settings": [
+        {
+          "id": "tone",
+          "label": "Tone",
+          "type": "choice",
+          "default": "AgX",
+          "options": [
+            [
+              "AgX",
+              "Film (AgX)"
+            ],
+            [
+              "Filmic",
+              "Film, older (Filmic)"
+            ],
+            [
+              "Standard",
+              "Plain"
+            ]
+          ],
+          "help": "How bright light turns into screen colours."
+        },
+        {
+          "id": "exposure",
+          "kind": "mood",
+          "label": "Exposure",
+          "type": "number",
+          "default": 0.0,
+          "min": -5.0,
+          "max": 5.0,
+          "unit": "stops",
+          "help": "Brighter or darker."
+        },
+        {
+          "id": "contrast",
+          "label": "Contrast",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.5,
+          "max": 2.0,
+          "help": "1 leaves it."
+        },
+        {
+          "id": "saturation",
+          "label": "Saturation",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0,
+          "help": "0 is black and white."
+        },
+        {
+          "id": "tint",
+          "label": "Tint",
+          "type": "colour",
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "help": "Multiplies the whole picture. White leaves it."
+        },
+        {
+          "id": "bloom",
+          "kind": "mood",
+          "label": "Bloom",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "Bright things glow."
+        },
+        {
+          "id": "lens",
+          "label": "Lens flaws",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "A little bending and colour fringing towards the edges, as in a real lens."
+        },
+        {
+          "id": "vignette",
+          "label": "Vignette",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "Darker corners."
+        },
+        {
+          "id": "grain",
+          "label": "Film grain",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "Fine noise that changes every frame."
+        }
+      ]
+    },
+    {
+      "id": "quality",
+      "label": "Quality",
+      "settings": [
+        {
+          "id": "engine",
+          "label": "Renderer",
+          "type": "choice",
+          "default": "cycles",
+          "options": [
+            [
+              "cycles",
+              "Cycles (real light)"
+            ],
+            [
+              "eevee",
+              "Eevee (fast)"
+            ]
+          ],
+          "help": "Cycles follows real light paths. Eevee is quicker and rougher."
+        },
+        {
+          "id": "samples",
+          "label": "Samples",
+          "type": "int",
+          "default": 48,
+          "min": 1,
+          "max": 4096,
+          "help": "More is cleaner and slower."
+        },
+        {
+          "id": "bounces",
+          "label": "Light bounces",
+          "type": "int",
+          "default": 4,
+          "min": 0,
+          "max": 32,
+          "help": "More fills dark corners. Cycles only."
+        },
+        {
+          "id": "denoise",
+          "label": "Remove noise",
+          "type": "bool",
+          "default": true,
+          "help": "Cleans up what the samples leave."
+        },
+        {
+          "id": "scale",
+          "label": "Size",
+          "type": "int",
+          "default": 100,
+          "min": 10,
+          "max": 200,
+          "unit": "%",
+          "help": "Of the shot's own size."
+        }
+      ]
+    },
+    {
+      "id": "output",
+      "label": "Output",
+      "settings": [
+        {
+          "id": "video",
+          "label": "Make a video",
+          "type": "bool",
+          "default": true,
+          "help": "clip.mp4, beside the frames."
+        },
+        {
+          "id": "video_quality",
+          "label": "Video quality",
+          "type": "choice",
+          "default": "high",
+          "options": [
+            [
+              "medium",
+              "Smaller"
+            ],
+            [
+              "high",
+              "High"
+            ],
+            [
+              "lossless",
+              "Highest"
+            ]
+          ],
+          "help": "The frames themselves are always PNG."
+        }
+      ]
+    }
+  ],
+  "qualities": [
+    {
+      "id": "draft",
+      "label": "Draft",
+      "about": "Half size and grainy, to check the camera and timing.",
+      "settings": {
+        "quality": {
+          "samples": 8,
+          "scale": 50,
+          "bounces": 2
+        }
+      }
+    },
+    {
+      "id": "good",
+      "label": "Good",
+      "about": "Full size, clean enough to share.",
+      "settings": {
+        "quality": {
+          "samples": 48,
+          "scale": 100,
+          "bounces": 4
+        }
+      }
+    },
+    {
+      "id": "best",
+      "label": "Best",
+      "about": "For the final cut. Several times slower.",
+      "settings": {
+        "quality": {
+          "samples": 256,
+          "scale": 100,
+          "bounces": 8
+        }
+      }
+    }
+  ]
+}

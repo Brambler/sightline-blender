@@ -1,0 +1,20 @@
+{
+  "label": "Studio",
+  "about": "Soft, even light and a plain sky. Shows shapes well, and renders quickly.",
+  "order": 9,
+  "settings": {
+    "light": {
+      "sun": "custom",
+      "direction": 45,
+      "height": 42,
+      "softness": 6,
+      "sky": "colour",
+      "sky_colour": [
+        0.78,
+        0.83,
+        0.9
+      ],
+      "sky_strength": 0.9
+    }
+  }
+}

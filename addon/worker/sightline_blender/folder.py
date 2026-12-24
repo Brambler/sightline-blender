@@ -1,0 +1,555 @@
+"""One render's folder: its read-only shot and base, and its numbered versions."""
+
+import datetime
+import json
+import os
+import re
+import shutil
+import statistics
+import time
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+from . import lifelike, look, render, world
+from .files import Stop, enough, open_scene, peak_memory, read_json, sha256, write_json, write_text
+from .settings import BadSetting, Schema, differences, load_presets
+
+SEE_THROUGH = re.compile("glass|decal|overlay|wire|fence|cable|card|light_ray|sky")
+PLANT = re.compile("foliage|leaf|leaves|branch|grass|tree|bush|ivy")
+GROUND = re.compile("asphalt|gravel|concrete|pavement|cobble|brick|tile|dirt|soil|mud|sand|ground|rock|stone|blend")
+
+
+def see_through(material):
+    """Going by the game's name for it. Ground that has grass in its picture (`asphalt_gravel_grass`) is ground."""
+    name = material.lower()
+    return bool(SEE_THROUGH.search(name) or PLANT.search(name) and not GROUND.search(name))
+
+CHANGE = '''"""Your changes to this version, run after settings.json is applied. Delete what you don't use.
+
+scene   the open Blender scene (bpy.context.scene), in metres, z up
+shot    what happens: shot.frames, shot.fps, shot.kills (frame, attacker, victim, at, from),
+        shot.camera[frame - 1] (x, y, z) and shot.camera_angles[frame - 1] (pitch, yaw, roll), both CS2's
+tools   helpers:
+  tools.place(xyz)               a CS2 position as a Blender location: (y, -x, z) times 0.0254
+  tools.player(3)                player 3's objects, and tools.map() the map's
+  tools.key(item, "location", {1: (0, 0, 0), 60: (0, 0, 2)})    animate anything
+  tools.material("Gold", (1, .7, .2), roughness=.2, metallic=1, glow=0)
+  tools.add(obj)                 put a new object where it belongs, in the collection "Look"
+  tools.seen(83, .7, .5)         the map at a place in frame 83's picture, 0 to 1 from the left and from the top:
+                                 (location, direction the surface faces), or None for the sky
+  tools.lamp(at, out, watts=60)  a lamp on a bracket there that lights up; at, out = tools.seen(...), on a wall
+  tools.solid(middle, reach=50)  a mathutils BVHTree of the map within 50 m, without leaves, wires and glass:
+                                 .ray_cast(from, direction) finds a wall, floor or roof
+
+Good to know:
+  The scene's collections are "Map" (in it "3D skybox", the far scenery, and "Authored map lights"), "Players" and
+  "Look" (sky, haze, effects). Materials keep the game's names, so "grass" or "sheet_glass" finds them.
+  Frames are drawn in any order and on their own. Anything that moves needs keyframes or drivers. Particles, physics and
+  other simulations come out wrong.
+  scene.ray_cast tries every object for every ray: fine for ten rays, minutes for thousands. Use tools.solid for those.
+  What you print goes to log.txt, with the time. This normally takes seconds.
+  To find out where things are first, put the same function in another file and run it with `measure`: it renders and
+  saves nothing.
+"""
+
+
+def change(scene, shot, tools):
+    pass
+'''
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].rstrip("-")
+
+
+# What START_HERE.md says about the players, on a camera path and in a player view.
+MOVES = ("They move by an estimate from the match recording: walking, running and crouching, but no shooting, jumping or falling.",
+         "CS2 recorded this view, so the players, their weapons, the gun and hands, smoke, fire and hits move as they did in the game."
+         " They are in the scene, not in `players.json`, which holds only where the players were.")
+
+
+class Tools:
+    """What change.py is given."""
+
+    def __init__(self, scene):
+        self.scene = scene
+
+    @staticmethod
+    def place(xyz):
+        return tuple(float(v) for v in look.to_blender(xyz))
+
+    @staticmethod
+    def map():
+        return look.objects_in("Map")
+
+    @staticmethod
+    def player(number):
+        found = []
+        for o in look.objects_in("Players"):
+            root = o
+            while root.parent:
+                root = root.parent
+            if root.get("source_entity_handle") == str(number):
+                found.append(o)
+        return found
+
+    @staticmethod
+    def add(obj):
+        look.move_to(obj, "Look")
+        return obj
+
+    @staticmethod
+    def key(item, path, values, smooth=False):
+        for frame, value in values.items():
+            setattr(item, path, value)
+            item.keyframe_insert(path, frame=frame)
+        for c in look.curves(item):
+            if c.data_path == path:
+                for k in c.keyframe_points:
+                    k.interpolation = "BEZIER" if smooth else "LINEAR"
+
+    def seen(self, frame, x, y):
+        scene, now_at = self.scene, self.scene.frame_current
+        names = {o.name for o in self.map()}
+        scene.frame_set(frame)
+        graph = bpy.context.evaluated_depsgraph_get()
+        camera = scene.camera.evaluated_get(graph)
+        right_top, right_low, left_low, left_top = (camera.matrix_world @ c for c in camera.data.view_frame(scene=scene))
+        eye = camera.matrix_world.translation.copy()
+        way = (left_top.lerp(right_top, x).lerp(left_low.lerp(right_low, x), y) - eye).normalized()
+        found, start = None, eye
+        for _ in range(20):     # past players and what the look added
+            hit, at, normal, _face, thing, _matrix = scene.ray_cast(graph, start, way, distance=1000)
+            if not hit:
+                break
+            if thing.name in names:
+                found = at.copy(), (-normal if normal.dot(way) > 0 else normal).normalized()
+                break
+            start = at + way * 0.02
+        scene.frame_set(now_at)
+        return found
+
+    def solid(self, middle, reach=50.0):
+        middle, points, faces = np.array(middle, float), [], []
+        back = bpy.data.collections.get("3D skybox")
+        far = {o.name for o in back.all_objects} if back else set()
+        for o in self.map():
+            if o.type != "MESH" or o.name in far or o.hide_render or not len(o.data.polygons):
+                continue
+            box = np.array([o.matrix_world @ Vector(c) for c in o.bound_box])
+            if (box.max(0) < middle - reach).any() or (box.min(0) > middle + reach).any():
+                continue
+            mesh = o.data
+            mesh.calc_loop_triangles()
+            at, corners, slot = (np.empty(n, t) for n, t in (
+                (len(mesh.vertices) * 3, np.float32), (len(mesh.loop_triangles) * 3, np.int32),
+                (len(mesh.loop_triangles), np.int32)))
+            mesh.vertices.foreach_get("co", at)
+            mesh.loop_triangles.foreach_get("vertices", corners)
+            mesh.loop_triangles.foreach_get("material_index", slot)
+            keep = np.array([not (s.material and see_through(s.material.name)) for s in o.material_slots]
+                            or [True])
+            turn = np.array(o.matrix_world)
+            at = at.reshape(-1, 3) @ turn[:3, :3].T + turn[:3, 3]
+            p = at[corners.reshape(-1, 3)[keep[np.minimum(slot, len(keep) - 1)]]]
+            p = p[((p.max(1) > middle - reach) & (p.min(1) < middle + reach)).all(1)]
+            faces.append(np.arange(len(p) * 3).reshape(-1, 3) + 3 * sum(len(q) for q in points))
+            points.append(p)
+        if not points:
+            return BVHTree.FromPolygons([], [])
+        return BVHTree.FromPolygons(np.concatenate(points).reshape(-1, 3).tolist(), np.concatenate(faces).tolist(),
+                                    all_triangles=True)
+
+    def lamp(self, at, out, watts=60.0, colour=(1.0, 0.6, 0.28), name="Wall lamp"):
+        at = Vector(at) + Vector(out) * 0.22
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.1, segments=20, ring_count=10, location=at)
+        bulb = self.add(bpy.context.object)
+        bulb.name = name
+        bulb.data.materials.append(self.material(name + " glass", colour, glow=14.0))
+        bulb.visible_shadow = False     # the light is inside it
+        bpy.ops.mesh.primitive_cone_add(vertices=24, radius1=0.24, radius2=0.05, depth=0.13, location=at + Vector((0, 0, 0.13)))
+        shade = self.add(bpy.context.object)
+        shade.name = name + " shade"
+        shade.data.materials.append(self.material(name + " metal", (0.03, 0.03, 0.035), 0.5, 0.8))
+        arm = Vector(out) * 0.24        # from the wall to the shade
+        bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=0.018, depth=arm.length,
+                                            location=at - arm / 2 + Vector((0, 0, 0.17)))
+        bracket = self.add(bpy.context.object)
+        bracket.name = name + " bracket"
+        bracket.rotation_euler = arm.to_track_quat("Z", "Y").to_euler()
+        bracket.data.materials.append(shade.data.materials[0])
+        data = bpy.data.lights.new(name, "POINT")
+        data.color, data.energy, data.shadow_soft_size = colour, watts, 0.1
+        light = self.add(bpy.data.objects.new(name + " light", data))
+        light.location = at - Vector((0, 0, 0.05))
+        return light
+
+    @staticmethod
+    def material(name, colour, roughness=0.5, metallic=0.0, glow=0.0):
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        b = look.surfaces(m)[0]
+        b.inputs["Base Color"].default_value = (*colour, 1.0)
+        b.inputs["Roughness"].default_value, b.inputs["Metallic"].default_value = roughness, metallic
+        b.inputs["Emission Color"].default_value = (*colour, 1.0)
+        b.inputs["Emission Strength"].default_value = glow
+        return m
+
+
+class Folder:
+    def __init__(self, root, addon, own_presets=None):
+        """`own_presets` is the folder of the user's own presets, when Sightline has one."""
+        self.root = root
+        self.addon = addon
+        self.own_presets = Path(own_presets) if own_presets and Path(own_presets).is_dir() else None
+        self.schema = Schema(addon / "settings.json")
+        self.presets = load_presets(self.schema, *(d for d in (addon / "presets", self.own_presets) if d))
+        if not (root / "shot" / "shot.json").is_file():
+            raise Stop("This isn't a render folder: shot/shot.json is missing.")
+        self.shot_doc = read_json(root / "shot" / "shot.json")
+        if self.shot_doc.get("format") != "sightline-shot" or self.shot_doc.get("version") not in (1, 2):
+            raise Stop("The shot was written by another version of Sightline. Update the Blender add-on.")
+        self.about = read_json(addon / "addon.json")
+        # The render's own copy, so its scenes find the pictures wherever the folder goes.
+        lifelike.TEXTURES = root / "tools" / "textures"
+
+    def blender_fits(self):
+        want = self.about["blender"]
+        low, high = (tuple(int(v) for v in want[k].split(".")) for k in ("min", "below"))
+        if not low <= bpy.app.version[:2] < high:
+            raise Stop(f"This needs Blender {want['min']}; this is Blender {bpy.app.version_string}.")
+
+    # The guide and the tools kept with the render
+
+    def guide(self):
+        """Keep START_HERE.md and tools/ beside the render, so the folder can be worked on by itself."""
+        tools = self.root / "tools"
+        if self.addon != tools:
+            for old in ("worker", "presets", "folder"):
+                shutil.rmtree(tools / old, ignore_errors=True)
+            quiet = shutil.ignore_patterns("__pycache__")
+            shutil.copytree(self.addon / "worker", tools / "worker", ignore=quiet)
+            for d in (self.addon / "presets", self.own_presets):
+                if d:
+                    shutil.copytree(d, tools / "presets", ignore=quiet, dirs_exist_ok=True)
+            (tools / "textures").mkdir(exist_ok=True)
+            for picture in (self.addon / "textures").iterdir():    # scenes read these, so they are added, never replaced
+                if not (tools / "textures" / picture.name).exists():
+                    shutil.copyfile(picture, tools / "textures" / picture.name)
+            shutil.copytree(self.addon / "folder", tools / "folder", ignore=quiet)
+            for name in ("addon.json", "settings.json"):
+                shutil.copyfile(self.addon / name, tools / name)
+            for name in ("run.cmd", "run.ps1", "run.sh"):
+                shutil.copyfile(self.addon / "folder" / name, tools / name)
+        doc, have = self.shot_doc, self.versions()
+        finished = [v for v in have if (v / "receipt.json").is_file()] or have
+        text = (self.addon / "folder" / "START_HERE.md").read_text(encoding="utf-8")
+        for key, value in {
+                "name": doc["name"], "map": doc["map"], "frames": doc["time"]["frames"], "fps": doc["time"]["fps"],
+                "width": doc["size"][0], "height": doc["size"][1], "blender": self.about["blender"]["min"],
+                "latest": finished[-1].name[:3] if finished else "001", "presets": "; ".join(
+                    f"{label}: " + ", ".join(p["id"] for p in self.presets.values() if p["kind"] == kind)
+                    for kind, label in self.schema.kinds.items()),
+                "qualities": ", ".join(q["id"] for q in self.schema.doc["qualities"]),
+                "moves": MOVES[doc["kind"] == "pov"],
+                "settings": self.schema.listing()}.items():
+            text = text.replace("{" + key + "}", str(value))
+        write_text(self.root / "START_HERE.md", text)
+
+    # Versions
+
+    def versions(self):
+        found = [d for d in (self.root / "versions").glob("[0-9][0-9][0-9]-*") if d.is_dir()]
+        return sorted(found, key=lambda d: d.name)
+
+    def version(self, name):
+        """A version by number, by name, or `latest`."""
+        have = self.versions()
+        if name == "latest" and have:
+            return have[-1]
+        number = f"{int(name):03}" if str(name).isdigit() else None
+        found = [d for d in have if d.name == name or (number and d.name.startswith(number + "-"))]
+        if len(found) != 1:
+            names = ", ".join(d.name for d in have) or "none yet"
+            raise Stop(f"There is no version {name}. There are: {names}.")
+        return found[0]
+
+    def new(self, presets=(), quality=None, changes=(), parent=None, change=None, name=None, by="Sightline", note="",
+            copy_scene=False):
+        """Make the next version's folder: values only, nothing rendered. Returns it.
+
+        `presets` are names, at most one of each kind. A kind that isn't named keeps the parent's values.
+        """
+        values, source, looks = self.schema.defaults(), None, {}
+        if parent is not None:
+            source = self.version(parent)
+            values = self.schema.merge(values, read_json(source / "settings.json"))
+            looks = dict(read_json(source / "version.json").get("presets") or {})
+        else:
+            for p in self.presets.values():    # the first of each kind, unless another is named
+                looks.setdefault(p["kind"], p["id"])
+        before, named = values, {}
+        for name_ in presets:
+            p = self.presets.get(name_)
+            if p is None:
+                raise BadSetting(f"There is no preset {name_}. There are: {', '.join(self.presets)}.")
+            if p["kind"] in named:
+                raise BadSetting(f"{named[p['kind']]} and {name_} are both a {self.schema.kinds[p['kind']]}. Pick one.")
+            named[p["kind"]] = name_
+        looks.update(named)
+        for name_ in (looks if source is None else named).values():
+            values = self.schema.with_preset(values, self.presets[name_])
+        if quality:
+            values = self.schema.merge(values, self.schema.quality(quality))
+        for c in changes:
+            values = self.schema.merge(values, c)
+        if copy_scene and (source is None or presets or quality or changes or change):
+            raise Stop("--copy-scene goes with --from and nothing else: the scene is taken as it is.")
+        if copy_scene and not (source / "scene.blend").is_file():
+            raise Stop(f"{source.name} has no scene yet. Preview it first.")
+        if name:
+            label = name
+        elif named or source is None:
+            plain = {}
+            for p in self.presets.values():
+                plain.setdefault(p["kind"], p["id"])
+            picked = [self.presets[i]["label"] for k, i in looks.items() if i in self.presets and i != plain.get(k)]
+            label = ", ".join(picked) or self.presets[plain[next(iter(self.schema.kinds))]]["label"]
+        else:
+            label = read_json(source / "version.json")["name"]
+        script = None
+        if change:
+            script = Path(change).read_text(encoding="utf-8")
+        elif source is not None and (source / "change.py").is_file():
+            script = (source / "change.py").read_text(encoding="utf-8")
+        versions = self.root / "versions"
+        versions.mkdir(exist_ok=True)
+        about = {"name": label, "by": by, "from": source.name if source else None, "presets": looks, "quality": quality,
+                 "note": note}
+        have = self.versions()
+        if by == "Sightline" and script is None and not copy_scene and have and self.unused(have[-1], values, about):
+            return have[-1]    # the button pressed again after a stop: go on with that one
+        last = max((int(d.name[:3]) for d in have), default=0)
+        folder = versions / f"{last + 1:03}-{slug(label) or 'version'}"
+        folder.mkdir()
+        write_json(folder / "settings.json", values)
+        if copy_scene:
+            shutil.copyfile(source / "scene.blend", folder / "scene.blend")
+            shutil.copyfile(source / "scene.json", folder / "scene.json")
+            label, note = name or f"{label} by hand", note or f"A copy of {source.name} to change by hand in Blender."
+        if script is not None or (by != "Sightline" and not copy_scene):
+            write_text(folder / "change.py", script if script is not None else CHANGE)
+        write_json(folder / "version.json", {
+            "format": "sightline-render-version", "version": 1, "number": last + 1, "name": label, "made": now(),
+            "by": by, "from": source.name if source else None, "presets": looks, "quality": quality, "note": note,
+            "changed": differences(self.schema, before, values) if source else []})
+        return folder
+
+    @staticmethod
+    def unused(folder, values, about):
+        """This very version, with no frame drawn yet?"""
+        try:
+            info, had = read_json(folder / "version.json"), read_json(folder / "settings.json")
+        except Stop:
+            return False
+        return (had == values and all(info.get(k) == v for k, v in about.items()) and not (folder / "change.py").exists()
+                and not any((folder / "records").glob("*.json")))
+
+    # Making the scene
+
+    def base(self, local, job, settings=None):
+        """The base scene, built if it isn't there yet. Leaves it open."""
+        info = self.root / "base" / "info.json"
+        if info.is_file():
+            found = read_json(info)
+            self.same_blender(found)
+            blend = self.root / "base" / "scene.blend"
+            if not blend.is_file() or sha256(blend) != found["scene"]["sha256"]:
+                raise Stop("base/scene.blend was changed. It must stay as it was made: put the original back.")
+            job.step("open", "Opening the scene")
+            open_scene(blend)
+            return found
+        if not local:
+            raise Stop("This folder has no base scene yet. Start it from Sightline once: only that PC has the game's map.")
+        enough(self.root, self.about["needs"]["import_gb"], self.about["needs"]["disk_gb"])
+        return world.build(self.root, local, job, settings or {"texture_size": 1024})
+
+    @staticmethod
+    def same_blender(info):
+        want, have = info["blender"].split(".")[:2], bpy.app.version_string.split(".")[:2]
+        if want != have:
+            raise Stop(f"This render was made with Blender {info['blender']}; this is {bpy.app.version_string}. "
+                       "A different Blender can draw it differently, so it isn't used.")
+
+    def recipe(self, folder):
+        """Changes when anything the scene is made from changes."""
+        script = folder / "change.py"
+        info = read_json(self.root / "base" / "info.json")
+        return world.digest(info["scene"]["sha256"], json.dumps(read_json(folder / "settings.json"), sort_keys=True),
+                            script.read_bytes().replace(b"\r\n", b"\n") if script.is_file() else b"")
+
+    def scene(self, folder, local, job):
+        """Open the version's scene, making it when it is missing or its settings changed. Returns its state."""
+        state_file = folder / "scene.json"
+        state = read_json(state_file) if state_file.is_file() else None
+        blend = folder / "scene.blend"
+        values = self.schema.merge(self.schema.defaults(), read_json(folder / "settings.json"))
+        has_base = (self.root / "base" / "info.json").is_file()
+        recipe = self.recipe(folder) if has_base else None
+        frames = any((folder / "frames").glob("*.png")) if (folder / "frames").is_dir() else False
+        if state and blend.is_file():
+            found = sha256(blend)
+            by_hand, changed = found != state["sha256"], recipe != state["recipe"]
+            if frames and (by_hand or changed):
+                raise Stop(f"{folder.name} already has frames, and its {'scene' if by_hand else 'settings'} changed since. "
+                           f"Make a new version from it instead: new --from {folder.name[:3]}")
+            if by_hand and changed:
+                raise Stop("Both scene.blend and settings.json (or change.py) were changed. Undo one of them: "
+                           "making the scene again would throw away what was done by hand.")
+            if not changed:
+                job.step("open", "Opening the scene")
+                open_scene(blend)
+                self.same_blender({"blender": state["blender"]})
+                if by_hand:
+                    state.update(sha256=found, by_hand=True, frames_id=world.digest(found))
+                    write_json(state_file, state)
+                return state, values
+        if frames:
+            raise Stop(f"{folder.name} has frames but not the scene they came from. Make a new version from it.")
+        if not lifelike.TEXTURES.is_dir():
+            self.guide()
+        self.base(local, job)
+        recipe = self.recipe(folder)
+        shot = look.Shot(self.root / "shot")
+        job.step("look", "Applying the look")
+        look.apply(shot, values)
+        script = folder / "change.py"
+        if script.is_file():
+            job.step("change", "Running change.py (what it prints is in log.txt)")
+            self.run_change(script, shot)
+            look.quality(bpy.context.scene, shot, values["quality"])
+        job.step("save", "Saving this version's scene")
+        part = folder / f".scene-{os.getpid()}.blend"
+        world.save(part)
+        os.replace(part, blend)
+        for old in folder.glob(".scene-*.blend*"):
+            old.unlink()
+        # Blender still thinks it has the temporary name; textures are found from the right one.
+        open_scene(blend)
+        found = sha256(blend)
+        state = {"format": "sightline-render-scene", "version": 1, "recipe": recipe, "sha256": found,
+                 "frames_id": world.digest(found), "by_hand": False, "blender": bpy.app.version_string,
+                 "blender_build": bpy.app.build_hash.decode()}
+        write_json(state_file, state)
+        return state, values
+
+    def measure(self, folder, local, job, script):
+        """Run a script on the version's scene without rendering or saving: to find out where things are."""
+        self.scene(folder, local, job)
+        job.step("change", "Running the script (what it prints is in log.txt)")
+        self.run_change(script, look.Shot(self.root / "shot"))
+
+    @staticmethod
+    def run_change(script, shot):
+        scope = {"__name__": "change", "__file__": str(script)}
+        try:
+            exec(compile(script.read_text(encoding="utf-8"), "change.py", "exec"), scope)
+            if "change" not in scope:
+                raise Stop("change.py has no change(scene, shot, tools).")
+            scope["change"](bpy.context.scene, shot, Tools(bpy.context.scene))
+        except Stop:
+            raise
+        except Exception as error:
+            import traceback
+            traceback.print_exc()
+            line = next((t.lineno for t in reversed(traceback.extract_tb(error.__traceback__))
+                         if t.filename == "change.py"), None)
+            raise Stop(f"change.py stopped{f' at line {line}' if line else ''}: {type(error).__name__}: {error}") from None
+
+    # Rendering
+
+    def make(self, folder, local, job, preview=False, frames=None, make_video=True):
+        """Render a version, or a quick preview of it. Returns its receipt."""
+        started = time.time()
+        if (self.root / "base" / "info.json").is_file():
+            enough(self.root, self.about["needs"]["render_gb"], 2)
+        state, values = self.scene(folder, local, job)
+        if lost := world.lost_textures(self.root):
+            raise Stop(f"{len(lost)} textures of this scene are missing from the render's folder, among them {lost[0]}.")
+        shot = look.Shot(self.root / "shot")
+        kills = [k["frame"] for k in shot.kills]
+        every = list(range(1, shot.frames + 1))
+        device = render.use_gpu()
+        if preview:
+            return self.preview(folder, values, shot, kills, frames, state, device, job)
+        wanted = frames or every
+        records = render.render(folder, wanted, kills, state["frames_id"], job, device)
+        done = [r for f in every if (r := render.is_done(folder, f, state["frames_id"]))]
+        whole = len(done) == len(every)
+        receipt = {"format": "sightline-render-receipt", "version": 1, "status": "done" if whole else "partial",
+                   "made": now(), "name": read_json(folder / "version.json")["name"],
+                   "frames": {"wanted": len(every), "done": len(done), "fps": shot.fps},
+                   "scene": state["sha256"], "edited_by_hand": state["by_hand"], "blender": bpy.app.version_string,
+                   "device": device, "seconds_rendering": round(sum(r["seconds"] for r in done), 1),
+                   "seconds_this_run": round(time.time() - started, 1), "peak_memory_gb": peak_memory(), "odd_frames": render.odd_frames(done)}
+        if whole and make_video and values["output"]["video"]:
+            job.step("video", "Making the video")
+            pictures = [folder / "frames" / f"{f:06}.png" for f in every]
+            receipt["video"] = render.video(pictures, shot.fps, folder / "clip.mp4", values["output"]["video_quality"])
+        if whole:
+            picks = pick(shot.frames, kills, 6)
+            render.sheet([folder / "frames" / f"{f:06}.png" for f in picks], folder / "sheet.png")
+            receipt["sheet"] = {"file": "sheet.png", "frames": picks}
+        write_json(folder / "receipt.json", receipt)
+        if whole:    # Blender itself then refuses to save over it
+            (folder / "scene.blend").chmod(0o444)
+            self.guide()
+        assert len(records) == len(wanted)
+        return receipt
+
+    def preview(self, folder, values, shot, kills, frames, state, device, job):
+        """Half-size, few samples, a handful of frames: to judge a look before the wait."""
+        scene, out = bpy.context.scene, folder / "preview"
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir()
+        quick = dict(values["quality"], samples=min(16, values["quality"]["samples"]),
+                     scale=max(10, values["quality"]["scale"] // 2))
+        look.quality(scene, shot, quick)
+        picks = frames or pick(shot.frames, kills, 4)
+        records = render.render(out, picks, kills, state["frames_id"] + "-preview", job, device)
+        pictures = [out / "frames" / f"{f:06}.png" for f in picks]
+        times = [r["seconds"] for r in records]
+        each = statistics.median(sorted(times)[:-1] or times)       # the slowest, the first one, also loads the textures
+        made = {"frames": picks, "size": [scene.render.resolution_x, scene.render.resolution_y], "sheet": "preview/sheet.png", "seconds_per_frame": round(each, 2)}
+        # Most of a frame's time is getting the scene ready, whatever its size. A tiny frame costs that and nothing
+        # else; only the rest grows with the picture's area and the samples.
+        look.quality(scene, shot, dict(quick, samples=1, scale=10))
+        scene.frame_set(picks[0] if len(picks) > 1 else picks[0] % shot.frames + 1)     # another moment, set up anew
+        started = time.monotonic()
+        bpy.ops.render.render()
+        ready = min(time.monotonic() - started, each)
+        q = values["quality"]
+        grown = (q["scale"] / quick["scale"]) ** 2 * (q["samples"] / quick["samples"])
+        made["seconds_for_all"] = round(shot.frames * (ready + (each - ready) * grown))
+        render.sheet(pictures[:12], out / "sheet.png", columns=2)
+        run = picks[-1] - picks[0] + 1 == len(picks)
+        if run and len(picks) >= 8:
+            job.step("video", "Making the preview clip")
+            render.video(pictures, shot.fps, out / "clip.mp4", "high")
+            made["video"] = "preview/clip.mp4"
+        write_json(out / "preview.json", dict(made, made=now()))
+        return dict(made, status="preview")
+
+
+def pick(frames, kills, count):
+    """Kills first, then evenly spread, in order."""
+    spread = [1 + round((frames - 1) * k / (count - 1)) for k in range(count)]
+    return sorted(set(list(dict.fromkeys([*kills, *spread]))[:count]))

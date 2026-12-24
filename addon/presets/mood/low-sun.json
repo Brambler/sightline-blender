@@ -1,0 +1,33 @@
+{
+  "label": "Low sun",
+  "about": "Afternoon sun through broken clouds, long shadows and damp ground.",
+  "order": 2,
+  "settings": {
+    "world": {
+      "wet": 0.6
+    },
+    "light": {
+      "sun": "shot",
+      "height": 23,
+      "sun_strength": 3.8,
+      "warmth": 0.5,
+      "softness": 0.7,
+      "sky": "clouds"
+    },
+    "air": {
+      "haze": 0.16,
+      "haze_colour": [
+        0.93,
+        0.965,
+        1.0
+      ]
+    },
+    "players": {
+      "light": 1.0
+    },
+    "finish": {
+      "exposure": 0.12,
+      "bloom": 0.15
+    }
+  }
+}

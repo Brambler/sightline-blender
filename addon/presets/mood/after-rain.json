@@ -1,0 +1,26 @@
+{
+  "label": "After the rain",
+  "about": "Grey clouds, no sun and puddles everywhere.",
+  "order": 5,
+  "settings": {
+    "world": {
+      "wet": 1.0
+    },
+    "light": {
+      "sun": "off",
+      "height": 35,
+      "sky": "overcast"
+    },
+    "air": {
+      "haze": 0.23,
+      "haze_colour": [
+        0.9,
+        0.94,
+        1.0
+      ]
+    },
+    "finish": {
+      "exposure": 0.65
+    }
+  }
+}

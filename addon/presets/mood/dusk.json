@@ -1,0 +1,30 @@
+{
+  "label": "Dusk",
+  "about": "The sun is gone, the sky still burns and the lamps are on.",
+  "order": 7,
+  "settings": {
+    "world": {
+      "wet": 0.8
+    },
+    "light": {
+      "sun": "off",
+      "direction": 60,
+      "height": 1,
+      "sky": "dusk",
+      "lamps": 7,
+      "windows": 0.2
+    },
+    "air": {
+      "haze": 0.27,
+      "haze_colour": [
+        0.85,
+        0.88,
+        1.0
+      ]
+    },
+    "finish": {
+      "exposure": 1.75,
+      "bloom": 0.35
+    }
+  }
+}

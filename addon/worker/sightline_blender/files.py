@@ -1,0 +1,187 @@
+"""Whole-file writes, hashes, the log, the progress file and the memory guard."""
+
+import ctypes
+import gc
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+LOW_MEMORY = 2 * 2**30
+LOW_SECONDS = 10
+
+
+class Stop(Exception):
+    """A plain reason to stop, shown to the user as it is."""
+
+
+class Cancelled(Stop):
+    pass
+
+
+def write_text(path, text):
+    part = path.with_name(path.name + ".part")
+    part.write_text(text, encoding="utf-8", newline="\n")
+    for wait in (0, .05, .2, .5, 1):
+        time.sleep(wait)
+        try:
+            os.replace(part, path)
+            return
+        except PermissionError:    # someone is reading it this instant (Windows)
+            last = sys.exc_info()[1]
+    raise last
+
+
+def write_json(path, value):
+    write_text(path, json.dumps(value, indent=1, ensure_ascii=False) + "\n")
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        raise Stop(f"{path.name} is missing from {path.parent.name}.") from None
+    except ValueError as error:
+        raise Stop(f"{path.name} can't be read: {error}") from None
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while block := f.read(1 << 20):
+            h.update(block)
+    return h.hexdigest()
+
+
+def free_memory():
+    """Free RAM in bytes (on a Mac, with what the system gives back when asked), or None where it can't be read."""
+    if os.name == "nt":
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (n, ctypes.c_ulonglong) for n in ("total", "free", "tp", "fp", "tv", "fv", "fe")]
+        s = Status()
+        s.length = ctypes.sizeof(Status)
+        return s.free if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+    if sys.platform == "darwin":
+        try:
+            told = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, timeout=10).stdout
+            page = int(re.search(r"page size of (\d+) bytes", told).group(1))
+            return page * sum(int(n) for n in re.findall(r"^Pages (?:free|inactive|speculative):\s+(\d+)", told, re.M))
+        except (OSError, AttributeError, subprocess.SubprocessError):
+            return None
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    return None
+
+
+def peak_memory():
+    """The most RAM this process has used, in GB (10^9 bytes), or None."""
+    if os.name == "nt":
+        class Counters(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_ulong), ("faults", ctypes.c_ulong)] + [
+                (n, ctypes.c_size_t) for n in ("peak", "now", "a", "b", "c", "d", "pagefile", "peak_pagefile")]
+        c = Counters()
+        c.size = ctypes.sizeof(Counters)
+        kernel = ctypes.windll.kernel32
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        found = kernel.K32GetProcessMemoryInfo(ctypes.c_void_p(kernel.GetCurrentProcess()), ctypes.byref(c), c.size)
+        return round(c.peak / 1e9, 2) if found else None
+    import resource
+    most = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return round(most * (1 if sys.platform == "darwin" else 1024) / 1e9, 2)
+
+
+def enough(folder, memory_gb, disk_gb):
+    """Stops before a job this machine has no room for."""
+    free = free_memory()
+    if free is not None and free < memory_gb * 1e9:
+        raise Stop(f"This needs about {memory_gb} GB of free memory, and {free / 1e9:.1f} GB is free. "
+                   "Close other programs and try again.")
+    disk = shutil.disk_usage(folder).free
+    if disk < disk_gb * 1e9:
+        raise Stop(f"This needs about {disk_gb} GB of free disk space, and {disk / 1e9:.1f} GB is free.")
+
+
+def open_scene(blend):
+    """Open a saved scene. What is open is dropped first: a big map takes gigabytes, and Blender would hold both."""
+    import bpy
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for name in [n for n in sys.modules if n.startswith("blender_take")]:    # the importer's own tables
+        del sys.modules[name]
+    gc.collect()
+    bpy.ops.wm.open_mainfile(filepath=str(blend), load_ui=False)
+
+
+def file_of(item):
+    """Where a picture, sound or volume of the open scene is. A scene saved on Windows names it with backslashes."""
+    import bpy
+    name = item.filepath if os.name == "nt" else item.filepath.replace("\\", "/")
+    return Path(os.path.normpath(bpy.path.abspath(name, library=item.library)))
+
+
+class Job:
+    """What Sightline watches while Blender works: `progress.json` here, and `cancel` it may create."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.file = folder / "progress.json"
+        self.cancel_file = folder / "cancel"
+        self.cancel_file.unlink(missing_ok=True)
+        self.state = {"format": "sightline-blender-progress", "version": 1, "pid": os.getpid(),
+                      "status": "working", "step": "start", "message": "Starting Blender", "started": time.time()}
+        self.lock = threading.Lock()
+        self.tell()
+        threading.Thread(target=self.guard, daemon=True).start()
+
+    def tell(self, **changes):
+        with self.lock:
+            self.state.update(changes, updated=time.time())
+            write_json(self.file, self.state)
+
+    def step(self, step, message, **more):
+        print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
+        for old in ("done", "total", "seconds_left"):
+            if old not in more:
+                self.state.pop(old, None)
+        self.tell(step=step, message=message, **more)
+        self.check()
+
+    def check(self):
+        if self.cancel_file.exists():
+            raise Cancelled("Cancelled.")
+
+    def finish(self, status, message, **more):
+        print(f"[{time.strftime('%H:%M:%S')}] {status}: {message}", flush=True)
+        self.tell(status=status, message=message, **more)
+        self.cancel_file.unlink(missing_ok=True)
+
+    def guard(self):
+        """Stops this process, and only this one, when the PC is about to run out of memory, or when a
+        cancel is asked for during a step that can't stop by itself."""
+        low = cancel = None
+        while self.state["status"] == "working":
+            time.sleep(1)
+            now, free = time.time(), free_memory()
+            low = None if free is None or free >= LOW_MEMORY else low or now
+            cancel = cancel or now if self.cancel_file.exists() else None
+            why = None
+            if low and now - low > LOW_SECONDS:
+                why = "failed", "Stopped: this PC was almost out of memory. Close other programs and try again."
+            elif cancel and now - cancel > 5:
+                why = "cancelled", "Cancelled."
+            if why:
+                try:
+                    self.finish(*why)
+                finally:
+                    sys.stdout.flush()
+                    os._exit(4 if why[0] == "failed" else 3)
