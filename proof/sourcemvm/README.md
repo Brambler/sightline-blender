@@ -12,6 +12,8 @@ The scripts behind the 3D gun results in [docs/findings.md](../../docs/findings.
 | Import into Blender | `import.sh` |
 | Add gun, light and effects to an imported scene | `recording.py` with `settings.py`; effects in `shots.py`, `flash_fx.py`, `hits.py`, `impacts.py`, `explosion.py`, `sun_shadows.py` (particles: `fx_sim.py`) |
 | Try values on one loaded scene | `vary.py` |
+| Lay every frame of a burst under CS2's | `strip.py`, `starts.py` |
+| Get a scene ready for another computer | `onescene.py`, `sendable.py`, `search.py` |
 | Test one effect in an empty scene beside CS2 | `flash_test.py`, `wall_test.py`, `boom_test.py` (`FXCACHE`: a folder for the game's effect files, never committed) |
 | Work out the light around the gun | `cams.py`, `skyvis.py` (on the importer's cached map), `pano.py`, `steady_light.py` |
 | Render the map without the gun | `run_worlds.py` (uses `world.sh`, `bl_world.py`) |

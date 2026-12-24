@@ -69,6 +69,7 @@ Checked on the full AK clip on Nuke (255 frames), 24 December:
 
 - `search.py`: 492 MB of saved scene, no player name and no SteamID. `sendable.py`: no scripts, linked files, absolute picture paths or Python drivers.
 - Import, save and all: 7 minutes, 3.4 GiB at the most. The folder is 662 MB without `work/`.
+- **Run `onescene.py` on the copy you send.** The importer also saves a scene called "CS2 replay reference", whose video and sound strips point at the recording outside the folder. A careful sender refuses that, and the video shows names. `sendable.py` now checks every scene and every path.
 - **Never send `work/`**: it is the raw recording, SteamIDs included.
 - Those times need the faster ray code from "Render in Blender" (`blender_take_rays.py` and the changed `blender_take_lightmaps.py`, passed in as `local['importer_fixes']`). SourceMVM's own asks every object for every ray, and that step ran for more than 26 minutes. Against a scene made the old way, 98.9 % of decal faces and 96.6 % of props take their light from the same place. For the others the light is nearly always equal: 3 faces and 24 props differ by more than half a stop, 0.58 at the most (`lightuv.py`, `lightuv_diff.py`, `lightuv_light.py`).
 

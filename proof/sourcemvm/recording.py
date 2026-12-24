@@ -53,7 +53,7 @@ def finish(q,shot_file,local,extras=None):
         one_scene.join(q['gun']['shrink'])
         if shot_file:
             import shots; SH=shots.add(shot_file,bpy.data.objects['Gun space'],q['flash'],q['flash_light'],q['casing'],local,q['impacts'])
-            import hits,impacts; landed=impacts.add(shot_file,q['impacts'],q['scorch'],local,extras,q['blood'],q['explosion']); hits.add(shot_file,bpy.data.objects['Gun space'],q['tracer'],q['blood'],landed)
+            import hits,impacts; landed=impacts.add(shot_file,q['impacts'],q['scorch'],local,extras,q['blood'],q['explosion']); hits.add(shot_file,bpy.data.objects['Gun space'],q['tracer'],q['blood'],landed,extras)
     E_=main.collection.children.get('Effects')
     for c in (E_.children_recursive if E_ else []):
         print('ONE effects',c.name,len(c.all_objects)); n=c.name.lower()
@@ -89,7 +89,7 @@ def finish(q,shot_file,local,extras=None):
     return dict(collections=A,scene=main.name,frames=main.frame_end,fps=main.render.fps,shots=len(d['shots']),hits=len(d['hits']),smokes=B('Recorded smoke'),fire=B('Recorded fire'))
 def quality(s,q):
     """Render settings on the finished scene."""
-    c=s.cycles; r=s.render; r.engine='CYCLES'; c.device='GPU'; c.samples=q['render']['samples']; c.use_denoising=True; c.denoiser='OPTIX'; c.denoising_use_gpu=True; r.resolution_percentage=q['render']['percent']; r.use_persistent_data=True
+    c=s.cycles; r=s.render; r.engine='CYCLES'; c.device='GPU'; c.samples=q['render']['samples']; c.use_denoising=True; c.denoiser='OPENIMAGEDENOISE'; c.denoising_prefilter='FAST'; c.denoising_use_gpu=True; r.resolution_percentage=q['render']['percent']; r.use_persistent_data=True
     r.image_settings.file_format='PNG'; r.image_settings.color_mode='RGB'; r.use_simplify=True; c.texture_limit_render=str(q['render']['textures'] or 'OFF')
 def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_size=1024,tell=None,map_file=None,extras=None):
     """`take`: a SourceMVM recording folder, only read. `local` as in finish(), plus sourcemvm (its folder with src/) and map_data_tool. importer_fixes: a folder with a newer blender_take_lightmaps.py and what it imports, used in place of SourceMVM's own.

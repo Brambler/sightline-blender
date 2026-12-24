@@ -45,8 +45,8 @@ def add(file,space,F,G_,Z,local=None,Q=None):
         FR=[f for f in range(f0,f0+len(POWER)) if f<=N and d['muzzle'][f-1] and (f==f0 or not any(s==f for s,_ in d['shots']))]
         for f in range(f0+1,f0+len(POWER)):   # a new shot takes over from the last
             if f not in FR: FR=[x for x in FR if x<f]; break
-        big=F['cards'] if F['on'] and not game else []; O=[new(f'Flash {num} {j}',mesh) for j in range(len(big))]; ld=bpy.data.lights.new(f'Flash light {num}','POINT'); ld.color=G_['color']; ld.shadow_soft_size=G_['radius']; fade(ld,G_['fade']); ld.use_shadow=not G_['gun_only']; lo=new(f'Flash light {num}',ld); guns=bpy.data.collections.get('First person in the map')
-        if G_['gun_only'] and guns: lo.light_linking.receiver_collection=guns   # as in CS2: the gun and hands glow, the ground doesn't
+        big=F['cards'] if F['on'] and not game else []; O=[new(f'Flash {num} {j}',mesh) for j in range(len(big))]; ld=bpy.data.lights.new(f'Flash light {num}','POINT'); ld.color=g['color']; ld.shadow_soft_size=g['radius']; fade(ld,g['fade']); ld.use_shadow=g['shadow'] or not g['gun_only']; lo=new(f'Flash light {num}',ld); guns=bpy.data.collections.get('First person in the map')
+        if g['gun_only'] and guns: lo.light_linking.receiver_collection=guns   # as in CS2: the gun and hands glow, the ground doesn't
         turn=R.random()*6.28
         for o in O: o.visible_shadow=False; o.visible_diffuse=False
         for i,f in enumerate(FR):
@@ -54,7 +54,7 @@ def add(file,space,F,G_,Z,local=None,Q=None):
             for o,(ahead,s) in zip(O,big):
                 q=size*s*SIZE[f-f0]; o.location=p+fw*size*ahead*SIZE[f-f0]; o.rotation_quaternion=face@Quaternion((0,0,1),turn+ahead); o.scale=(q,q,q); o.color=(*[POWER[f-f0]]*3,1)
                 for x in('location','rotation_quaternion','scale','color'): o.keyframe_insert(x,frame=f)
-            lo.location=p+fw*G_['ahead']+C.to_quaternion()@Vector((0,1,0))*G_['above']; lo.keyframe_insert('location',frame=f)
+            lo.location=p+fw*g['ahead']+C.to_quaternion()@Vector((0,1,0))*g['above']; lo.keyframe_insert('location',frame=f)
         for o in(*O,lo): key(o,'hide_render',[False]*len(FR),f0,True)
         key(lo,(ld,'energy'),[g['on']*g['watts']*lamp[f-f0]*hush if f-f0<len(lamp) else 0. for f in FR],f0,0.)
         if Z['on'] and not any(k in kind for k in Z['none']):
