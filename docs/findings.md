@@ -135,13 +135,30 @@ Traps:
 
 ### Not right yet
 
-- The container on Nuke is a little more orange than CS2's. The colour is the map's own number; cause unknown.
+- Nuke's sunlit container and blue wall are 14 to 24 % brighter than CS2's, and the asphalt 15 to 19 % darker (frame 117 of the AK clip); cause unknown. The container's orange cast was ours: see "Memory" below.
+- The second shot of an AK burst throws its casing a little lower than CS2's. Casing paths after the first shot are measured for the AK only.
+- MP9: the gloves are too dark when it fires (the lamp is too low), its flames too small and orange, its tracers too faint.
 - The cloud's side inside a doorway should be much darker.
 - An HE blast's first bright flash is weaker than CS2's, and its tall streaks are missing.
 - Molotovs: the fire is imported, but was never in view in the three clips, and the burn mark on the ground is missing.
 - Indoor surfaces look a little too matte, and the teal doors slightly too strong.
-- Blood: how far it flies and how wide it spreads are estimates.
+- Blood: how far it flies, how wide it spreads and how large it is on a wall are estimates. The spot is random in CS2 too, so it never matches exactly.
 - Two bad gun frames: MP9 234 and Glock 62.
+
+### Memory: never use Blender's own texture limit
+
+Simplify's texture limit also shrinks the map's baked light, two pictures of 8192 pixels. At 512, Nuke's domes came out 9 % too dark and the container orange; at 256 the domes had dark stripes. It was easy to miss by eye in crops and obvious in numbers (`samepic.py`).
+
+`fit.py` and `fit_pictures.py` make pictures smaller by kind instead: the map's ordinary textures and the baked light each get their own size, and gun, hands and effects stay whole. The AK clip at 960x540, frames 87 and 117:
+
+| Baked light | Ordinary textures | Memory for a frame | Blocks of 2,040 visibly unlike whole light |
+|---|---|---|---|
+| 8192 (whole) | 512 | 11.5 GiB | |
+| **4096** | **512** | **9.9 GiB** | **0 and 0** |
+| 2048 | 512 | 9.8 GiB | 5 and 25 |
+| 4096 | 1024 | 11.4 GiB | 1 and 7 |
+
+Leaving out map parts that never come into view saved nothing: this camera turns so much that, shadows counted, 3 of 4,291 could go. `pack.sh` makes the folder for another computer.
 
 ### Working faster, and sharing the PC
 

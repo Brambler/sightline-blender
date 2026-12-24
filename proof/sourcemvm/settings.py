@@ -14,24 +14,28 @@ DEFAULTS=dict(
  smoke=dict(on=True,wisps=False,edge=[.05,.35],tint=0.,density=4.,white=.95,sky=.6,fill=0.,color=[.62,.8,1.03],bright=1.15), fire=dict(on=True),
  # cs2: the gun's own effect from the game, a new pick of flames and streaks each shot; its strength, size, wide halo and how long to follow it. simple: one round flame, set by the second line
  flash=dict(on=True,cs2=dict(on=True,strength=.75,size=.9,drift=.3,glow=.05,steady=0.,play=1.,late=1.,late_size=1.,tint=[1.,1.,1.],first=.75,first_pistol=.35,smoke_light=.35,streak=[.6,2.4],haze=0.,haze_size=8.,haze_color=[1.,.45,.25],haze_vary=[.5,1.2],seconds=.12,seed=4,always=['ak47'],
-  guns=dict(ak47=dict(size=.72,drift=.08,glow=0.,steady=.062,play=.55,late=.3,late_size=.6,tint=[1.,1.12,.75],haze=.35))),   # what was matched to CS2 for one gun; steady: seconds its flame stands before it drops
+  guns=dict(ak47=dict(size=.78,drift=.08,glow=0.,steady=.062,play=.55,late=.3,late_size=.6,tint=[1.,1.2,.8],haze=.5,haze_size=10.,haze_color=[1.,.72,.32]))),   # what was matched to CS2 for one gun; steady: seconds its flame stands before it drops
   silenced=.2,strength=2.8,size=.085,power=[.55,1,1,.8,.3,.12],grow=[.6,1,1.15,1.1,.9,.8],cards=[[0,1.],[.75,.7],[1.5,.45]],seed=4),
- flash_light=dict(on=True,watts=180.,color=[1,.36,.14],radius=.02,fade='Constant',gun_only=True,ahead=-.05,above=.1),
- casing=dict(on=True,none=['revolver'],delay=2,distance=.46,drift=.02,spin=.55,path=[[.800,.667],[.840,.550],[.877,.430],[.925,.325],[.975,.230],[1.03,.140],[1.09,.06]],color=[.42,.27,.09],
+ flash_light=dict(on=True,watts=180.,power=[.55,1.,1.,.8,.3,.12],guns=dict(ak47=dict(power=[0.,.8,.9,1.,.08,.05])),color=[1,.36,.14],radius=.02,fade='Constant',gun_only=True,ahead=-.05,above=.1),
+ # power: the light's strength in each frame from the shot on, at 64 frames a second; guns: what was measured in CS2 for one gun
+ # path: where a casing is in the picture (right, down; 0 to 1), frame by frame. later: the same for a gun's shots within `burst` seconds of the last one, when it has kicked up; vary: how much they differ
+ casing=dict(on=True,none=['revolver'],later=dict(ak47=[[.816,.595],[.878,.526],[.937,.460],[.980,.404],[1.03,.350],[1.08,.300],[1.13,.250]]),burst=.2,vary=.12,delay=2,distance=.46,drift=.02,spin=.55,path=[[.800,.667],[.840,.550],[.877,.430],[.925,.325],[.975,.230],[1.03,.140],[1.09,.06]],color=[.42,.27,.09],
    sizes=dict(ak47=[.039,.0057,.0043],mp9=[.019,.0050,.0049],glock=[.019,.0050,.0049],ssg08=[.051,.0060,.0044]),default=[.045,.0048,.0034]),   # length, radius, neck radius in metres
  tracer=dict(on=True,color=[1,.86,.6],strength=2.2,radius=.0065,taper=.12,parts=[[.08,.99,.8],[.5,1,.15]]),   # parts: from, to (share of the way), opacity, per frame. taper keeps the near end as thin in the picture as the far one
  # bullet hits from CS2's own particle files. sparks: brightness; glow: how much of the wide halo CS2 only draws for its bloom; layers: how many see-through cards may overlap; seconds: how long to follow each hit
  impacts=dict(on=True,particles=True,holes=True,hole_size=1.,sparks=1.,glow=.2,chip_size=1.2,dust=.5,seconds=1.5,layers=64,seed=5),
  explosion=dict(on=True,fire=1.,glow=.2,seconds=3.,seed=2),   # a grenade's blast: how bright its fire is, its wide halo
  scorch=dict(on=True,strength=1.,seed=3),
- blood=dict(on=True,cs2=True,brightness=6.,cloud_size=1.6,cloud_time=1.5,wall=2,floor=1,size_on_wall=1.,spread=.07,reach=14.,   # cs2: the game's own effect and splatter; False: the simple one, set by what follows
+ blood=dict(on=True,cs2=True,brightness=6.,cloud_size=1.6,cloud_time=1.5,wall=2,floor=1,size_on_wall=1.8,spread=.07,reach=14.,   # cs2: the game's own effect and splatter; False: the simple one, set by what follows
   color=[.27,.003,.005],front=17,size=.50,density=1.9,frames=14,drops=22,drop_size=.018,drop_frames=30,seed=7),
  render=dict(samples=32,percent=50,denoise=True,textures=0))   # textures: largest side in pixels, 0 = as imported
+GUNS=(('flash.cs2.guns.',DEFAULTS['flash']['cs2']),('flash_light.guns.',DEFAULTS['flash_light']))   # a gun may have its own value for anything in its group
 def merge(d=None):
     """The defaults with d's values over them, however deep. A name that isn't a setting is an error."""
     def over(a,b,where):
         for k,v in b.items():
-            if k not in a and where not in('casing.sizes.','flash.cs2.guns.'): raise ValueError(f'unknown setting {where}{k}')
+            if k not in a and where not in('casing.sizes.','flash.cs2.guns.','flash_light.guns.','casing.later.') and not any(where.startswith(w) and k in g and k!='guns' for w,g in GUNS): raise ValueError(f'unknown setting {where}{k}')
+            if k not in a and any(where==w for w,_ in GUNS): a[k]={}
             if isinstance(a.get(k),dict) and isinstance(v,dict): over(a[k],v,where+k+'.')
             else: a[k]=v
         return a
