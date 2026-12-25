@@ -14,6 +14,7 @@ from pathlib import Path
 import bpy
 import numpy as np
 
+from . import eyes
 from .coords import to_blender
 from .files import Stop
 
@@ -108,12 +109,14 @@ def import_shot(render_dir, shot, local, job, base, scratch, importer):
     extras = take / "extras.json"
     sys.path.insert(0, str(BUILDER))
     try:
-        with importer(Path(local["sourcemvm"])):
+        with importer(Path(local["sourcemvm"])) as mvm:
             import recording
             made = recording.import_recording(
                 take, dict(local, map_data_tool=tool), scratch / "pov", first, last + 1,
                 texture_size=base["texture_size"], tell=lambda message: job.step("map", message),
                 extras=str(extras) if extras.is_file() else None, poses=render_dir / "shot" / "camera.csv")
+            load = eyes.loader(mvm, local, Path(local["game"]) / "maps" / f"{shot['map']}.vpk")
+            print("Eyes drawn on", eyes.apply(bpy.data.objects, load), "faces")
     except ValueError as e:
         if "the recording" in str(e):
             raise Stop(f"This recording can't be used: {e}. Record the shot in CS2 again.") from e

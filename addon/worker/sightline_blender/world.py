@@ -13,7 +13,7 @@ from pathlib import Path
 import bpy
 import zstandard
 
-from . import absent, doubles, families, mapfix, pov, take
+from . import absent, doubles, eyes, families, mapfix, pov, take
 from .files import Stop, file_of, open_scene, sha256, write_json
 
 ZSTD = b"\x28\xb5\x2f\xfd"
@@ -75,6 +75,7 @@ def import_shot(render_dir, local, job, base, shot, scratch):
 
         mvm.export_progress, mvm.load_source_texture = tell, counted
         mvm.main([str(a) for a in args])
+        print("Eyes drawn on", eyes.apply(bpy.data.objects, eyes.loader(mvm, local, vpk)), "faces")
     return {"players": count, "players_without_a_model": left_out,
             "map_file": {"size": vpk.stat().st_size, "modified": int(vpk.stat().st_mtime)}}
 
@@ -84,7 +85,7 @@ def imported(render_dir, local, job, base, shot, scratch):
     if pov.wanted(shot):    # nothing is left behind: its smoke is in files beside it, and the recording is still there
         return pov.import_shot(render_dir, shot, local, job, base, scratch, importer)
     kept = render_dir / ".imported"
-    made = digest(json.dumps(base, sort_keys=True), "stored light", *(sha256(f) for f in sorted((render_dir / "shot").iterdir())),
+    made = digest(json.dumps(base, sort_keys=True), "stored light, eyes", *(sha256(f) for f in sorted((render_dir / "shot").iterdir())),
                   bpy.app.version_string)
     try:
         note = json.loads((kept / "facts.json").read_text(encoding="utf-8"))
