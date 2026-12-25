@@ -72,7 +72,7 @@ def sheet(file,most=256):
 def lin(c): return [x/12.92 if x<=.04045 else ((x+.055)/1.055)**2.4 for x in c]
 def nodes(name):
     m=bpy.data.materials.new(name); m.use_nodes=True; t=m.node_tree; t.nodes.clear(); m.cycles.emission_sampling='NONE'; return m,t.nodes.new,t.links.new
-def card_material(pic,add,ramp=None,lum=False,mix=1.,grey=0.,chan='',soft=False):
+def card_material(pic,add,ramp=None,lum=False,mix=1.,grey=0.,chan='',soft=False,wisps=None):
     """Colour and strength in the 'fx' colour attribute (alpha = opacity), picture through UVMap."""
     m,N,L=nodes('Impact '+pic.name+(' glow' if add else '')); a=N('ShaderNodeAttribute'); a.attribute_name='fx'; i=N('ShaderNodeTexImage'); i.image=pic; i.extension='EXTEND'; x=N('ShaderNodeMix'); x.data_type='RGBA'; x.blend_type='MULTIPLY'; R=[s for s in x.inputs if s.type=='RGBA']; next(s for s in x.inputs if s.name=='Factor' and s.type=='VALUE').default_value=1
     L(a.outputs['Color'],R[0]); L(i.outputs['Color'],R[1])
@@ -87,9 +87,17 @@ def card_material(pic,add,ramp=None,lum=False,mix=1.,grey=0.,chan='',soft=False)
     if lum:   # what shows is what is bright
         y=N('ShaderNodeRGBToBW'); L(i.outputs['Color'],y.inputs[0]); g=N('ShaderNodeMath'); g.operation='POWER'; g.inputs[1].default_value=1.; L(y.outputs[0],g.inputs[0]); w=N('ShaderNodeMath'); w.operation='MULTIPLY'; L(g.outputs[0],w.inputs[0]); L(i.outputs['Alpha'],w.inputs[1]); L(w.outputs[0],o.inputs[0])
     if chan=='RALPHA': g=N('ShaderNodeSeparateColor'); L(i.outputs['Color'],g.inputs[0]); L(g.outputs[0],o.inputs[0])   # opacity is in the red
+    if wisps:   # (picture, taken away or multiplied, pictures per side in pic, scale, turn): holes eaten into the smoke; the 'wisps' attribute has each card's offsets and how much
+        P,away,cells,scale,turn=wisps; k=N('ShaderNodeAttribute'); k.attribute_name='wisps'; j=N('ShaderNodeSeparateXYZ'); L(k.outputs['Vector'],j.inputs[0]); z=N('ShaderNodeCombineXYZ'); L(j.outputs[0],z.inputs[0]); L(j.outputs[1],z.inputs[1])
+        u=N('ShaderNodeUVMap'); u.uv_map='UVMap'; V=lambda op,v=None:(lambda n:(setattr(n,'operation',op),v is not None and setattr(n.inputs[1],'default_value',v),n)[-1])(N('ShaderNodeVectorMath')); q=V('MULTIPLY',(cells,cells,0)); L(u.outputs[0],q.inputs[0]); f=V('FRACTION'); L(q.outputs[0],f.inputs[0]); c=V('SUBTRACT',(.5,.5,0)); L(f.outputs[0],c.inputs[0]); M_=N('ShaderNodeMapping'); M_.inputs['Scale'].default_value=(scale,scale,1); M_.inputs['Rotation'].default_value=(0,0,turn); L(c.outputs[0],M_.inputs[0]); s=V('ADD'); L(M_.outputs[0],s.inputs[0]); L(z.outputs[0],s.inputs[1])
+        w=N('ShaderNodeTexImage'); w.image=P; w.extension='REPEAT'; L(s.outputs[0],w.inputs[0]); T=lambda op,x,y_:(lambda n:(setattr(n,'operation',op),[L(v,n.inputs[i]) if hasattr(v,'node') else setattr(n.inputs[i],'default_value',v) for i,v in enumerate((x,y_))],n.outputs[0])[-1])(N('ShaderNodeMath'))
+        base=o.inputs[0].links[0].from_socket; e_=T('MULTIPLY',w.outputs['Alpha'],j.outputs[2]) if away else T('MULTIPLY',base,T('MULTIPLY',T('SUBTRACT',1.,w.outputs['Alpha']),j.outputs[2])); L(T('MAXIMUM',T('SUBTRACT',base,e_),0.),o.inputs[0])
     L(a.outputs['Alpha'],o.inputs[1])
     if soft:   # fades out where the card meets what is behind it, see Solid
-        b=N('ShaderNodeAttribute'); b.attribute_name='room'; g=N('ShaderNodeMath'); g.operation='MULTIPLY'; g.use_clamp=False; h=N('ShaderNodeClamp'); L(b.outputs['Fac'],h.inputs[0]); L(a.outputs['Alpha'],g.inputs[0]); L(h.outputs[0],g.inputs[1]); L(g.outputs[0],o.inputs[1])
+        b=N('ShaderNodeAttribute'); b.attribute_name='room'; g=N('ShaderNodeMath'); g.operation='MULTIPLY'; g.use_clamp=False; h=N('ShaderNodeClamp'); L(b.outputs['Fac'],h.inputs[0]); L(a.outputs['Alpha'],g.inputs[0]); L(h.outputs[0],g.inputs[1])
+        if soft is not True:   # where the picture is thin, it takes more room
+            y=N('ShaderNodeMath'); y.operation='MULTIPLY'; L(o.inputs[0].links[0].from_socket,y.inputs[0]); L(a.outputs['Alpha'],y.inputs[1]); w=N('ShaderNodeMath'); w.operation='MULTIPLY_ADD'; w.inputs[1].default_value=soft; w.inputs[2].default_value=-soft; L(y.outputs[0],w.inputs[0]); v=N('ShaderNodeMath'); L(b.outputs['Fac'],v.inputs[0]); L(w.outputs[0],v.inputs[1]); L(v.outputs[0],h.inputs[0])
+        L(g.outputs[0],o.inputs[1])
     e=N('ShaderNodeEmission'); L(next(s for s in x.outputs if s.type=='RGBA'),e.inputs[0]); t=N('ShaderNodeBsdfTransparent'); z=N('ShaderNodeOutputMaterial')
     if add: L(o.outputs[0],e.inputs[1]); s=N('ShaderNodeAddShader'); L(e.outputs[0],s.inputs[0]); L(t.outputs[0],s.inputs[1])
     else: s=N('ShaderNodeMixShader'); L(o.outputs[0],s.inputs[0]); L(t.outputs[0],s.inputs[1]); L(e.outputs[0],s.inputs[2])
@@ -162,7 +170,7 @@ def plain(o):
 class Solid:
     """The map round some points, for how much room there is behind a card. CS2 fades a flame out over its file's m_flFeatheringMaxDist units before it
     meets the ground or a wall; without that it ends in a hard line. A shader ray would do it, but it also stops at the other flames."""
-    CELL=.3; GRID=4; LEAD=.3; GROUND=8.; MOST=40.   # metres: a cell, how far in front of a card a wall or the ground may be and still cut it; and parts of soft
+    CELL=.3; GRID=4; LEAD=.3; GROUND=8.; MOST=40.; WIDEN=0.   # metres: a cell, how far in front of a card a wall or the ground may be and still cut it; and parts of soft
     def __init__(s,scene,points,margin=6.):
         from mathutils.bvhtree import BVHTree
         A=np.array(points); lo,hi=A.min(0)-margin,A.max(0)+margin; V=[]; T=[]; base=0; dg=bpy.context.evaluated_depsgraph_get(); skip={o.name for n in('First person in the map','Effects','Viewmodel') for c in [bpy.data.collections.get(n)] if c for o in c.all_objects}; s.faces=0; s.tree=None
@@ -175,6 +183,11 @@ class Solid:
             if not len(I): continue
             u,J=np.unique(I,return_inverse=True); V.append(X[u]); T.append(J.reshape(-1,3)+base); base+=len(u)
         if T: T=np.concatenate(T); s.faces=len(T); s.tree=BVHTree.FromPolygons(np.concatenate(V).tolist(),T.tolist(),all_triangles=True)
+    def grid(s,eye,E4,soft,n):
+        """A four-sided card as n by n: (points, room at each, the faces that aren't all behind something, how far along both ways each point is). WIDEN: CS2 asks
+        for more room towards a card's edge, and where its picture is thin, in parts of soft; the second is in card_material."""
+        T=[(i/n,j/n) for j in range(n+1) for i in range(n+1)]; W=[(E4[0]*(1-u)+E4[1]*u)*(1-v)+(E4[3]*(1-u)+E4[2]*u)*v for u,v in T]; g=[s.room(eye,w,soft)-s.WIDEN*math.hypot(2*u-1,2*v-1) for w,(u,v) in zip(W,T)]
+        return W,g,[q for j in range(n) for i in range(n) for q in [(j*(n+1)+i,j*(n+1)+i+1,(j+1)*(n+1)+i+1,(j+1)*(n+1)+i)] if max(g[z] for z in q)>0],T
     def room(s,eye,x,soft,ground=GROUND):
         """Room behind point x as seen from the eye, in parts of soft: 0 on the surface, below 0 behind it, MOST when there is plenty. Below the ground
         it goes on falling, so that between two points it is right too. What only stands in front of the flame, a crate or a post, doesn't count."""
@@ -194,16 +207,17 @@ def drape(solid,eye,x,X,Y,n=16):
         g=solid.room(eye,v,1.,200.)
         if g<.05: l=(v-eye).length; W[z]=eye+(v-eye)*(max(l+g-.05,.1)/l)
     return W,[(j*(n+1)+i,j*(n+1)+i+1,(j+1)*(n+1)+i+1,(j+1)*(n+1)+i) for j in range(n) for i in range(n)]
-def per_point(me,C,room):
+def per_point(me,C,room,wisps):
     """Colour and room once per point: a third of the memory of once per corner."""
     l=np.empty(len(me.loops),np.int32); me.loops.foreach_get('vertex_index',l)
-    for name,kind_,key,v in(('fx','FLOAT_COLOR','color',np.array(C,np.float32)),('room','FLOAT','value',np.array(room,np.float32)[:,None])): a=np.zeros((len(me.vertices),v.shape[1]),np.float32); a[l]=v; (me.color_attributes if name=='fx' else me.attributes).new(name,kind_,'POINT').data.foreach_set(key,a.ravel())
-def draw(S,M,wide,files,mats,Q,chipm=None,name='Impacts'):
-    """One mesh of see-through cards facing the camera at M for what the particles show now: (mesh, its place). wide: picture width at 1 m."""
-    eye=M.translation.copy(); rot=M.to_3x3().normalized(); right,up,back=[rot.col[i].copy() for i in range(3)]; V=[]; P=[]; UV=[]; C=[]; I=[]; slots=[]; solid=Q.get('solid'); room=[]
+    for name,kind_,key,v in(('fx','FLOAT_COLOR','color',np.array(C,np.float32)),('room','FLOAT','value',np.array(room,np.float32)[:,None]),('wisps','FLOAT_VECTOR','vector',np.array(wisps,np.float32))): a=np.zeros((len(me.vertices),v.shape[1]),np.float32); a[l]=v; (me.color_attributes if name=='fx' else me.attributes).new(name,kind_,'POINT').data.foreach_set(key,a.ravel())
+def draw(S,M,files,mats,Q,chipm=None,name='Impacts'):
+    """One mesh of see-through cards facing the camera at M for what the particles show now: (mesh, its place). An effect's sizes (smallest, largest, where it starts to fade) are radius by distance, whatever the lens."""
+    eye=M.translation.copy(); rot=M.to_3x3().normalized(); right,up,back=[rot.col[i].copy() for i in range(3)]; V=[]; P=[]; UV=[]; C=[]; I=[]; slots=[]; solid=Q.get('solid'); room=[]; eaten=[]; now=(0.,0.,0.)
     def slot(m): m in slots or slots.append(m); return slots.index(m)
     for z_,(s,cube) in enumerate(S):   # near: Blender draws only one of several cards at one depth
-        near=1-(z_%24)*5e-4; x=Vector(s['x'])*U; dist=max(-(x-eye).dot(back),.05); r=s['r']*U; share=r/(dist*wide); r=min(max(share,s['small']),s['big'])*dist*wide; a=s['a']*(1 if s['add'] or s['kind']!='sprite' or s['blood'] else Q['dust']); lo,hi=s['fade']; a*=1 if share<lo else max(0,1-(share-lo)/max(hi-lo,1e-6))
+        eaten+=[now]*(len(UV)-len(eaten)); now=(0.,0.,0.)
+        near=1-(z_%24)*5e-4; x=Vector(s['x'])*U; l=(x-eye).length; dist=max(-(x-eye).dot(back),.05); r=s['r']*U; share=r/max(l,1e-6); r=min(max(share,s['small']),s['big'])*l; a=s['a']*(1 if s['add'] or s['kind']!='sprite' or s['blood'] else Q['dust']); lo,hi=s['fade']; a*=1 if share<lo else max(0,1-(share-lo)/max(hi-lo,1e-6))
         if a<=.004 or (x-eye).dot(back)>0: continue
         c=lin(s['c']); pw=s['power']*(Q['sparks'] if s['add'] else 1); amb=[sum(k[i] for k in cube)/6 for i in range(3)]
         if s['kind']=='chip':
@@ -212,35 +226,39 @@ def draw(S,M,wide,files,mats,Q,chipm=None,name='Impacts'):
             continue
         pic=files.picture(s['tex']) if s['tex'] else None
         if not pic: continue
-        image,w,sizes=pic; q=s['seq']%len(sizes); cell=sum(sizes[:q])+min(int(s['frame']*sizes[q]),sizes[q]-1); row,cl=divmod(cell,w); ex,ey=.5/image.size[0]*w,.5/image.size[1]*w; u0,u1,v0,v1=(cl+ex)/w,(cl+1-ex)/w,1-(row+1-ey)/w,1-(row+ey)/w; v0,v1=(v1,v0) if s['flip'] else (v0,v1); ramp=s.get('ramp'); key=(image.name,s['add'],tuple(ramp) if ramp else None,s['lum'],s.get('rampmix',1.),s.get('grey',0.),s.get('chan',''),bool(solid and s.get('soft'))); key in mats or mats.setdefault(key,card_material(image,s['add'],ramp,s['lum'],*key[4:])); k=slot(mats[key])
+        z=s.get('wisps') if solid else None; image,w,sizes=pic; q=s['seq']%len(sizes); cell=sum(sizes[:q])+min(int(s['frame']*sizes[q]),sizes[q]-1); row,cl=divmod(cell,w); ex,ey=.5/image.size[0]*w,.5/image.size[1]*w; u0,u1,v0,v1=(cl+ex)/w,(cl+1-ex)/w,1-(row+1-ey)/w,1-(row+ey)/w; v0,v1=(v1,v0) if s['flip'] else (v0,v1); ramp=s.get('ramp'); key=(image.name,s['add'],tuple(ramp) if ramp else None,s['lum'],s.get('rampmix',1.),s.get('grey',0.),s.get('chan',''),bool(solid and s.get('soft')) and (solid.WIDEN or True),z and (z[0],z[1],round(z[3],1),round(z[4],1))); now=(*z[5],z[2]) if z else now; key in mats or mats.setdefault(key,card_material(image,s['add'],ramp,s['lum'],*key[4:-1],wisps=z and (files.picture(z[0])[0],z[1],w,*key[-1][2:]))); k=slot(mats[key])
         col4=lambda t,al:(*[z*y*pw*(s['lit']*g+1-s['lit']) for z,y,g in zip(c,lin(t),amb)],min(a*al,1)); base=len(V)
         if s['kind']=='trail':
             y=Vector(s['tail'])*U; w_=x-y; side=w_.cross((x+y)/2-eye)
             if side.length<1e-9: continue
-            side.normalize(); room+=[Solid.MOST]*4 if solid else []; (hc,ha),(tc,ta)=s['ends']; h1,t1=max(s['head'],.05)*r,max(s['taper'],.05)*r; V+=[eye+(v-eye)*near for v in(y-side*t1,y+side*t1,x+side*h1,x-side*h1)]; UV+=[(u0,v0),(u1,v0),(u1,v1),(u0,v1)]; C+=[col4(tc,ta)]*2+[col4(hc,ha)]*2
+            side.normalize(); (hc,ha),(tc,ta)=s['ends']; h1,t1=max(s['head'],.05)*r,max(s['taper'],.05)*r; E4=[eye+(v-eye)*near for v in(y-side*t1,y+side*t1,x+side*h1,x-side*h1)]
+            if key[-2] and solid.WIDEN:
+                soft=s['soft']*U; g_=[solid.room(eye,v,soft) for v in(*E4,(x+y)/2)]
+                if max(g_)<=0: continue
+                if min(g_)<1+2.5*solid.WIDEN:
+                    W_,g_,F_,T_=solid.grid(eye,E4,soft,min(max(2,math.ceil(max(w_.length,2*h1)/solid.CELL)),solid.GRID)); V+=W_
+                    for q in F_: P.append([base+z for z in q]); I.append(k); room+=[g_[z] for z in q]; UV+=[(u0+(u1-u0)*T_[z][0],v0+(v1-v0)*T_[z][1]) for z in q]; C+=[tuple(m*(1-T_[z][1])+o_*T_[z][1] for m,o_ in zip(col4(tc,ta),col4(hc,ha))) for z in q]
+                    continue
+            room+=[Solid.MOST]*4 if solid else []; V+=E4; UV+=[(u0,v0),(u1,v0),(u1,v1),(u0,v1)]; C+=[col4(tc,ta)]*2+[col4(hc,ha)]*2
         else:
             pull=min(r*.8,dist*.3) if Q.get('pull',True) else 0.; g=(dist-pull)/dist*near; x=eye+(x-eye)*g; r*=g; cs,sn=math.cos(s['roll'])*r,math.sin(s['roll'])*r; X,Y=right*cs+up*sn,up*cs-right*sn; E4=[x-X-Y,x+X-Y,x+X+Y,x-X+Y]
             if solid and s.get('drape'):
                 W_,F_=drape(solid,eye,x,X,Y); n=16; V+=W_
                 for q in F_: P.append([base+z for z in q]); I.append(k); room+=[solid.MOST]*4; UV+=[(u0+(u1-u0)*(z%(n+1))/n,v0+(v1-v0)*(z//(n+1))/n) for z in q]; C+=[col4((1,1,1),1)]*4
                 continue
-            if key[-1]:
+            if key[-2]:
                 soft=s['soft']*U; g_=[solid.room(eye,v,soft) for v in(*E4,x)]
                 if max(g_)<=0: continue   # all of it behind something
-                if min(g_)<1.5:   # a grid, so that the fade follows what is behind
-                    n=min(max(2,math.ceil(2*r/solid.CELL)),solid.GRID); W_=[x+X*(2*i/n-1)+Y*(2*j/n-1) for j in range(n+1) for i in range(n+1)]; g_=[solid.room(eye,v,soft) for v in W_]
-                    for j in range(n):
-                        for i in range(n):
-                            q=[j*(n+1)+i,j*(n+1)+i+1,(j+1)*(n+1)+i+1,(j+1)*(n+1)+i]
-                            if max(g_[z] for z in q)<=0: continue
-                            P.append([base+z for z in q]); I.append(k); room+=[g_[z] for z in q]; UV+=[(u0+(u1-u0)*(z%(n+1))/n,v0+(v1-v0)*(z//(n+1))/n) for z in q]; C+=[col4((1,1,1),1)]*4
-                    V+=W_; continue
+                if min(g_)<1.5+2.5*solid.WIDEN:   # a grid, so that the fade follows what is behind
+                    W_,g_,F_,T_=solid.grid(eye,E4,soft,min(max(2,math.ceil(2*r/solid.CELL)),solid.GRID)); V+=W_
+                    for q in F_: P.append([base+z for z in q]); I.append(k); room+=[g_[z] for z in q]; UV+=[(u0+(u1-u0)*T_[z][0],v0+(v1-v0)*T_[z][1]) for z in q]; C+=[col4((1,1,1),1)]*4
+                    continue
                 room+=[solid.MOST]*4
             elif solid: room+=[Solid.MOST]*4
             V+=E4; UV+=[(u0,v0),(u1,v0),(u1,v1),(u0,v1)]; C+=[col4((1,1,1),1)]*4
         P.append([base,base+1,base+2,base+3]); I.append(k)
     if not P: return None
-    me=bpy.data.meshes.new(name); mid=V[0].copy(); me.from_pydata([v-mid for v in V],[],P); me.uv_layers.new(name='UVMap').data.foreach_set('uv',[z for q in UV for z in q]); solid or me.color_attributes.new('fx','FLOAT_COLOR','CORNER').data.foreach_set('color',[z for q in C for z in q]); me.polygons.foreach_set('material_index',I); solid and per_point(me,C,room); [me.materials.append(m) for m in slots]
+    me=bpy.data.meshes.new(name); mid=V[0].copy(); me.from_pydata([v-mid for v in V],[],P); me.uv_layers.new(name='UVMap').data.foreach_set('uv',[z for q in UV for z in q]); solid or me.color_attributes.new('fx','FLOAT_COLOR','CORNER').data.foreach_set('color',[z for q in C for z in q]); me.polygons.foreach_set('material_index',I); solid and per_point(me,C,room,eaten+[now]*(len(UV)-len(eaten))); [me.materials.append(m) for m in slots]
     return me,mid
 BLOOD=['15_17','15_11','15_03','22_10','15_21','15_17','15_11']   # CS2's own splatter pictures (scripts/decalgroups), 0.9 to 1.4 m wide
 def bigger(B,W):
@@ -267,7 +285,7 @@ def splatter(scene,dg,b,p,d,W,files,col,holes,skip,R):
     return made
 def build(scene,bullets,Q,files,light=None,skip=(),slow=1.,blood=(),W=None):
     """bullets: [{frame, from, dir}] in metres, dir of length 1. light(point)->six colours (+x,+y,+z,-x,-y,-z). slow: how many times slower than life the clip runs."""
-    cam=scene.camera; N=scene.frame_end; dt=1/scene.render.fps/slow; R=random.Random(Q['seed']); col=bpy.data.collections.new('Bullet impacts'); (scene.collection.children.get('Effects') or scene.collection).children.link(col); dg=bpy.context.evaluated_depsgraph_get(); live=[]; H=[]; mats={}; holes={}; tally={}; skip=set(skip); splat=0; chipm=chip_material(); at=camera_path(scene)
+    N=scene.frame_end; dt=1/scene.render.fps/slow; R=random.Random(Q['seed']); col=bpy.data.collections.new('Bullet impacts'); (scene.collection.children.get('Effects') or scene.collection).children.link(col); dg=bpy.context.evaluated_depsgraph_get(); live=[]; H=[]; mats={}; holes={}; tally={}; skip=set(skip); splat=0; chipm=chip_material(); at=camera_path(scene)
     for b in bullets:
         scene.frame_set(b['frame']); dg=bpy.context.evaluated_depsgraph_get()
         o,d=Vector(b['from']),Vector(b['dir']).normalized(); h=first_hit(scene,dg,o,d,skip)
@@ -291,7 +309,7 @@ def build(scene,bullets,Q,files,light=None,skip=(),slow=1.,blood=(),W=None):
             for _ in range(max(1,math.ceil(dt*240))): B.step(dt*(.5 if f==f0 else 1)/max(1,math.ceil(dt*240)))   # the shot's own frame shows the first half frame
             S+=[(dict(s,power=s['power']*(gain or 1),blood=gain is not None),cube) for s in B.shapes(Q['glow']) if s['add'] or not (s['bloom'] and gain is not None)]
         if not S: continue
-        z=draw(S,at(f),2*math.tan(cam.data.angle_x/2),files,mats,Q,chipm)
+        z=draw(S,at(f),files,mats,Q,chipm)
         if not z: continue
         me,mid=z
         q=bpy.data.objects.new('Impacts %d'%f,me); q.location=mid; col.objects.link(q); plain(q); show(q,f,f); count+=1; seen[f]=len(me.polygons)

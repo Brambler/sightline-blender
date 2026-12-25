@@ -24,7 +24,7 @@ def once():
 def sun_shine(scene):
     """Only for what the first sun is told to leave alone, so nothing gets the shine twice."""
     if SUN in bpy.data.objects: return 0
-    sun=max((o for o in scene.objects if o.type=='LIGHT' and o.data.type=='SUN' and not o.hide_render and o.light_linking.receiver_collection),key=lambda o:o.data.energy,default=None)
+    sun=max((o for o in scene.objects if o.type=='LIGHT' and o.data.type=='SUN' and not o.hide_render and o.light_linking.receiver_collection and not o.name.startswith('Room light on smoke')),key=lambda o:o.data.energy,default=None)
     if sun is None: return 0
     kept=sun.light_linking.receiver_collection; off=[o for o,l in zip(kept.objects,kept.collection_objects) if l.light_linking.link_state=='EXCLUDE']
     if not off: return 0

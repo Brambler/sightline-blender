@@ -26,7 +26,7 @@ from .settings import MINE, load_presets, look_to_save, made_style, own_id, styl
 
 SKY = "Saved sky"
 FLASH = "Lightning in the clouds"       # storm.py's; it is made again for every shot
-OWN_LIGHTS = ("Time of day", "Sun shine", "Lightning", "players sun", "players front", "Sun on the gun")
+OWN_LIGHTS = ("Time of day", "Sun shine", "Lightning", "players sun", "players front", "Sun on the gun", "Sun on smoke", "Room light on smoke")
 
 
 def camera_yaw(shot):

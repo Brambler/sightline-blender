@@ -2,7 +2,7 @@
 The arms and the gun's moving parts are often read before the game has updated them, so a reading is either this frame's or
 exactly the last frame's. The arms' root bone (fixed to the model's origin) and the trigger (fixed to the gun) show which.
 Each reading goes back to its own frame; a frame nobody read is filled from its two neighbours. Stowed guns are dropped."""
-import copy,json,sys,numpy as np
+import copy,json,math,sys,numpy as np
 inv=np.linalg.inv
 def rot(q):
     x,y,z,w=np.array(q)/np.linalg.norm(q); return np.array([[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],[2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],[2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
@@ -50,8 +50,26 @@ def refile(L,late,ok):
         a=P[i-1] if i and ok[i-1] else None; b=P[i+1] if i+1<n and ok[i+1] else None
         P[i]=[mid(x,y) for x,y in zip(a,b)] if a is not None and b is not None else a if a is not None else b if b is not None else L[i][0]
     return P,gap
+def real_bones(O):
+    """The recorder reads a model's bone names until one looks invalid, sometimes past the last real one, with any numbers for a
+    position. A name already read is false: the importer would take the later one, and the gun would be drawn at the map's
+    origin. A last one without a position is false too. Other names the model doesn't have, the importer passes over."""
+    A={a['id']:a for o in O for a in o['assets']}; keep={}
+    for i,a in A.items(): keep[i]=[k for k,b in enumerate(a['bones']) if b not in a['bones'][:k]]
+    ok=lambda b: len(b)>6 and all(map(math.isfinite,b)) and any(b[3:7])
+    E=[e for o in O for e in o['entities'] if e['bones']]; found={i:set() for i in A}; lost={i:set() for i in A}
+    for e in E:
+        for k in keep[e['asset']]:
+            if ok(e['bones'][k]): found[e['asset']].add(k)
+            elif e['role'] in('viewArms','viewWeapon'): lost[e['asset']].add(k)   # what is in view is worked on below: there every reading needs a position
+    for i in {e['asset'] for e in E}:
+        while keep[i] and (keep[i][-1] not in found[i] or keep[i][-1] in lost[i]): keep[i].pop()
+    for e in E: e['bones']=[e['bones'][k] for k in keep[e['asset']]]
+    n=0
+    for i,a in A.items(): n+=len(a['bones'])-len(keep[i]); a['bones']=[a['bones'][k] for k in keep[i]]
+    return n
 if __name__=='__main__':
-    R=[json.loads(l) for l in open(sys.argv[1],encoding='utf8')]; O=[o for o in R if 'entities' in o]; A={}; S=[]; n=len(O)
+    R=[json.loads(l) for l in open(sys.argv[1],encoding='utf8')]; O=[o for o in R if 'entities' in o]; real_bones(O); A={}; S=[]; n=len(O)
     for o in O:
         for a in o['assets']: A[a['id']]=a
         o['entities']=[e for e in o['entities'] if not(e['role']=='viewAttachment' and '/weapon' in A[e['asset']]['model'])]

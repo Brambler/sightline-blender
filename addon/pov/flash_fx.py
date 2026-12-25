@@ -52,6 +52,6 @@ def add(shots,muzzle,view,files,Q,ALL,new,fps,slow=1.):
             if F_['haze'] and not late and not weak and any(getattr(b,'flame',False) for b in B):
                 e=view(f)[0].translation; x=e.lerp(m@impacts.Vector((2*U,0,0)),.75); S.append((dict(kind='sprite',tex='soft',x=[a/U for a in x],r=F_['haze_size']*.75,a=1.,c=tuple(F_['haze_color']),power=F_['haze']*much*(.35 if f==f0 else 1.),add=True,lum=False,ramp=None,flip=False,seq=0,frame=0.,roll=0.,rnd=0.,fresh=0.,lit=0.,small=0.,big=9e9,fade=(9e9,1e10),blood=False),[(1,)*3]*6))
             if not S: continue
-            z=impacts.draw(S,view(f)[0],2*view(f)[1],files,mats,dict(Q,pull=False,sparks=1.),name='Muzzle flash')
+            z=impacts.draw(S,view(f)[0],files,mats,dict(Q,pull=False,sparks=1.),name='Muzzle flash')
             if z: o=new(f'Flash {num} {f}',z[0]); o.location=z[1]; impacts.plain(o); impacts.show(o,f,f); n+=1; most=max(most,len(z[0].polygons))
     print('ONE flashes',len(shots),'frames drawn',n,'most cards',most); return n

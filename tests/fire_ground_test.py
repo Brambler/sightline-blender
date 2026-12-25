@@ -18,13 +18,17 @@ assert boxed.room(eye,Vector((0,1,-.3)),.5)<-1   # under the ground
 for n in('Box top','Box back'): bpy.data.objects.remove(bpy.data.objects[n])
 bpy.context.view_layer.update()
 def shot(cards,solid):
-    m,at=impacts.draw(cards,C.matrix_world,2*math.tan(c.angle/2),Files(),{},dict(Q,solid=solid)); o=new('Fire',m); o.location=at; impacts.plain(o); s.render.filepath=os.path.join(tempfile.gettempdir(),'sightline-fire-ground-%d.exr'%os.getpid()); bpy.ops.render.render(write_still=True); i=bpy.data.images.load(s.render.filepath); p=list(i.pixels); w=[p[4*(y*200+100)] for y in range(200)]; bpy.data.images.remove(i); os.remove(s.render.filepath); bpy.data.objects.remove(o); return w
+    m,at=impacts.draw(cards,C.matrix_world,Files(),{},dict(Q,solid=solid)); o=new('Fire',m); o.location=at; impacts.plain(o); s.render.filepath=os.path.join(tempfile.gettempdir(),'sightline-fire-ground-%d.exr'%os.getpid()); bpy.ops.render.render(write_still=True); i=bpy.data.images.load(s.render.filepath); p=list(i.pixels); w=[p[4*(y*200+100)] for y in range(200)]; bpy.data.images.remove(i); os.remove(s.render.filepath); bpy.data.objects.remove(o); return w
 step=lambda w,n:max(abs(a-b) for a,b in zip(w[:n],w[1:n]))   # the renderer itself spreads an edge over three pixels
 hard=shot([card((0,0,.3))],None); soft=shot([card((0,0,.3))],solid); two=shot([card((0,0,.3)),card((0,.2,.3))],solid); back=shot([card((0,.2,.3))],solid)
 first=next(i for i,v in enumerate(hard) if v>.05); print('hard edge',[round(v,3) for v in hard[first-2:first+4]],'soft',[round(v,3) for v in soft[first-2:first+40:4]])
 assert step(hard,first+60)>.04 and step(soft,first+60)<.02,'the edge at the ground is still hard'
 assert abs(max(soft)-max(hard))<.002   # higher up nothing changes
 assert max(abs(a+b-t) for a,b,t in zip(soft,back,two))<.004,'one card thins the other'
+# a card that is big for its distance fades: radius by distance, half gone between the file's two numbers, whatever the lens
+def seen(r,angle):
+    c.angle=angle; bpy.context.view_layer.update(); k,q=card((0,0,3)); l=(Vector((0,0,3))-eye).length/U; m,_=impacts.draw([(dict(k,r=r*l,a=.8,fade=(.3,.9)),q)],C.matrix_world,Files(),{},dict(Q)); return m.color_attributes['fx'].data[0].color[3]
+wide=c.angle; assert abs(seen(.2,1.)-.8)<1e-3 and abs(seen(.6,1.)-.4)<1e-3 and abs(seen(.6,2.)-.4)<1e-3,(seen(.2,1.),seen(.6,1.),seen(.6,2.)); c.angle=wide; bpy.context.view_layer.update()
 # the glow lies on the ground instead of ending there: every point is in front of the ground, and where it was free it stays
 W,F_=impacts.drape(solid,eye,Vector((0,0,.3)),Vector((3,0,0)),Vector((0,0,3))); assert len(F_)==256 and min(v.z for v in W)>0,min(v.z for v in W); assert abs(max(v.z for v in W)-3.3)<1e-6
 # CS2 keeps a burst's cards their own radius, times RadiusScale, off the ground, also while they grow
@@ -38,4 +42,21 @@ for scale,much in(({},1.),(dict(m_flRadiusScale=2.),2.)):
 old=F.Burst(doc({}),[0,0,0],[0,0,1],[0,0,1],random.Random(1),fades=True); [old.step(1/64) for k in range(30)]; assert max(p['x'][2] for p in old.parts)<2   # sparks and chips from a bullet stay as they were
 # a burst: white-hot, then dark smoke, then gone
 import fire,settings; E=settings.DEFAULTS['fire']; hot,smoke,over=[fire.cooling(x,E) for x in(.3,.7,1.)]; assert hot==(1,1) and smoke[0]<.01 and smoke[1]>.9 and over[1]==0,(hot,smoke,over)
+# a flame's size follows the fire's age along the file's curve: big at first, then smaller, sooner where the fire burns shorter
+import random  # noqa: E402
+
+import fire  # noqa: E402
+
+AGE = {"_class": "C_INIT_SetAttributeToScalarExpression", "m_nExpression": "SCALAR_EXPRESSION_DIVIDE", "m_nOutputField": 27,
+       "m_flOutputRemap": {"m_nMapType": "PF_MAP_TYPE_CURVE", "m_Curve": {"m_spline": [{"x": 0.2, "y": 1.0}, {"x": 0.9, "y": 0.0}]}}}
+SIZE = {"_class": "C_INIT_InitFloat", "m_nSetMethod": "PARTICLE_SET_SCALE_CURRENT_VALUE",
+        "m_InputValue": {"m_nType": "PF_TYPE_PARTICLE_FLOAT", "m_nMapType": "PF_MAP_TYPE_REMAP", "m_nScalarAttribute": 27, "m_flOutput0": 0.35, "m_flOutput1": 1.0}}
+flame = lambda age, lasts: fire.Flame({"m_flConstantRadius": 10.0, "m_Initializers": [AGE, SIZE]}, [0, 0, 0], [0, 0, 1], random.Random(1), age, 0, 0.0, lasts).parts[0][fire.F.RADIUS]
+sizes = [round(flame(age, 7.0), 2) for age in (0.5, 3.85, 6.9)]
+assert sizes == [10.0, 6.75, 3.5] and flame(3.85, 5.5) < 6.0, (sizes, flame(3.85, 5.5))
+# the tall gas flames stand once in the middle of a fire, for as long as anything burns; the low ones on every patch
+core, low, edge, mid = fire.spots([((0, 0, 0), 5, 90), ((60, 0, 0), 9, 120), ((0, 70, 0), 20, 60)])
+assert len(core) == 3 and fire.plume([]) == []
+one, = fire.plume(core)
+assert list(one[0]) == [0, 0, 0] and one[4:] == (5, 120) and one[:4] == core[0][:4], one
 print('fire ground: all passed')

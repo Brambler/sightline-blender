@@ -13,6 +13,7 @@ from . import sun as sun_finder
 from .coords import UNIT, to_blender, yaw_matrix
 
 TEAMS = {"T": (0.86, 0.42, 0.06, 1.0), "CT": (0.05, 0.22, 0.75, 1.0)}
+SMOKE_LIGHTS = ("Sun on smoke", "Room light on smoke")      # made by pov/smoke_shape.py
 SMOKE_RADIUS = 144 * UNIT      # CS2's smoke is 288 units wide
 BACKDROP = "3D skybox"
 # Blender's real sky averages 0.4 to 0.95 per channel at strength 1 (measured, sun 14 to 60 degrees up). This makes
@@ -502,6 +503,15 @@ def steam(share):
                 n.put(e.inputs["Strength"], n.math("MULTIPLY", n.current(e.inputs["Strength"]), share))
 
 
+def smoke_glow(share):
+    """Recorded smoke glows with the light of the day around it (pov/recording.py)."""
+    for o in [o for o in bpy.data.objects if "mvm_smoke_color" in o]:
+        for m in {x.material for x in o.material_slots if x.material}:
+            for n in m.node_tree.nodes:
+                if n.type == "VALUE" and n.label in ("Skylight", "Ambient fill"):
+                    n.outputs[0].default_value *= share
+
+
 # How much of a day's light each sky gives without a sun.
 DAY = {"map": 1.0, "real": 1.0, "clouds": 0.8, "overcast": 0.7, "golden": 0.6, "storm": 0.4, "dusk": 0.2, "blue": 0.12,
        "stars": 0.02, "night": 0.02, "breaking": 0.7}
@@ -555,8 +565,14 @@ def light(scene, s, players, stored=False, view=0.0):
     if s["sun"] != "map" or s["sky"] != "map":
         day = daylight(s)
         steam(min(day, 0.12) if s["sun"] == "off" else day)
+        smoke_glow(day)
         fog(day)
-    suns = [o for o in scene.objects if o.type == "LIGHT" and o.data.type == "SUN"]
+    # Recorded smoke has lights of its own, made for the map's stored light. Under any other it gets what everything gets.
+    own_smoke = [o for o in scene.objects if o.type == "LIGHT" and o.name.startswith(SMOKE_LIGHTS)]
+    if s["sun"] != "map" or not stored:
+        for o in own_smoke:
+            o.hide_render = o.hide_viewport = True
+    suns = [o for o in scene.objects if o.type == "LIGHT" and o.data.type == "SUN" and o not in own_smoke]
     # A second sun only adds the first one's shine to walls lit by the map's stored light.
     shine = [o for o in suns if o.name.startswith("Sun shine")]
     own = next((o for o in suns if "Time of day" not in o.name and o not in shine), None)
@@ -580,7 +596,7 @@ def light(scene, s, players, stored=False, view=0.0):
             o.hide_render = o.hide_viewport = True
     if s["sun"] == "map":
         if own:
-            for o in [own, *shine]:
+            for o in [own, *shine, *(o for o in own_smoke if o.name.startswith(SMOKE_LIGHTS[0]))]:
                 o.data.energy = (o.data.energy or 4.0) * s["sun_strength"]
                 o.data.color = tuple(a * b for a, b in zip(o.data.color, warmed(s["warmth"], s["sun_colour"])))
             aim = own.matrix_world.to_3x3() @ Vector((0, 0, 1))

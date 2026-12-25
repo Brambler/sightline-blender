@@ -29,6 +29,7 @@ from tempfile import TemporaryDirectory
 import zlib
 
 import numpy as np
+from blender_take_hlsl import to_glsl  # Sightline: see sourcemvm/README.md
 from blender_take_images import set_alpha, set_space  # Sightline: see sourcemvm/README.md
 
 DEFAULT_SIZE = 2048
@@ -1041,7 +1042,8 @@ class Program:
                     value = np.asarray(value, dtype=np.float32).reshape(-1)
                     return value[:size] if len(value) >= size else np.full(size, value[0], dtype=np.float32)
                 picked = [_COMPONENTS[component] for component in node[2]]
-                return np.asarray(owner)[..., picked]
+                owner = np.asarray(owner)
+                return (owner.reshape(1) if owner.ndim == 0 else owner)[..., picked]  # Sightline: 1.0.xxx, a number spread out
             if kind == 'index':
                 owner = evaluate(node[1])
                 if isinstance(owner, list):
@@ -1158,7 +1160,7 @@ def split_programs(text):
     programs = dict(zip(parts[1::2], parts[2::2]))
     if "VertexShader" not in programs or "PixelShader" not in programs:
         raise Unsupported("the paint shader variant could not be decompiled")
-    return programs["VertexShader"], programs["PixelShader"]
+    return programs["VertexShader"], to_glsl(programs["PixelShader"])  # Sightline
 
 
 def static_combos(values):

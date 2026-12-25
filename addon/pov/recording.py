@@ -75,19 +75,22 @@ def finish(q,shot_file,local,extras=None,journal=None,tell=None):
         if shot_file:
             tell and tell('Adding shots, hits and marks'); import shots; SH=shots.add(shot_file,bpy.data.objects['Gun space'],q['flash'],q['flash_light'],q['casing'],local,q['impacts'])
             import hits,impacts; landed=impacts.add(shot_file,q['impacts'],q['scorch'],local,extras,q['blood'],q['explosion']); hits.add(shot_file,bpy.data.objects['Gun space'],q['tracer'],q['blood'],landed,extras)
+    cube_=None
     if journal and os.path.exists(journal) and q['fire']['on'] and q['fire']['cs2']:
-        import fire,impacts; fire.add(main,journal,impacts.Files(os.path.join(str(local['cache']),'impacts'),local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'),q['impacts'],q['fire'],extras,tell)
+        import fire,impacts,smoke_shape; cube_=impacts.light_at(local,main); fire.add(main,journal,impacts.Files(os.path.join(str(local['cache']),'impacts'),local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'),q['impacts'],q['fire'],extras,tell,smoke_shape.near_at(cube_,q['smoke']) if cube_ else None)
     E_=main.collection.children.get('Effects')
     for c in (E_.children_recursive if E_ else []):
         print('ONE effects',c.name,len(c.all_objects)); n=c.name.lower()
         for k in('smoke','fire'):
             if k in n and not q[k]['on']: c.hide_render=True
         if n.startswith('explosion_child_smoke') and not q['smoke']['wisps']: c.hide_render=True   # loose streaks CS2 doesn't show above the cloud
-    import smoke_shape; SM={}   # a cloud's own material, and how open the sky above it is
+    import impacts; cube_=cube_ or impacts.light_at(local,main) if q['smoke']['local'] and E_ and any('mvm_smoke_color' in o for o in E_.all_objects) else None
+    import smoke_shape; roofed=[]; SM={}   # a cloud's own material, and how open the sky above it is
     for o in (E_.all_objects if E_ else []):
         if 'mvm_smoke_color' in o:
-            up_=smoke_shape.open_sky(main,o); print('ONE smoke',o.name,'sky above it %.2f'%up_); SM.update({x:up_ for x in o.data.materials if x})
-    for m,up_ in SM.items():
+            up_=smoke_shape.open_sky(main,o); near=smoke_shape.light_here(o,main,cube_,q['smoke']); print('ONE smoke',o.name,'sky above it %.2f'%up_,'light there',[round(float(x),2) for x in near[0]]); team=next((n.inputs['Color'].default_value[:3] for x in o.data.materials if x for n in x.node_tree.nodes if n.bl_idname=='ShaderNodeVolumePrincipled' and not n.inputs['Color'].is_linked),None); w_,own=smoke_shape.indoors(team,near[0],q['smoke']) if team else (0.,(1.,)*3); lum_=sum(a*b for a,b in zip(near[0],smoke_shape.LUM)); SM.update({x:(up_,near,w_,own) for x in o.data.materials if x}); q['smoke']['room']['on'] and 2*up_<1 and roofed.append((o,[a*(1-w_)+lum_*b*w_*q['smoke']['room']['lamplit'] for a,b in zip(near[0],own)]))
+    if q['smoke']['pocket']: print('ONE smoke clear round the camera',sum(smoke_shape.pocket(m,main.camera,q['smoke']['pocket']) for m in SM))
+    for m,(up_,near,w_,own) in SM.items():
         w=next((n for n in m.node_tree.nodes if n.bl_idname=='ShaderNodeMath' and n.operation=='POWER' and abs(n.inputs[1].default_value-1.85)<1e-4),None)
         if w and q['smoke']['edge']:   # the importer feathers CS2's cells outwards; thick smoke would make that rim solid
             T=m.node_tree; to=[l.to_socket for l in w.outputs[0].links]; e=T.nodes.new('ShaderNodeMapRange'); e.interpolation_type='SMOOTHSTEP'; e.label='Smoke edge'; e.location=(w.location.x+60,w.location.y-160); e.inputs[1].default_value,e.inputs[2].default_value=q['smoke']['edge']; T.links.new(w.outputs[0],e.inputs[0]); [T.links.new(e.outputs[0],t) for t in to]
@@ -96,11 +99,12 @@ def finish(q,shot_file,local,extras=None,journal=None,tell=None):
             if n.bl_idname=='ShaderNodeTexImage' and q['smoke']['shape']['on']: n.interpolation='Linear'   # cell by cell shows as blocks
             d={'Smoke density':'density','Skylight':'sky','Ambient fill':'fill','Edge movement':'drift'}.get(n.label) if n.bl_idname=='ShaderNodeValue' else None
             if d: n.outputs[0].default_value*=q['smoke'][d]*(min(1,max(q['smoke']['indoors'],2*up_)) if d=='sky' else 1)
+            if d=='fill' and q['smoke']['room']['on']: n.outputs[0].default_value+=q['smoke']['room']['fill']*max(0,1-2*up_)
             if n.bl_idname=='ShaderNodeMath' and n.operation=='POWER' and abs(n.inputs[1].default_value-2)<1e-4: n.inputs[1].default_value=q['smoke']['top']   # the importer spreads the sky's light over the whole upper half
             if n.bl_idname=='ShaderNodeVolumePrincipled':
                 for k in('Color','Emission Color'):
                     if n.inputs[k].is_linked: print('ONE smoke',k,'is driven, left alone'); continue
-                    v=n.inputs[k].default_value; old=[round(x,2) for x in v[:3]]; z=q['smoke']; t=z['tint']; base=(list(z['white']) if isinstance(z['white'],(list,tuple)) else [z['white']]*3) if k=='Color' else [z['bright']*w for w in z['color']]; n.inputs[k].default_value=(*[min(1,b*(1-t)+x*t) for b,x in zip(base,v)],1); print('ONE smoke',k,old,'->',[round(x,2) for x in n.inputs[k].default_value[:3]])
+                    v=n.inputs[k].default_value; old=[round(x,2) for x in v[:3]]; z=q['smoke']; t=z['tint']; base=(list(z['white']) if isinstance(z['white'],(list,tuple)) else [z['white']]*3) if k=='Color' else [z['bright']*w for w in z['color']]; base=[float(b*w) for b,w in zip(base,near[k=='Color'])]; l_=sum(a*b for a,b in zip(base,smoke_shape.LUM)); base=[b*(1-w_)+l_*(1. if k=='Color' else c)*w_ for b,c in zip(base,own)]; n.inputs[k].default_value=(*[min(1,b*(1-t)+x*t) for b,x in zip(base,v)],1); print('ONE smoke',k,old,'->',[round(x,2) for x in n.inputs[k].default_value[:3]])
     P_=next((c for c in (E_.children_recursive if E_ else []) if c.name=='Source 2 particles'),None); done=0
     for m in {x for o in (P_.all_objects if P_ else []) if o.type=='MESH' for x in o.data.materials if x}:   # smoke wisps have the team colour fixed in their shader
         for n in m.node_tree.nodes:
@@ -115,7 +119,7 @@ def finish(q,shot_file,local,extras=None,journal=None,tell=None):
     nx=bg.outputs['Image'].links[0].to_node; t.links.new((bg if nx.bl_idname=='CompositorNodeAlphaOver' else nx).outputs['Image'],next(x for x in t.nodes if x.bl_idname=='NodeGroupOutput').inputs['Image']); t.nodes.remove(fg)
     B=lambda n:next((len(c.all_objects) for c in (E_.children_recursive if E_ else []) if c.name.startswith(n)),0); d=json.load(open(shot_file)) if shot_file else dict(shots=[],hits=[])
     if q['light']['once'] or q['light']['sun_shine']: import stored_light; stored_light.apply(main,q['light'])
-    print('ONE smoke with its own sun',smoke_shape.sun(main,[o for o in (E_.all_objects if E_ else []) if 'mvm_smoke_color' in o],q['smoke']['sun']))   # after the sun's shine, which goes by what the sun leaves out
+    print('ONE smoke with its own sun',smoke_shape.sun(main,[o for o in (E_.all_objects if E_ else []) if 'mvm_smoke_color' in o],q['smoke']['sun'])); [smoke_shape.room_light(main,o,n_,q['smoke']['room']) for o,n_ in roofed]; print('ONE smoke under a roof',len(roofed))   # after the sun's shine, which goes by what the sun leaves out
     if q['light']['gun_apart']: import gun_bounce; print('LIGHT no bounced light on the gun, materials',gun_bounce.apply())   # for a scene whose map has bounces
     A=arrange(main); print('ONE collections',A)
     return dict(collections=A,scene=main.name,frames=main.frame_end,fps=main.render.fps,shots=len(d['shots']),unpaired=not main.get('shots_paired','').endswith(f" of {len(d['shots'])}") if d['shots'] and extras else False,hits=len(d['hits']),smokes=B('Recorded smoke'),fire=B('Recorded fire'))

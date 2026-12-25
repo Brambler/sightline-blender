@@ -11,6 +11,7 @@ Changed by Sightline:
 - `blender_take_parallax.py` is new: three-layer glass (`csgo_simple_3layer_parallax.vfx`) shows all its layers instead of only the inner one, which made windows glow white.
 - `blender_take_rays.py` is new, and `blender_take_lightmaps.py` uses it. Decals and props take their light from the surface beside them, found with short rays. Blender's own test tries every object of the map for each ray; this one keeps the objects' boxes and asks only the few nearby. On a map of 8,600 objects the step went from over 26 minutes to under one.
 - `LightmapLayout` in `blender_take_lightmaps.py` finds the stored light of more triangles: it looks for the light's UV layer beyond the second one, and by position where rounding gave two equal triangles different keys. They were black before.
+- `blender_take_hlsl.py` is new, and `blender_take_skins.py` uses it. Source 2 Viewer prints some paint shaders as HLSL and the others as GLSL; only GLSL could be read, and a skin that used one kept the weapon's plain paint. `1.0.xxx`, a number spread over a vector, works too.
 - `images_beside` in `blender_take.py` finds a saved map's pictures next to it when its folder was moved or copied.
 
 `MapDataTool.exe` (baked light and grass) is in `../tools`. Without it the import goes on with less.

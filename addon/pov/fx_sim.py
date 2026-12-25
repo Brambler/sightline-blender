@@ -25,6 +25,16 @@ def num(v,R=None,x=0.,p=None,i=0):
             return S[-1]['y']
         a,b=v.get('m_flInput0',0),v.get('m_flInput1',1); return lerp(v.get('m_flOutput0',0),v.get('m_flOutput1',1),min(max((x-a)/((b-a) or 1),0),1))
     return float(v.get('m_flLiteralValue',0))
+def wisps(R_,age,rnd,scale=1.,shift=0.):
+    """The second picture that eats holes into smoke as the effect gets older, for a renderer: (picture, True when it's taken away and False when it's multiplied,
+    how much, scale, turn, offsets) or None. scale, shift: the particle's two numbers for the shader."""
+    t=next((t for t in R_.get('m_vecTexturesInput') or [] if 'breakup' in (t.get('m_hTexture') or '') and t.get('m_bEnabled',True) and t.get('m_nTextureBlendMode','SPRITECARD_TEXTURE_BLEND_MULTIPLY') in('SPRITECARD_TEXTURE_BLEND_MULTIPLY','SPRITECARD_TEXTURE_BLEND_SUBTRACT')),None)
+    if not t: return None
+    v=t.get('m_flTextureBlend',1.); much=num(v,None,age)
+    if isinstance(v,dict) and v.get('m_nMapType')=='PF_MAP_TYPE_REMAP_BIASED' and v.get('m_nType')=='PF_TYPE_COLLECTION_AGE':
+        a,b,c,d=v.get('m_flInput0',0),v.get('m_flInput1',1),v.get('m_flOutput0',0),v.get('m_flOutput1',1); much=lerp(c,d,bias(min(max((age-a)/((b-a) or 1),0),1),.5+v.get('m_flBiasParameter',0)/2))
+    k=t.get('m_TextureControls') or {}; per=lambda n,x: x if 'EXTRA_DATA' in k.get(n,'') else 1.; own=lambda n:(rnd*n)%1 if k.get('m_bRandomizeOffsets') else 0.
+    return t['m_hTexture'],'SUBTRACT' in t.get('m_nTextureBlendMode',''),much,per('m_nPerParticleScale',scale),math.radians(num(k.get('m_flFinalTextureUVRotation',0))*per('m_nPerParticleRotation',scale)),(num(k.get('m_flFinalTextureOffsetU',0))*per('m_nPerParticleOffsetU',shift)+own(7919),num(k.get('m_flFinalTextureOffsetV',0))*per('m_nPerParticleOffsetV',shift)+own(104729))
 def control(v,R,first):
     """A number that may hang on CS2's first-person control (control point 3)."""
     if first is not None and isinstance(v,dict) and 'CONTROL_POINT' in v.get('m_nType','') and v.get('m_nControlPoint')==3:
@@ -72,6 +82,7 @@ def ramps(R,age):
 class Burst:
     keep=0.   # how many of its own radii a particle stays off the ground
     full=False   # True: also the picture's own light on see-through layers that cover, half-mixed colour ramps and the colour taken out
+    wisps=False   # True: the second picture that eats holes into smoke, see wisps()
     """One file's particles thrown at `at`. `n`: away from the surface; `away`: where the bullet would glance off to."""
     def __init__(s,doc,at,n,away,R,A=None,fades=False,first=None):
         s.fades,s.first,s.clock=fades,first,0.   # first: how far CS2 has turned its first-person control (0 to 1); None leaves such settings alone
@@ -127,7 +138,7 @@ class Burst:
         for p in s.parts:
             u=p['age']/max(p[LIFE],1e-4)
             if u>=1 or u<0: continue
-            r,a,roll,fr=p[RADIUS],p[ALPHA],p[ROLL],p[FRAME]
+            r,a,roll,fr=p[RADIUS],p[ALPHA],p[ROLL],p[FRAME]; more={39:1.,40:0.}
             for o in s.ops:
                 k=o['_class'][5:]
                 if k=='InterpolateRadius':
@@ -143,6 +154,7 @@ class Burst:
                     if f==RADIUS: r=r+x if add else r*x if 'SCALE' in o.get('m_nSetMethod','') else x
                     elif f==ALPHA: a=a+x if add else a*x if 'SCALE' in o.get('m_nSetMethod','') else x
                     elif f==FRAME: fr=fr+x if add else x
+                    elif f in more: more[f]=x
             trail,col=p[TRAIL],p[COLOR]
             for o in s.ops:
                 k=o['_class'][5:]
@@ -155,7 +167,7 @@ class Burst:
                 ramp=next(([(q['m_flPosition'],tuple(z/255 for z in q['m_Color'][:3])) for q in t['m_Gradient']['m_Stops']] for t in (R_.get('m_vecTexturesInput') or []) if t.get('m_bReplaceTextureWithGradient') and 'COLOR_LOOKUP' in t.get('m_nTextureType','') and (t.get('m_Gradient') or {}).get('m_Stops')),None)
                 ctl=next((t.get('m_TextureControls') or {} for t in (R_.get('m_vecTexturesInput') or []) if t.get('m_hTexture')),{}); lum=any('RGBALPHA' in t.get('m_nTextureChannels','') for t in (R_.get('m_vecTexturesInput') or [])[:1]); add=add or bloom and (lum or s.full); own=1.
                 if s.full and ramp: ramp,own=ramps(R_,s.clock)
-                chan=((R_.get('m_vecTexturesInput') or [{}])[0].get('m_nTextureChannels','').split('_MIX_')[-1] if s.full else ''); d=dict(soft=num(R_.get('m_flFeatheringMaxDist',0)) if '_FEATHERING_ON' in R_.get('m_nFeatheringMode','') else 0.,chan=chan if chan in('RALPHA','A') else '',rampmix=own,grey=num(R_.get('m_flDesaturation',0)) if s.full else 0.,lum=lum,bloom=bloom,flip=num(ctl.get('m_flFinalTextureScaleV',1))<0,ramp=ramp,x=p['x'],r=r*rs,a=min(1,a*al),c=tuple(x*y for x,y in zip(col,c)),power=num(R_.get('m_flOverbrightFactor',1))*(glow if bloom else 1)*(1+num(R_.get('m_flAddSelfAmount',0)) if s.fades and (add or s.full) else 1),add=add,tex=tex,seq=int(p[SEQ]),frame=(fr%1 if 'MANUAL' in R_.get('m_nAnimationType','') else u),roll=math.radians(roll),rnd=p['rnd'],fresh=p['age'],lit=min(max(num(R_.get('m_flDiffuseAmount',1))-num(R_.get('m_flSelfIllumAmount',0)),0),1),small=num(R_.get('m_flMinSize',0)),big=num(R_.get('m_flMaxSize',5000)),fade=(num(R_.get('m_flStartFadeSize',1e9)),num(R_.get('m_flEndFadeSize',2e9))))
+                chan=((R_.get('m_vecTexturesInput') or [{}])[0].get('m_nTextureChannels','').split('_MIX_')[-1] if s.full else ''); d=dict(wisps=wisps(R_,p['age'],p['rnd'],more[39],more[40]) if s.wisps else None,soft=num(R_.get('m_flFeatheringMaxDist',0)) if '_FEATHERING_ON' in R_.get('m_nFeatheringMode','') else 0.,chan=chan if chan in('RALPHA','A') else '',rampmix=own,grey=num(R_.get('m_flDesaturation',0)) if s.full else 0.,lum=lum,bloom=bloom,flip=num(ctl.get('m_flFinalTextureScaleV',1))<0,ramp=ramp,x=p['x'],r=r*rs,a=min(1,a*al),c=tuple(x*y for x,y in zip(col,c)),power=num(R_.get('m_flOverbrightFactor',1))*(glow if bloom else 1)*(1+num(R_.get('m_flAddSelfAmount',0)) if s.fades and (add or s.full) else 1),add=add,tex=tex,seq=int(p[SEQ]),frame=(fr%1 if 'MANUAL' in R_.get('m_nAnimationType','') else u),roll=math.radians(roll),rnd=p['rnd'],fresh=p['age'],lit=min(max(num(R_.get('m_flDiffuseAmount',1))-num(R_.get('m_flSelfIllumAmount',0)),0),1),small=num(R_.get('m_flMinSize',0)),big=num(R_.get('m_flMaxSize',5000)),fade=(num(R_.get('m_flStartFadeSize',1e9)),num(R_.get('m_flEndFadeSize',2e9))))
                 if k=='RenderTrails':
                     if 'm_nPrevPntSource' in R_: w=[(a_-b_)*min(trail,1) for a_,b_ in zip(p['x'],s.at)]   # drawn back towards the hit
                     else: w=[v*trail for v in p['v']]
