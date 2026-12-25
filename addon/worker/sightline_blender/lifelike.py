@@ -114,6 +114,7 @@ def ground_group(S):
     a1=g.img('asphalt',g.m('DIVIDE',p[0],2.9),g.m('DIVIDE',p[1],2.9)); ro=(.829,.559); a2=g.img('asphalt',g.m('MULTIPLY',g.m('ADD',g.m('MULTIPLY',p[0],ro[0]),g.m('MULTIPLY',p[1],ro[1])),.213),g.m('MULTIPLY',g.m('SUBTRACT',g.m('MULTIPLY',p[1],ro[0]),g.m('MULTIPLY',p[0],ro[1])),.213)); ph=g.mix(.5,a1,a2)
     level=g.m('ADD',g.m('MULTIPLY',big,.72),g.m('MULTIPLY',mid,.28)); w0=.66-.26*wet; damp=g.m('MULTIPLY',g.ramp(level,w0-.07,w0+.02),flat); pool=g.m('MULTIPLY',g.ramp(g.m('SUBTRACT',level,g.m('MULTIPLY',pebble,.012)),w0+.015,w0+.04),flat)
     if wet<=0: damp=pool=g.m('MULTIPLY',flat,0.)
+    elif S['wet'].get('sky'): x=g.n('ShaderNodeGroup'); x.node_tree=S['wet']['sky']; damp,pool=(g.m('MULTIPLY',v,x.outputs[0]) for v in(damp,pool))   # dry under a roof
     c=i['Color']
     if wear:
         c=over(g,c,ph,(.125,.123,.12),.85); c=g.v('SCALE',c,g.fmix(mid,.68,1.22)); c=g.mix(g.ramp(big,.38,.7,0.,.35),c,(.20,.18,.155)); c=g.mix(g.m('MULTIPLY',g.ramp(pebble,.6,1.),.2),c,(.34,.33,.31)); spot=g.ramp(g.noise(P,.9,2,.4,.8),.66,.74); c=g.mix(g.m('MULTIPLY',spot,.5),c,(.025,.024,.023))

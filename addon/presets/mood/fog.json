@@ -4,7 +4,8 @@
   "order": 6,
   "settings": {
     "world": {
-      "wet": 0.8
+      "wet": 0.8,
+      "dry_inside": true
     },
     "light": {
       "sun": "shot",
@@ -29,6 +30,7 @@
       ]
     },
     "finish": {
+      "indoors": 3.5,
       "exposure": 0.9
     },
     "effects": {

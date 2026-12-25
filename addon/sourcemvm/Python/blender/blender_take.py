@@ -1683,11 +1683,28 @@ def load_map(path):
     return scene
 
 
+def images_beside(folder, images):
+    """Point pictures at the files next to the cached scene they came with. A saved scene names them by their full path,
+    which leads nowhere, or into somebody's old folder, once the asset cache has been moved or copied."""
+    moved = 0
+    for image in images:
+        if image.source != 'FILE' or not image.filepath or image.packed_file or image.library:
+            continue
+        here = folder / image.filepath.replace("\\", "/").rsplit("/", 1)[-1]
+        if Path(bpy.path.abspath(image.filepath)) != here and here.is_file():
+            image.filepath = str(here)
+            moved += 1
+    if moved:
+        print(f"SourceMVM: {moved} pictures of a cached scene now come from {folder.name}", flush=True)
+
+
 def load_cached_map(asset):
     version = "-".join(str(component) for component in bpy.app.version[:2])
     prepared = asset.with_name(f"{asset.stem}-blender-{version}.blend")
     if prepared.is_file():
-        return load_map(prepared)
+        scene = load_map(prepared)
+        images_beside(prepared.resolve().parent, bpy.data.images)
+        return scene
     # Keep this confined to trusted VRF map output; never reorder an imported user scene.
     from blender_take_map_order import import_order
     with import_order(asset) as ordered:

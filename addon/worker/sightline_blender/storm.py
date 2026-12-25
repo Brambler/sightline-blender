@@ -25,11 +25,11 @@ SEED = 5
 MUZZLE = 110.0                  # watts of the first frame of a shot, on the walls
 
 
-def apply(shot, s, blur):
+def apply(shot, s, blur, glass=False):
     scene = bpy.context.scene
     if s["rain"] > 0:
         path, middle, reach = snow.area(shot)
-        low = snow.roofs(middle, reach)
+        low = snow.roofs(middle, reach, glass)
         sky = snow.open_sky(low, middle, reach)
         rain(shot, path, sky, s["rain"], blur)
         splashes(shot, path, low, middle, reach, s["rain"])

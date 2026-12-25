@@ -4,9 +4,11 @@
   "order": 3,
   "settings": {
     "world": {
-      "wet": 0.4
+      "wet": 0.4,
+      "dry_inside": true
     },
     "light": {
+      "any_light": true,
       "sun": "shot",
       "height": 14,
       "sun_strength": 2.8,
@@ -40,6 +42,7 @@
       "gun_sun": 0.4
     },
     "finish": {
+      "indoors": 3.5,
       "exposure": 0.15,
       "bloom": 0.25
     },

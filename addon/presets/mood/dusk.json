@@ -4,7 +4,8 @@
   "order": 7,
   "settings": {
     "world": {
-      "wet": 0.8
+      "wet": 0.8,
+      "dry_inside": true
     },
     "light": {
       "sun": "off",
@@ -23,6 +24,7 @@
       ]
     },
     "finish": {
+      "indoors": 1.5,
       "exposure": 1.75,
       "bloom": 0.35
     },

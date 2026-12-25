@@ -634,7 +634,7 @@ def main():
     assert ":\\\\" not in text and "Users" not in text, "a path got into the folder's notes"
     bpy.ops.wm.open_mainfile(filepath=str(one / "scene.blend"), load_ui=False)
     for i in bpy.data.images:
-        if i.source == "FILE":
+        if i.source == "FILE" and not i.packed_file:       # the map's roofs, seen from above, are kept inside
             assert i.filepath.startswith("//") and Path(bpy.path.abspath(i.filepath)).is_file(), i.filepath
     assert [m.frame for m in bpy.context.scene.timeline_markers] == [9]
     job.finish("done", "all good")

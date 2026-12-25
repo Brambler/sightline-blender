@@ -140,6 +140,12 @@ class Nodes:
 
 def apply(shot, settings, saved=None):
     """`saved`: the sky of a look saved from another shot (keep_look.py)."""
+    from . import snow
+    with snow.once():
+        put_on(shot, settings, saved)
+
+
+def put_on(shot, settings, saved=None):
     scene = bpy.context.scene
     scene.frame_set(1)
     world(scene, shot, settings["world"])
@@ -153,8 +159,9 @@ def apply(shot, settings, saved=None):
         keep_look.apply(scene, saved, settings["light"])
     air(shot, settings["air"])
     from . import snow, storm       # they use this file's tools
-    snow.apply(shot, settings["snow"], settings["finish"]["exposure"])
-    storm.apply(shot, settings["storm"], settings["camera"]["blur"])
+    outside = settings["world"]["dry_inside"]
+    snow.apply(shot, settings["snow"], settings["finish"]["exposure"], outside)
+    storm.apply(shot, settings["storm"], settings["camera"]["blur"], outside)
     effects(shot, settings["effects"])
     camera(scene, shot, settings["camera"])
     if settings["light"]["sky"] == "night":
@@ -175,18 +182,22 @@ def world(scene, shot, s):
     far = {o.name for o in backdrop.all_objects} if backdrop else set()
     things = [o for o in objects_in("Map") if o.name not in far]
     if s["style"] == "game":
-        paved = set()
+        paved, sky = set(), None
+        if s["wet"] > 0 and s["dry_inside"]:
+            from . import snow
+            _, middle, reach = snow.area(shot)
+            sky = snow.open_sky(snow.roofs(middle, reach, True), middle, reach)
         if s["weathering"] > 0:
             w = s["weathering"]
             lifelike.weather(scene, {
                 "wear": {"on": 1, "dirt": w, "streaks": 2.4 * w, "bump": w, "edges": w, "panels": w, "splash": w},
-                "wet": {"on": s["wet"] > 0, "amount": s["wet"], "seed": 0.0}})
+                "wet": {"on": s["wet"] > 0, "amount": s["wet"], "seed": 0.0, "sky": sky}})
             if s["weathering_shade"]:
                 weather_shade(materials_of(things))
             paved = {m.name for m in materials_of(things) if any(
                 n.type == "GROUP" and n.node_tree.name.startswith("ground") for n in m.node_tree.nodes)}
         if s["wet"] > 0:    # weathered asphalt and concrete floors have their own puddles
-            wet_ground([m for m in materials_of(things) if m.name not in paved], s["wet"], s["puddles"])
+            wet_ground([m for m in materials_of(things) if m.name not in paved], s["wet"], s["puddles"], sky)
         return
     flat = part_of_map("Decals and overlays")
     if flat:
@@ -315,8 +326,9 @@ def brick_paint():
     return paint
 
 
-def wet_ground(materials, amount, puddles=0.0):
-    """Darker and shinier where the surface faces up, with smooth puddles in a slow noise. `puddles` makes them wider and as flat as water."""
+def wet_ground(materials, amount, puddles=0.0, sky=None):
+    """Darker and shinier where the surface faces up, with smooth puddles in a slow noise. `puddles` makes them wider and as flat as water.
+    `sky`: snow.open_sky's node group, to keep what is under a roof dry."""
     g = bpy.data.node_groups.new("Sightline wet", "ShaderNodeTree")
     for name, kind, way in (("Colour", "Color", "INPUT"), ("Roughness", "Float", "INPUT"),
                             ("Colour", "Color", "OUTPUT"), ("Roughness", "Float", "OUTPUT"), ("Puddle", "Float", "OUTPUT")):
@@ -334,6 +346,10 @@ def wet_ground(materials, amount, puddles=0.0):
         edge = 0.60 - 0.15 * puddles
         puddle = m("MULTIPLY", up, n.smooth(noise.outputs[0], edge, edge + 0.035))
     damp = m("MULTIPLY", m("ADD", 0.35, m("MULTIPLY", up, 0.65)), amount)
+    if sky:
+        rained_on = n.new("ShaderNodeGroup")
+        rained_on.node_tree = sky
+        puddle, damp = (m("MULTIPLY", wet, rained_on.outputs[0]) for wet in (puddle, damp))
     n.put(out.inputs["Colour"], n.mix(given.outputs[0], (0, 0, 0), m("ADD", m("MULTIPLY", damp, 0.45),
                                                                     m("MULTIPLY", puddle, 0.15))))
     dry = m("MULTIPLY", given.outputs[1], m("SUBTRACT", 1.0, m("MULTIPLY", damp, 0.55)))
@@ -572,7 +588,7 @@ def light(scene, s, players, stored=False, view=0.0):
             aim = toward_sun(s["direction"], s["height"])
     else:
         if s["sun"] == "shot":
-            s = {**s, "direction": (sun_finder.best(scene, s["height"], toward_sun, s["sun_side"]) + s["sun_turn"] + 180) % 360 - 180}
+            s = {**s, "direction": (sun_finder.best(scene, s["height"], toward_sun, s["sun_side"], s["any_light"]) + s["sun_turn"] + 180) % 360 - 180}
         for o in suns:
             o.hide_render = o.hide_viewport = True
         aim = toward_sun(s["direction"], s["height"])
@@ -973,10 +989,20 @@ def finish(scene, shot, s):
         d.inputs["Dispersion"].default_value = 0.012 * s["lens"]
         d.inputs["Fit"].default_value = True
         image = d.outputs["Image"]
-    if s["exposure"]:
+    from . import rooms
+    opened = rooms.open_up(scene, shot, s["indoors"]) if s["indoors"] else []
+    if not any(stops for _, stops in opened):
+        opened = []
+    if s["exposure"] or opened:
         e = n.new("CompositorNodeExposure")
         n.put(e.inputs[0], image)
         e.inputs[1].default_value = s["exposure"]
+        for frame, stops in opened:
+            e.inputs[1].default_value = s["exposure"] + stops
+            e.inputs[1].keyframe_insert("default_value", frame=frame)
+        if opened:
+            steady(tree)
+            rooms.dim_haze(opened)
         image = e.outputs[0]
     if s["contrast"] != 1.0:
         # A power around middle grey, in linear light: grey stays where it is.
@@ -1011,6 +1037,13 @@ def finish(scene, shot, s):
     n.put(a.inputs["Image"], image)
     n.put(a.inputs["Alpha"], alpha)
     n.put(n.new("NodeGroupOutput").inputs[0], a.outputs[0])
+
+
+def steady(tree):
+    """Straight lines between the keys: Blender's own curves swing past them."""
+    for c in curves(tree):
+        for k in c.keyframe_points:
+            k.interpolation = "LINEAR"
 
 
 def grey(n, value):

@@ -7,6 +7,7 @@
 
 import math
 import re
+from contextlib import contextmanager
 
 import bpy
 import numpy as np
@@ -24,15 +25,17 @@ AHEAD = 25.0                        # most of what is seen lies in front of the 
 LOW, SPAN = 40.0, 120.0             # heights the picture can hold: this far below the camera, and how much in all
 
 THROUGH = re.compile("glass|foliage|leaf|leaves|branch|grass|tree|decal|overlay|wire|cable|card|light_ray|sky")
+NO_ROOF = re.compile(THROUGH.pattern.replace("glass|", ""))
 NEVER = re.compile("glass|water|window|light|lamp|bulb|sky|cloud|smoke")
 PLANT = re.compile("foliage|leaf|leaves|branch|grass|tree|bush|ivy|weed")
 
 
-def apply(shot, s, exposure):
+def apply(shot, s, exposure, glass=False):
+    """`glass`: a glass roof keeps the weather out too."""
     if s["ground"] <= 0 and s["falling"] <= 0:
         return
     path, middle, reach = area(shot)
-    sky = open_sky(roofs(middle, reach), middle, reach)
+    sky = open_sky(roofs(middle, reach, glass), middle, reach)
     if s["ground"] > 0:
         lie(sky, s["ground"])
     if s["falling"] > 0:
@@ -48,8 +51,32 @@ def area(shot):
     return path, middle, float((path.max(0) - path.min(0))[:2].max()) / 2 + MARGIN
 
 
-def roofs(middle, reach):
-    """The height of the highest solid thing over each cell, in metres. Leaves, wires and glass don't count."""
+KEPT = None     # the roofs worked out so far, while one look is put on: it takes seconds, and the map stays as it is
+
+
+@contextmanager
+def once():
+    global KEPT
+    KEPT = {}
+    try:
+        yield
+    finally:
+        KEPT = None
+
+
+def roofs(middle, reach, glass=False):
+    """`seen_from_above`, worked out once per look."""
+    key = (*(round(float(v), 3) for v in middle), round(float(reach), 3), glass)
+    if KEPT is None:
+        return seen_from_above(middle, reach, glass)
+    if key not in KEPT:
+        KEPT[key] = seen_from_above(middle, reach, glass)
+    return KEPT[key]
+
+
+def seen_from_above(middle, reach, glass=False):
+    """The height of the highest solid thing over each cell, in metres. Leaves and wires don't count, and glass only when asked for."""
+    through = NO_ROOF if glass else THROUGH
     backdrop = part_of_map(BACKDROP)
     far = {o.name for o in backdrop.all_objects} if backdrop else set()
     low, high = middle[:2] - reach, middle[:2] + reach
@@ -68,7 +95,7 @@ def roofs(middle, reach):
         mesh.loop_triangles.foreach_get("vertices", tri)
         slot = np.empty(len(mesh.loop_triangles), np.int32)
         mesh.loop_triangles.foreach_get("material_index", slot)
-        solid = np.array([not (m.material and THROUGH.search(m.material.name.lower())) for m in o.material_slots] or [True])
+        solid = np.array([not (m.material and through.search(m.material.name.lower())) for m in o.material_slots] or [True])
         tri = tri.reshape(-1, 3)[solid[np.clip(slot, 0, len(solid) - 1)]]
         w = np.array(o.matrix_world)
         p = (co.reshape(-1, 3) @ w[:3, :3].T + w[:3, 3])[tri]

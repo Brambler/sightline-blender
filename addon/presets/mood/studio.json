@@ -3,6 +3,9 @@
   "about": "Soft, even light and a plain sky. Shows shapes well, and renders quickly.",
   "order": 9,
   "settings": {
+    "finish": {
+      "indoors": 3.5
+    },
     "light": {
       "sun": "custom",
       "direction": 45,

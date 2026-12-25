@@ -5,20 +5,26 @@ import sys
 from pathlib import Path
 
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
 ADDON = Path(__file__).resolve().parents[1] / "addon"
 sys.path.insert(0, str(ADDON / "worker"))
-from sightline_blender import look, render, stars, sun
+from sightline_blender import lifelike, look, render, rooms, snow, stars, sun
 from sightline_blender.look import curves
 from sightline_blender.settings import Schema
 
 # Everything new is off unless a mood asks for it: looks saved before must come out as they were.
+lifelike.TEXTURES = ADDON / "textures"
 schema = Schema(ADDON / "settings.json")
 plain = schema.defaults()
 assert (plain["world"]["puddles"], plain["world"]["weathering_shade"], plain["air"]["clean"], plain["players"]["gun_sun"],
         plain["light"]["sun_side"], plain["light"]["sun_turn"]) == (0.0, False, False, 1.0, "any", 0.0)
 assert (plain["effects"]["fire_cover"], plain["effects"]["fire_colour"], plain["effects"]["glow_fade"]) == (0.0, [1.0, 1.0, 1.0], 0.0)
+assert plain["world"]["dry_inside"] is False and plain["finish"]["indoors"] == 0.0 and plain["light"]["any_light"] is False
+for mood in (ADDON / "presets/mood").glob("*.json"):       # every mood that wets anything stops at the roof
+    s = json.loads(mood.read_text("utf-8"))["settings"]
+    assert not (s.get("world", {}).get("wet") or s.get("storm") or s.get("snow")) or s["world"]["dry_inside"] is True, mood.name
 assert json.loads((ADDON / "presets/mood/as-played.json").read_text("utf-8"))["settings"] == {}
 assert set(look.SKIES) <= set(look.DAY)
 
@@ -161,6 +167,10 @@ assert 30 <= off_view(sun.best(s, 14, way, "ahead")) <= 60 and 75 <= off_view(su
 assert not any(c.exclude for c in bpy.context.view_layer.layer_collection.children), "the gun stayed out of the scene"
 s = yard([((0, 60, 30), (300, 1, 60)), ((-60, 0, 30), (1, 300, 60)), ((60, 0, 30), (1, 300, 60))])
 assert off_view(sun.best(s, 14, way, "ahead")) > 120, "a dark yard"
+# A room with one narrow door behind the camera: the sun finds it when asked to, and stands where it always did when not.
+s = yard([((0, 10, 2), (22, 1, 5)), ((-10, 0, 2), (1, 22, 5)), ((10, 0, 2), (1, 22, 5)), ((-6, -10, 2), (10, 1, 5)), ((6, -10, 2), (10, 1, 5)),
+          ((0, 0, 4.6), (24, 24, 0.5))])
+assert off_view(sun.best(s, 14, way, "ahead")) < 90 and off_view(sun.best(s, 14, way, "ahead", True)) > 150, "a room"
 
 # A share of the sun for the gun, the whole of it for everything else.
 s = empty()
@@ -193,6 +203,132 @@ for puddles, bumps in ((0.0, 0), (1.0, 1)):
     look.wet_ground([m], 1.0, puddles)
     b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     assert len(b.inputs["Normal"].links) == bumps, puddles
+
+
+# Weather stays outside when asked to: a floor half under concrete and half under glass. Glass only keeps it out then, as before for older looks.
+def floor(dry, weathered=False):
+    s = empty()
+    held = bpy.data.collections.new("Map")
+    s.collection.children.link(held)
+    s.camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    s.collection.objects.link(s.camera)
+    s.camera.location = (0, 0, 40)
+    for name, x, z in (("asphalt", 0, 0), ("concrete_roof", -20, 4), ("glass_roof", 20, 4)):
+        bpy.ops.mesh.primitive_plane_add(size=80 if z == 0 else 16, location=(x, 0, z))
+        o = bpy.context.object
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+        held.objects.link(o)
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        o.data.materials.append(m)
+    middle, reach = np.array((0.0, 0.0, 1.0)), 40.0
+    low, glazed = (snow.roofs(middle, reach, g) for g in (False, True))
+    at = lambda z, x: float(z[len(z) // 2, int((x + reach) / (2 * reach) * len(z))])
+    assert [round(at(low, x)) for x in (-20, 0, 20)] == [4, 0, 0] and [round(at(glazed, x)) for x in (-20, 0, 20)] == [4, 0, 4]
+    sky = snow.open_sky(glazed, middle, reach) if dry else None
+    asphalt = bpy.data.materials["asphalt"]
+    if weathered:
+        t = lifelike.ground_group({"wear": {"on": 1}, "wet": {"on": True, "amount": 1.0, "seed": 0.0, "sky": sky}})
+        worn = asphalt.node_tree.nodes.new("ShaderNodeGroup")
+        worn.node_tree = t
+        worn.inputs["Color"].default_value, worn.inputs["Roughness"].default_value = (0.8, 0.8, 0.8, 1), 0.5
+        shown = worn.outputs["Roughness"]
+    else:
+        look.wet_ground([asphalt], 1.0, 1.0, sky)
+        shown = next(n for n in asphalt.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Roughness"].links[0].from_socket
+    light = asphalt.node_tree.nodes.new("ShaderNodeEmission")
+    asphalt.node_tree.links.new(shown, light.inputs[0])
+    asphalt.node_tree.links.new(light.outputs[0], asphalt.node_tree.nodes["Material Output"].inputs["Surface"])
+    for name in ("concrete_roof", "glass_roof"):
+        next(o for o in held.objects if o.material_slots[0].name == name).visible_camera = False
+    s.camera.data.type, s.camera.data.ortho_scale = "ORTHO", 80
+    r = s.render
+    r.resolution_x, r.resolution_y = 80, 80
+    s.cycles.samples, s.cycles.use_denoising, s.view_settings.view_transform = 4, False, "Raw"
+    r.image_settings.file_format, r.filepath = "OPEN_EXR", str(Path(bpy.app.tempdir) / "floor.exr")
+    bpy.ops.render.render(write_still=True)
+    bpy.data.images.remove(p) if (p := bpy.data.images.get("floor.exr")) else None
+    picture = np.array(bpy.data.images.load(r.filepath).pixels[:]).reshape(80, 80, 4)[..., 0]
+    return [float(picture[35:46, x - 5:x + 6].mean()) for x in (20, 40, 60)]        # under concrete, in the open, under glass
+
+
+for weathered in (False, True):
+    before, after = floor(False, weathered), floor(True, weathered)
+    print("roughness, weathered" if weathered else "roughness", [round(v, 2) for v in before], [round(v, 2) for v in after])
+    assert after[1] == before[1] and min(after[0], after[2]) > max(before[0], before[2]) + 0.1
+
+
+# The picture opens up under a roof and nowhere else, gently on the way in, and stays exactly as it was outdoors.
+def walk(roof, most=3.0, wall=None):
+    s = empty()
+    held = bpy.data.collections.new("Map")
+    s.collection.children.link(held)
+    bpy.ops.mesh.primitive_plane_add(size=200)
+    ground = bpy.context.object
+    bpy.ops.mesh.primitive_plane_add(size=60, location=(35, 0, 4))
+    for o in (ground, bpy.context.object):
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+        if o == ground or roof:
+            held.objects.link(o)
+    s.camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    s.collection.objects.link(s.camera)
+    s.camera.rotation_euler = (math.radians(50), 0, math.radians(-90))        # along +X, at the ground
+    if wall is not None:        # the camera touches it at the start, and it has a small roof
+        for size, at in (((0.01, 9, 9), (wall, 0, 2)), ((1.6, 9, 0.01), (wall, 0, 6.6))):
+            box("wall", at, size, held)
+    s.camera.data.angle = math.radians(40)
+    for frame, x in ((1, -20), (121, 40)):
+        s.camera.location = (x, 0, 2)
+        s.camera.keyframe_insert("location", frame=frame)
+    s.frame_set(1)
+    from types import SimpleNamespace
+    shot = SimpleNamespace(frames=121, fps=30, camera=np.array([[(-20 + i / 2) / 0.0254, 0, 2 / 0.0254] for i in range(121)]))
+    before = s.camera.matrix_world.copy()
+    haze = bpy.data.node_groups.new("Source map fog", "ShaderNodeTree")
+    haze.nodes.new("ShaderNodeEmission").inputs["Strength"].default_value = 0.5
+    look.finish(s, shot, dict(plain["finish"], indoors=most, exposure=0.25))
+    assert s.frame_current == 1 and s.camera.matrix_world == before
+    e = [n for n in s.compositing_node_group.nodes if n.type == "EXPOSURE"]
+    out = []
+    for f in (1, 30, 45, 121):
+        s.frame_set(f)
+        out.append(round(e[0].inputs[1].default_value, 3))
+    # The map's own haze goes down by as much as the picture goes up, and is left alone otherwise.
+    share = [n for n in haze.nodes if n.type == "VALUE"]
+    assert len(share) == (roof and most > 0) and all(abs(n.outputs[0].default_value - 2 ** -(out[-1] - 0.25)) < 1e-3 for n in share)
+    return out
+
+
+s = walk(False, wall=-19.99)[0]
+assert s == 0.25, ("a wall at the lens is no room", s)
+print("exposure on the way in", walk(True), "without a roof", walk(False), "not asked for", walk(True, 0.0))
+inside = walk(True)
+assert inside[0] == 0.25 and inside[3] == 3.25 and inside[0] <= inside[1] <= inside[2] <= inside[3]
+assert walk(False) == walk(True, 0.0) == [0.25] * 4
+s = empty()
+data = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
+data.data.energy, data.rotation_euler = 4.5, Vector((1, 0, 1)).to_track_quat("Z", "Y").to_euler()
+s.collection.objects.link(data)
+assert (rooms.sunlight(s) - Vector((1, 0, 1)).normalized()).length < 1e-5, "a sun only just made"
+for hazy in (False, True):     # low sun reaching in under a roof's edge, also through the haze that stands around everything as a box
+    s = empty()
+    for size, x, z in ((200, 0, 0), (60, 35, 4)):
+        bpy.ops.mesh.primitive_plane_add(size=size, location=(x, 0, z))
+    if hazy:
+        bpy.ops.mesh.primitive_cube_add(size=300)
+        bpy.context.object.name = "Haze"
+    s.camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    s.collection.objects.link(s.camera)
+    s.camera.location, s.camera.rotation_euler, s.camera.data.angle = (6, 0, 2), (math.radians(50), 0, math.radians(-90)), math.radians(20)
+    bpy.context.view_layer.update()
+    low = np.full((200, 200), 4.0)
+    share = rooms.under_roof(s, low, (0, 0), 100, Vector((-1, 0, 0.5)).normalized())
+    assert share[0] == 1 and share[1] > 0.5, ("sun under a roof", hazy, share)
+eased = rooms.stops([(v, 0) for v in (0, 0, 0, 1, 1, 1, 0.5, 0.5)], 0.5, 3)
+assert max(abs(v - 1.5) for v in rooms.stops([(1, rooms.SUNNY / 2)] * 4, 0.5, 3)) < 1e-9 and rooms.stops([(1, 0.3)] * 4, 0.5, 3) == [0] * 4        # the sun is in the room
+assert max(abs(a - b) for a, b in zip(eased, eased[1:])) < 2.1 and 0 <= min(eased) and max(eased) <= 3
 
 
 # A flame in front of something as bright as ground in the sun: added to it, it is white; solid, it is orange. The bloom hides nothing.

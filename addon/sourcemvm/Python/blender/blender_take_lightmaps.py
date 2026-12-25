@@ -1,5 +1,6 @@
 """Transfer the installed map's baked irradiance using its authored triangle UVs."""
 
+from itertools import permutations
 from pathlib import Path
 import struct
 
@@ -63,8 +64,11 @@ class LightmapLayout:
         self.keys = hashes[by_key]
         self.corners = np.take_along_axis(corners, order[:, :, None], axis=1)[by_key].astype(np.float32)
         self.uvs = np.take_along_axis(uvs, order[:, :, None], axis=1)[by_key]
+        self.by_place = None
 
-    def match(self, corners, imported_uvs=None):
+    def match(self, corners, imported_uvs=()):
+        """Rows and atlas coordinates of these triangles. imported_uvs: the mesh's own UV layers, one of which may be
+        the atlas's. Which one depends on the material: the second, or the third where it blends two textures."""
         keys, order = triangle_keys(corners)
         first = np.searchsorted(self.keys, keys, side='left')
         end = np.searchsorted(self.keys, keys, side='right')
@@ -83,18 +87,53 @@ class LightmapLayout:
             sorted_face = corners[face, order[face]]
             positions_match = np.max(np.abs(self.corners[possible] - sorted_face), axis=(1, 2)) < 0.0005
             possible = possible[positions_match]
-            if len(possible) > 1 and imported_uvs is not None:
-                hint = imported_uvs[face, order[face]]
+            for layer in imported_uvs if len(possible) > 1 else ():
+                hint = layer[face, order[face]]
                 uv_match = np.max(np.abs(self.uvs[possible] - hint), axis=(1, 2)) < 0.00001
                 if uv_match.any():
                     possible = possible[uv_match]
+                    break
             if len(possible) and np.all(self.uvs[possible] == self.uvs[possible[0]]):
                 ambiguous_faces.append(face)
                 ambiguous_rows.append(possible[0])
         matches = np.concatenate((matches, np.asarray(ambiguous_faces, dtype=np.intp)))
         matched_rows = np.concatenate((matched_rows, np.asarray(ambiguous_rows, dtype=np.intp)))
         values = np.take_along_axis(self.uvs[matched_rows], np.argsort(order[matches], axis=1)[:, :, None], axis=1)
+        if len(matches):
+            left = np.setdiff1d(np.arange(len(corners)), matches)
+            found, more = self.match_by_place(corners[left], [layer[left] for layer in imported_uvs])
+            matches, values = np.concatenate((matches, left[found])), np.concatenate((values, more))
         return matches, values
+
+    def match_by_place(self, corners, imported_uvs):
+        """For the few that the keys miss: a corner on the edge between two steps of their grid is rounded one way here and
+        the other way in the layout, so equal triangles get different keys."""
+        if self.by_place is None:
+            middles = self.corners.mean(axis=1)
+            by_place = np.argsort(middles[:, 0], kind='stable')
+            self.by_place = by_place, middles[by_place]
+        rows, middles = self.by_place
+        wanted = corners.mean(axis=1)
+        first = np.searchsorted(middles[:, 0], wanted[:, 0] - 0.0005, side='left')
+        end = np.searchsorted(middles[:, 0], wanted[:, 0] + 0.0005, side='right')
+        matches, values = [], []
+        for face, (a, b) in enumerate(zip(first, end)):
+            possible = rows[a:b][np.max(np.abs(middles[a:b, 1:] - wanted[face, 1:]), axis=1) < 0.0005]
+            if not len(possible):
+                continue
+            uvs = []
+            for turn in permutations(range(3)):
+                same = np.max(np.abs(self.corners[possible][:, turn] - corners[face]), axis=(1, 2)) < 0.0005
+                uvs.extend(self.uvs[possible[same]][:, turn])
+            for layer in imported_uvs if len(uvs) > 1 else ():
+                own = [uv for uv in uvs if np.max(np.abs(uv - layer[face])) < 0.00001]
+                if own:
+                    uvs = own
+                    break
+            if uvs and all(np.array_equal(uv, uvs[0]) for uv in uvs):
+                matches.append(face)
+                values.append(uvs[0])
+        return np.asarray(matches, dtype=np.intp), np.asarray(values, dtype=self.uvs.dtype).reshape((-1, 3, 2))
 
 
 def lightmap_material_group(image):
@@ -882,11 +921,11 @@ def add_baked_irradiance(scene, layout_file, image_file, objects=None, frame=Non
         world = points.reshape((-1, 3)) @ matrix[:3, :3].T + matrix[:3, 3]
         indices = np.empty(len(mesh.loops), dtype=np.int32)
         mesh.loops.foreach_get('vertex_index', indices)
-        imported_layer = mesh.uv_layers.get("UVMap.001")
-        imported_uvs = None
-        if imported_layer:
-            imported_uvs = np.empty((len(sizes), 3, 2), dtype=np.float32)
-            imported_layer.uv.foreach_get("vector", imported_uvs.ravel())
+        imported_uvs = []
+        for layer in mesh.uv_layers[1:]:
+            values = np.empty((len(sizes), 3, 2), dtype=np.float32)
+            layer.uv.foreach_get("vector", values.ravel())
+            imported_uvs.append(values)
         match, coords = layout.match(world[indices.reshape((-1, 3))], imported_uvs)
         if not len(match):
             continue

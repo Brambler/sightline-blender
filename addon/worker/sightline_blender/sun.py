@@ -20,7 +20,7 @@ SKY = ("blocker", "cloud", "sunglow", "sky_card", "skybox")
 def hit(scene, graph, start, way):
     for _ in range(4):
         found, at, normal, _, thing, _ = scene.ray_cast(graph, start, way)
-        if not found or not any(w in thing.name.lower() for w in SKY):
+        if not found or thing.name != "Haze" and not any(w in thing.name.lower() for w in SKY):
             return (at, normal) if found else None
         start = at + way * 0.01
     return None
@@ -74,11 +74,12 @@ def only_the_map():
             c.exclude = was
 
 
-def best(scene, height, toward, side="any"):
+def best(scene, height, toward, side="any", any_light=False):
     """The direction in degrees. `toward(direction, height)` gives the unit vector to the sun.
 
     `side`: "any" is the first way of choosing, which also counts the player's own gun and the flames as part of the view, and stays as it was for
-    looks made with it. "side" and "ahead" count only the map, and want the sun beside the camera's view or in front of it."""
+    looks made with it. "side" and "ahead" count only the map, and want the sun beside the camera's view or in front of it.
+    `any_light`: in a room, where no direction lights much, take the one that lights the most, however little."""
     # Litter and pipes throw no shadow that matters here, and there are thousands to test for every ray.
     small = [o for o in scene.objects if o.type == "MESH" and not o.hide_viewport and max(o.dimensions) < SMALL]
     for o in small:
@@ -87,7 +88,7 @@ def best(scene, height, toward, side="any"):
         if side == "any":
             return choose(scene, height, toward)
         with only_the_map():
-            return place(scene, height, toward, side)
+            return place(scene, height, toward, side, any_light)
     finally:
         for o in small:
             o.hide_viewport = False
@@ -119,7 +120,7 @@ def choose(scene, height, toward):
     return direction
 
 
-def place(scene, height, toward, side):
+def place(scene, height, toward, side, any_light=False):
     points = seen(scene)
     if not points:
         return 60.0
@@ -139,7 +140,11 @@ def place(scene, height, toward, side):
         stand = max(0.0, 1 - abs(math.degrees(math.acos(max(-1.0, min(1.0, ahead)))) - (45 if side == "ahead" else 90)) / 60)
         marks.append((min(share[0], 0.6) / 0.6 + 0.6 * min(share[1], 0.4) / 0.4 + stand, direction, share, stand))
     # In a closed yard the sun asked for may light nothing. Then one that does, wherever it stands, is better than a dark picture.
-    fine = [m for m in marks if m[3] and sum(m[2]) / 2 >= ENOUGH] or marks
+    fine = [m for m in marks if m[3] and sum(m[2]) / 2 >= ENOUGH]
+    if not fine and any_light:
+        most = max(sum(m[2]) for m in marks)
+        fine = [m for m in marks if most and sum(m[2]) >= 0.7 * most]
+    fine = fine or marks
     mark, direction, share, _ = max(fine)
     print("sun:", " ".join(f"{d:.0f}:{m:.2f}:{100 * a:.0f}/{100 * b:.0f}%" for m, d, (a, b), _ in marks))
     print(f"The sun stands at {direction:.0f} degrees and lights {100 * share[0]:.0f}% of the ground and {100 * share[1]:.0f}% of the walls "

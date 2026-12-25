@@ -296,4 +296,29 @@ One frame each, drawn as it is, again as a control, and without the second pass 
 | AK shot, Totality | mean 0.03, max 2 | mean 0.02, max 2 | the same: it has its own sun and no lightning |
 | AK shot, As played | mean 0.02, max 2 | mean 1.5; about 1% darker, most on shaded parts of the gun (59 to 51) | nothing to see side by side |
 
-Not checked: a shot indoors under the map's own sun, where bounced light counts for more. If it ever shows there, fix it for new versions only: finished ones must keep their look.
+Indoors it is more. Nuke's hall, As in CS2, is 5% brighter with the second pass in draft quality and 7% in Good (94.1 to 100.6 of 255 on average, max 55), evenly over the picture: the bounces that come back light a room that already has its stored light. Two draws of either differ by 0.02. So a preview, or a version with a change.py, is that much brighter indoors than what Sightline's button finishes, in looks that use the map's stored light. Putting it right would darken versions already saved when they are drawn again, so it would have to be for new versions only.
+
+## Moods in a room, and in a second place outdoors (25 December)
+
+Two camera paths of two seconds: inside Nuke's hall at A, with skylights, a row of windows and four players; and the statue yard on Cache. One frame per mood on each, draft quality on CUDA.
+
+### What a room showed
+
+- **Daylight moods came out black.** After the rain, Golden hour, Low sun, Fog and Studio left 70% of the picture under 16 of 255. With another sun than the map's, the light CS2 stored in the map is off, and what comes in through a few windows is a tenth of what is outside. A real camera opens up, so ours does: `finish.indoors` (stops, off by default) adds exposure where most of what the camera sees is under a roof (`rooms.py`). It is keyed over the shot, eased over about half a second, and nothing outdoors: up to half the picture under a roof it does nothing. Where the sun lies in the room it opens less, none at an eighth of the picture in the sun: Low sun and Clearing storm (10% in the sun) burn the wall and the player in front of it white beyond about 1 stop, Golden hour (3%) is still dark at 1.6. The rays that look for the sun must pass the haze, which stands around the map as a box; before they did, the room always counted as out of the sun.
+- **Opened up, the far wall turned blue.** The map's own distance haze shines by itself, as bright as its sky. It goes down by as much as the picture goes up (`rooms.dim_haze`).
+- **The sun stood where nothing got in.** With no direction that lights a tenth of the view, `sun.place` fell back on the prettiest angle and lit 0%. `light.any_light` takes the direction that lights the most instead. In the hall Low sun went from 0% to 17% of the walls.
+- **Wet floors and puddles indoors**, and with skylights **snow on the floor, flakes and rain in the hall**: Wet ground never looked for a roof, and rain and snow counted glass as no roof at all. `world.dry_inside` ends both. Lifelike's own wet asphalt follows it too.
+- **Fine as they were:** Night, As in CS2, Lifelike. Lifelike's dirt isn't too much close up; its streaks run down painted walls indoors too, which is a matter of taste.
+
+All four settings are off by default, so a version made before draws as it did; As in CS2 differs by at most 1 of 255 between two runs, as two runs always do.
+
+### What it showed that had nothing to do with moods
+
+- **A player standing still lay flat on their back.** Sightline's player models hold 81 clips, and three names twice: `idle_rifle`, `idle_pistol` and `idle_knife`, once under `world/` for the body and once under `viewmodel/` for the hands in first person. `clips.py` kept the last, which is the hands'. It now prefers `world/`. Only shots on a camera path or over a shoulder were affected, not recorded player views; a finished import keeps its players, so such a shot needs importing again. `clips_test.py` checks it.
+- **A moved import cache lost its pictures.** The prepared map is a scene that names its textures by full path, so in a copied or moved cache folder they pointed at the old one, and the import stopped at the very end with "missing file textures". `blender_take.images_beside` points them at the files next to it. `moved_cache_test.py` checks it.
+- **Black patches on walls that use the map's stored light** (As played, As in CS2, Film, Lifelike): a row of dark wedges on Cache's concrete fence. Where two triangles share their corners (the front and the back of a wall), the importer tells their light charts apart by the mesh's own UV layer, but it only looked at the second one. Where a material blends two textures the chart is in the third, so nothing matched and the triangle got no stored light. `LightmapLayout.match` now tries every layer but the first. That mended two thirds of them; the other wedges were a second fault: triangles are looked up by corners rounded to 1 cm, and a corner at -76.83499 m is rounded one way in the map and the other way in its light data. `match_by_place` looks for what the keys missed (373 triangles on this map, one second). In new imports only. `stored_light_test.py` checks it.
+
+### Left as it is
+
+- At Night, Dusk and in the snow the hall's own windows shine white, as if it were day outside: the map's glass lights itself.
+- In a room that is opened up, a muzzle flash keeps its shape and colour (one recorded view, Golden hour, 3.5 stops). At draft quality the darkest parts, here the player's own gun and door, get black blotches from the denoiser, most in a cellar lit by a few lamps; at Good (48 samples) they are gone. Smoke and grenades indoors haven't been looked at: there is no recording of any.

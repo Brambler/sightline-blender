@@ -5,9 +5,11 @@
   "settings": {
     "world": {
       "wet": 1.0,
+      "dry_inside": true,
       "puddles": 1.0
     },
     "light": {
+      "any_light": true,
       "sun": "shot",
       "height": 12,
       "sky": "breaking",
@@ -26,6 +28,7 @@
       "clean": true
     },
     "finish": {
+      "indoors": 3.5,
       "exposure": 0.6
     },
     "effects": {

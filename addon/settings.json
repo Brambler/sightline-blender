@@ -79,6 +79,14 @@
           "help": "Wide, flat puddles that mirror the sky, on top of Wet ground. 0 leaves the small ones it has by itself."
         },
         {
+          "id": "dry_inside",
+          "kind": "mood",
+          "label": "Keep the weather outside",
+          "type": "bool",
+          "default": false,
+          "help": "Floors under a roof stay dry, and a glass roof keeps rain and snow out too. Off, Wet ground wets every floor, indoors as well."
+        },
+        {
           "id": "weathering",
           "label": "Weathering",
           "type": "number",
@@ -153,6 +161,14 @@
             ]
           ],
           "help": "Which place suits the shot best. From the side shows shapes; ahead gives a glowing sky and long shadows towards the camera. Only with Where it suits this shot."
+        },
+        {
+          "id": "any_light",
+          "kind": "mood",
+          "label": "Find a way in",
+          "type": "bool",
+          "default": false,
+          "help": "In a room, where no direction lights much of what the camera sees, the sun takes the one that lights the most. Off, it may stand where nothing gets in. Not with Any side."
         },
         {
           "id": "direction",
@@ -717,6 +733,17 @@
           "max": 5.0,
           "unit": "stops",
           "help": "Brighter or darker."
+        },
+        {
+          "id": "indoors",
+          "kind": "mood",
+          "label": "Brighter indoors",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 6.0,
+          "unit": "stops",
+          "help": "Opens up the picture where most of what the camera sees is under a roof, as a phone does, and closes again outside. Daylight looks need 3 or 4, or rooms come out black. Outdoors it changes nothing."
         },
         {
           "id": "contrast",

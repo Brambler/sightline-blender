@@ -53,7 +53,10 @@ class Model:
         self.index = {}
         for i, n in enumerate(nodes):
             self.index.setdefault(n.get("name", ""), i)
-        self.clips = {a.get("name", "").rsplit("/", 1)[-1]: a for a in self.doc.get("animations", ())}
+        # Three names are there twice: standing still with a rifle, pistol or knife, once for the body in the world and once for the
+        # hands in first person. The second lays a body flat on its back.
+        clips = sorted(self.doc.get("animations", ()), key=lambda a: "/world/" in a.get("name", ""))
+        self.clips = {a.get("name", "").rsplit("/", 1)[-1]: a for a in clips}
         self.cache = {}
 
     def accessor(self, i):

@@ -10,5 +10,7 @@ Changed by Sightline:
 - `blender_take_sketch.py` is new, and `blender_take_layers.py` uses it. Each paint-blended material used to get its own copy of about 340 nodes (190,000 on one map, over half of the scene file). The formulas are now written down first, and materials with the same pattern share one group and pass their own numbers in. The results are identical.
 - `blender_take_parallax.py` is new: three-layer glass (`csgo_simple_3layer_parallax.vfx`) shows all its layers instead of only the inner one, which made windows glow white.
 - `blender_take_rays.py` is new, and `blender_take_lightmaps.py` uses it. Decals and props take their light from the surface beside them, found with short rays. Blender's own test tries every object of the map for each ray; this one keeps the objects' boxes and asks only the few nearby. On a map of 8,600 objects the step went from over 26 minutes to under one.
+- `LightmapLayout` in `blender_take_lightmaps.py` finds the stored light of more triangles: it looks for the light's UV layer beyond the second one, and by position where rounding gave two equal triangles different keys. They were black before.
+- `images_beside` in `blender_take.py` finds a saved map's pictures next to it when its folder was moved or copied.
 
 `MapDataTool.exe` (baked light and grass) is in `../tools`. Without it the import goes on with less.
