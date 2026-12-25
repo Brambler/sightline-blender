@@ -1,13 +1,13 @@
 """The worker's command line. Runs inside Blender:
 
-    blender --background --factory-startup --python run.py -- <command> <render folder> [options]
+    blender --background --factory-startup --disable-autoexec --python run.py -- <command> <render folder> [options]
 
 Commands
     make     a new version from a preset, rendered (what Sightline's button runs)
     new      a new version's folder, not rendered: edit its settings.json and change.py, then render
     render   render a version (only the frames it still lacks)
     preview  a few quick frames of a version
-    save-look  a version's look as a mood for other shots: --name "Red dawn"
+    save-look  a version's look as a mood for other shots, into an empty folder: --name "Red dawn" --id my-red-dawn --into <folder>
     check    compare every file of the render with its record
     pack     a version as a job for another machine: --job is the new folder (docs/job-folder.md)
     job      render a job's folder (the machine at the other end; <render folder> is the job)
@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import traceback
@@ -30,6 +31,60 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
+
+
+def keep_together():
+    """What this Blender starts, such as a map's converter, ends with it: Windows closes the job they are all in.
+
+    Each is put into it by hand. The Microsoft Store's Blender could be in a job itself, but what it starts would not be."""
+    if os.name != "nt":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    class Limits(ctypes.Structure):       # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("times", ctypes.c_int64 * 2), ("flags", wintypes.DWORD), ("sizes", ctypes.c_size_t * 2), ("processes", wintypes.DWORD),
+                    ("affinity", ctypes.c_size_t), ("classes", wintypes.DWORD * 2), ("io", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.SetInformationJobObject.argtypes = wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD
+    kernel.AssignProcessToJobObject.argtypes = wintypes.HANDLE, wintypes.HANDLE
+    limits, extended, kill_on_close = Limits(), 9, 0x2000
+    limits.flags = kill_on_close
+    job = kernel.CreateJobObjectW(None, None)     # never closed here: it goes with this process
+    if not (job and kernel.SetInformationJobObject(job, extended, ctypes.byref(limits), ctypes.sizeof(limits))):
+        raise ctypes.WinError(ctypes.get_last_error())
+    start = subprocess.Popen.__init__
+
+    def started(self, *args, **more):
+        start(self, *args, **more)
+        kernel.AssignProcessToJobObject(job, int(self._handle))      # fails only for one that has ended already
+
+    subprocess.Popen.__init__ = started
+
+
+def with_its_program():
+    """End this Blender at once when the program that started it is gone, even in the middle of a frame."""
+    program = os.environ.pop("SIGHTLINE_BLENDER_PROGRAM", "")
+    if os.name != "nt" or not program.isdecimal():
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes, kernel.OpenProcess.restype = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD), wintypes.HANDLE
+    kernel.RegisterWaitForSingleObject.argtypes = (ctypes.POINTER(wintypes.HANDLE), wintypes.HANDLE, ctypes.c_void_p,
+                                                   ctypes.c_void_p, wintypes.ULONG, wintypes.ULONG)
+    synchronize, forever, once = 0x00100000, 0xFFFFFFFF, 0x8
+    its = kernel.OpenProcess(synchronize, False, int(program))
+    if not its:
+        os._exit(1)
+    # Windows calls TerminateProcess(this process, 0) itself, so it doesn't wait for Python, which a render can hold for minutes.
+    end = ctypes.cast(kernel.TerminateProcess, ctypes.c_void_p)
+    this_process = ctypes.c_void_p(-1)
+    if not kernel.RegisterWaitForSingleObject(ctypes.byref(wintypes.HANDLE()), its, end, this_process, forever, once):
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def frame_list(text, last):
@@ -68,7 +123,8 @@ def arguments(argv):
     p.add_argument("--preview", action="store_true", help="with make: only a preview")
     p.add_argument("--job", type=Path, help="with pack and collect: the job's folder; with make: a new folder to pack the version "
                                              "into, not drawn here; with render: take that job's frames in first")
-    p.add_argument("--to", type=Path, help="with save-look: another folder of presets than Sightline's own")
+    p.add_argument("--id", help="with save-look: what its file is called")
+    p.add_argument("--into", type=Path, help="with save-look: the empty folder it is written to")
     p.add_argument("--no-video", action="store_true")
     return p.parse_args(argv)
 
@@ -126,7 +182,8 @@ def main(argv):
             old = read_json(progress)
         except Stop:
             old = {}
-        if old.get("status") == "working" and old.get("pid") != os.getpid() and running(old.get("pid", 0)):
+        mine = old.get("run") and old["run"] == os.environ.get("SIGHTLINE_ADDON_RUN")    # by the program that started this one
+        if old.get("status") == "working" and not mine and old.get("pid") != os.getpid() and running(old.get("pid", 0)):
             print("Another job is working in this folder.", flush=True)
             return 5
     for left in root.glob(".work-*"):    # a job that was stopped halfway
@@ -135,7 +192,7 @@ def main(argv):
     try:
         if args.command == "job":    # a job's own folder: no versions, no shot
             from sightline_blender import parcel
-            enough(root, read_json(HERE.parent / "addon.json")["needs"]["render_gb"], 2)
+            enough(root, read_json(HERE.parent / "worker.json")["needs"]["render_gb"], 2)
             records = parcel.run(root, frame_list(args.frames, 10**7) if args.frames else None, job)
             job.finish("done", f"Rendered {len(records)} frames.", peak_memory_gb=peak_memory())
             return 0
@@ -158,6 +215,10 @@ def main(argv):
                                  args.copy_scene)
             job.tell(version=version.name)
             made = version if args.command == "make" else None
+            if args.command == "new" and args.copy_scene:
+                job.finish("done", f"{version.name} is a copy to change by hand. Save it in Blender, then go on with it here.",
+                           version=version.name)
+                return 0
             if args.command == "new":
                 job.finish("done", f"Made {version.name}. Edit its settings.json and change.py, then: preview "
                                    f"{version.name[:3]}", version=version.name)
@@ -166,11 +227,10 @@ def main(argv):
             version = folder.version(args.version)
             job.tell(version=version.name)
         if args.command == "save-look":
-            if not args.name:
-                raise Stop('Give the look a name: --name "Red dawn".')
-            home = args.to or local.get("presets") or own_looks() or HERE.parent / "presets"
-            look, told = folder.save_look(version, args.name, home, local, job)
-            job.finish("done", " ".join([f"Saved. It is in the list of moods now: {args.name} (--preset {look}).", *told]))
+            if not (args.name and args.id and args.into and args.into.is_dir() and not any(args.into.iterdir())):
+                raise Stop("Saving a look takes --name, --id and --into with an empty folder.")
+            told = folder.save_look(version, args.name, args.id, args.into, local, job)
+            job.finish("done", " ".join([f"Saved the look {args.name}.", *told]), version=version.name)
             return 0
         if args.command == "measure":
             if args.change is None or not args.change.is_file():
@@ -196,14 +256,14 @@ def main(argv):
         quick = args.command == "preview" or args.preview
         receipt = folder.make(version, local, job, preview=quick, frames=frames, make_video=not args.no_video)
         if quick:
-            message = f"Preview ready: versions/{version.name}/{receipt['sheet']}. " \
-                      f"The whole shot would take about {spoken(receipt['seconds_for_all'])}."
+            message = f"Preview ready: versions/{version.name}/{receipt['picture']}. " \
+                      f"The whole shot would take about {spoken(receipt['details']['seconds_for_all'])}."
         elif receipt["status"] == "done":
             message = f"Rendered {version.name}: {receipt['frames']['done']} frames, " \
-                      f"versions/{version.name}/{receipt.get('video', {}).get('file', 'frames')}"
+                      f"versions/{version.name}/{receipt.get('clip', 'frames')}"
         else:
             f = receipt["frames"]
-            message = f"{f['done']} of {f['wanted']} frames of {version.name} are done"
+            message = f"{f['done']} of {f['of']} frames of {version.name} are done"
         if read_json(root / "base" / "info.json").get("unpaired"):
             message += (". The shots couldn't be matched to the demo's bullets for certain, so bullet marks are where "
                         "the player aimed")
@@ -211,7 +271,7 @@ def main(argv):
         return 0
     except Cancelled:
         unmake(made)
-        job.finish("cancelled", "Cancelled. Finished frames are kept, and Resume goes on from there.")
+        job.finish("cancelled", "Cancelled. Finished frames are kept.")
         return 3
     except (Stop, ValueError) as error:
         traceback.print_exc()
@@ -240,7 +300,7 @@ def tidy(log):
 
 def unmake(version):
     """A version that never got as far as a scene leaves nothing behind."""
-    if version and sorted(p.name for p in version.iterdir()) == ["settings.json", "version.json"]:
+    if version and {p.name for p in version.iterdir()} <= {"receipt.json", "settings.json", "version.json", "sky.blend"}:
         shutil.rmtree(version, ignore_errors=True)
 
 
@@ -253,6 +313,8 @@ def finish_check(job, found):
 
 
 if __name__ == "__main__":
+    with_its_program()
+    keep_together()
     asked = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     code = main(asked)
     sys.stdout.flush()

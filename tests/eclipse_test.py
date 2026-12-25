@@ -76,5 +76,5 @@ assert np.abs(floor / (0.04, 0.23, 0.42) - 1).max() < 0.1, ("the floor has the c
 schema = Schema(ADDON / "settings.json")
 presets = load_presets(schema, ADDON / "presets")
 look = presets["totality"]
-assert presets[look["with"]["camera"]]["kind"] == "camera" and "own_sky" not in look, "it comes with its style and without a scene file"
+assert presets[look["with"]["camera"]]["kind"] == "camera" and not look["sky"], "it comes with its style and without a scene file"
 print("eclipse: all passed")

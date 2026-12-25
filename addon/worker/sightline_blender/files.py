@@ -112,6 +112,22 @@ def enough(folder, memory_gb, disk_gb):
         raise Stop(f"This needs about {disk_gb} GB of free disk space, and {disk / 1e9:.1f} GB is free.")
 
 
+RESERVE_GB, FLOOR_GB = 2, 1       # free disk space to start a map's import with, beside what it needs; and while it runs
+
+
+def room(needs):
+    """Stops before a map's import that the disks have no room for. `needs` is [(folder, GB it will write there)]."""
+    drives = {}
+    for folder, gb in needs:
+        name = Path(folder).resolve().anchor
+        drives[name] = drives.get(name, 0) + gb
+    for name, gb in drives.items():
+        free = shutil.disk_usage(name).free / 1e9
+        if free < gb + RESERVE_GB:
+            raise Stop(f"The first render of a map needs about {gb + RESERVE_GB} GB of free space on {name.rstrip(chr(92))}, and {free:.1f} GB is free. "
+                       "Free some space and try again. Later renders of the same map need less.")
+
+
 def open_scene(blend):
     """Open a saved scene. What is open is dropped first: a big map takes gigabytes, and Blender would hold both."""
     import bpy
@@ -136,9 +152,12 @@ class Job:
         self.folder = folder
         self.file = folder / "progress.json"
         self.cancel_file = folder / "cancel"
-        self.cancel_file.unlink(missing_ok=True)
-        self.state = {"format": "sightline-blender-progress", "version": 1, "pid": os.getpid(),
-                      "status": "working", "step": "start", "message": "Starting Blender", "started": time.time()}
+        self.run = os.environ.get("SIGHTLINE_ADDON_RUN")    # Sightline's name for this run, if it started it
+        if not self.run:        # else the program that started this one cleared it, and a new one counts
+            self.cancel_file.unlink(missing_ok=True)
+        self.state = {"format": "sightline-blender-progress", "version": 1, "pid": os.getpid(), "run": self.run,
+                      "status": "working", "step": "Starting", "message": "Starting Blender", "started": time.time()}
+        self.places = [folder]      # whose drives must not fill up
         self.lock = threading.Lock()
         self.tell()
         threading.Thread(target=self.guard, daemon=True).start()
@@ -166,7 +185,7 @@ class Job:
         self.cancel_file.unlink(missing_ok=True)
 
     def guard(self):
-        """Stops this process, and only this one, when the PC is about to run out of memory, or when a
+        """Stops this process, and what it started, when the PC is about to run out of memory or disk space, or when a
         cancel is asked for during a step that can't stop by itself."""
         low = cancel = None
         while self.state["status"] == "working":
@@ -177,6 +196,8 @@ class Job:
             why = None
             if low and now - low > LOW_SECONDS:
                 why = "failed", "Stopped: this PC was almost out of memory. Close other programs and try again."
+            elif full := next((p for p in self.places if shutil.disk_usage(p).free < FLOOR_GB * 1e9), None):
+                why = "failed", f"Stopped: {Path(full).resolve().anchor.rstrip(chr(92))} is almost full. Free some space and try again."
             elif cancel and now - cancel > 5:
                 why = "cancelled", "Cancelled."
             if why:

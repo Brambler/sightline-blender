@@ -26,7 +26,6 @@ tools\run.cmd preview NNN --frames 60,81     the frames you pick, with commas an
 tools\run.cmd preview NNN --frames 40-70     a short moving clip: versions/NNN-.../preview/clip.mp4
 tools\run.cmd measure NNN --change find.py   run a script on the scene, rendering nothing: to print where walls are
 tools\run.cmd render NNN                     every frame and clip.mp4; goes on where it stopped
-tools\run.cmd save-look NNN --name "Red dawn"   puts the look in the list of moods, for other shots too
 tools\run.cmd check                          whether the shot, the base and finished frames are as they were made
 ```
 
@@ -38,7 +37,7 @@ A preview is drawn at half the version's own size with at most 16 samples, so a 
 
 Change `settings.json` or `change.py` and preview again as often as you like. Previews don't count, but once `render` has drawn a frame the version is fixed: to change it more, make a new one from it.
 
-A saved look keeps the version's settings, its sky and its sun. The sun and sky keep their place beside the way the camera looks. Its camera style comes along: `--preset my-red-dawn` sets both, and a camera style named beside it wins. Lamps and objects placed in one spot, and surfaces changed by `change.py`, stay behind: they belong to this shot.
+A look can be kept for other shots, but only in Sightline: "Save this look…" on the version's card. It keeps the version's settings, its sky, its sun and its picture finish. The sun and sky keep their place beside the way the camera looks. Lamps and objects placed in one spot, and surfaces changed by `change.py`, stay behind: they belong to this shot.
 
 A look is three choices that go together freely, one of each kind. {presets}.
 

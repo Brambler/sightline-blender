@@ -1,0 +1,19 @@
+{
+  "format": "sightline-blender-worker",
+  "version": "0.2.0",
+  "shot_versions": [
+    1,
+    2
+  ],
+  "blender": {
+    "min": "5.3",
+    "below": "5.4"
+  },
+  "sourcemvm": "sourcemvm",
+  "needs": {
+    "import_gb": 8,
+    "render_gb": 6,
+    "folder_gb": 2,
+    "cache_gb": 11
+  }
+}

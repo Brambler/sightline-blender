@@ -1,11 +1,57 @@
 {
-  "format": "sightline-blender-addon",
-  "version": "0.1.0",
-  "shot_versions": [1, 2],
-  "blender": {"min": "5.3", "below": "5.4"},
-  "worker": "worker/run.py",
-  "settings": "settings.json",
-  "presets": "presets",
-  "sourcemvm": "sourcemvm",
-  "needs": {"import_gb": 8, "render_gb": 6, "disk_gb": 10}
+  "format": "sightline-addon",
+  "manifest": 1,
+  "id": "blender",
+  "name": "Render in Blender",
+  "publisher": "Brambler",
+  "version": "0.2.0",
+  "about": "Renders your camera paths and follow shots in Blender, with other light, weather, lenses and materials.",
+  "program": "sightline-blender.exe",
+  "uses": {
+    "setup": 1,
+    "renderer": 1
+  },
+  "renderer": {
+    "label": "Blender",
+    "settings": "settings.json",
+    "presets": "presets",
+    "shots": [
+      "path",
+      "follow"
+    ],
+    "paths": [
+      "game",
+      "models",
+      "source2viewer"
+    ],
+    "lacks": [
+      "deaths",
+      "shots",
+      "jumps"
+    ],
+    "guide": "START_HERE.md",
+    "actions": [
+      {
+        "id": "edit",
+        "label": "Edit in Blender",
+        "help": "Opens a copy of this version in Blender. Save it there, then finish the copy here."
+      },
+      {
+        "id": "save-look",
+        "label": "Save this look…",
+        "help": "Keeps its light, sky and picture finish as a mood for other shots.",
+        "makes": {
+          "preset": "mood"
+        }
+      }
+    ]
+  },
+  "needs": [
+    {
+      "id": "blender",
+      "name": "Blender",
+      "min": "5.3",
+      "below": "5.4"
+    }
+  ]
 }

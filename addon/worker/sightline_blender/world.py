@@ -14,10 +14,10 @@ import bpy
 import zstandard
 
 from . import absent, doubles, eyes, families, mapfix, pov, take
-from .files import Stop, file_of, open_scene, sha256, write_json
+from .files import Stop, file_of, open_scene, room, sha256, write_json
 
 ZSTD = b"\x28\xb5\x2f\xfd"
-CACHE_GB = 10      # one map takes 5 to 8
+CACHE_GB = 12      # one map takes 5 to 11
 PATHS = re.compile(r"[A-Za-z]:[\\/]|/(?:home|Users|mnt|tmp)/")
 
 
@@ -50,7 +50,7 @@ def import_shot(render_dir, local, job, base, shot, scratch):
     cache.mkdir(parents=True, exist_ok=True)
     job.step("players", "Working out how the players move")
     count, left_out = take.write_take(render_dir / "shot", Path(local["models"]), scratch / "take")
-    job.step("map", f"Loading {shot['map']}. The first time takes several minutes")
+    job.step("map", f"Loading {shot['map']}. The first time can take half an hour")
     args = ["--take", scratch / "take", "--output", scratch / "scene.blend", "--gameinfo", csgo / "gameinfo.gi",
             "--vrf", local["source2viewer"], "--cache", cache, "--map", vpk, "--engine", "cycles",
             "--max-texture", base["texture_size"]]
@@ -105,12 +105,20 @@ def imported(render_dir, local, job, base, shot, scratch):
     return facts
 
 
-def build(render_dir, local, job, base):
+def build(render_dir, local, job, base, needs):
     """Import the shot into the open Blender file and save it as `base/scene.blend`."""
     shot = json.loads((render_dir / "shot" / "shot.json").read_text(encoding="utf-8"))
     out = render_dir / "base"
     if out.exists():
         raise Stop("This render already has a base scene.")
+    for left in render_dir.glob(".work-*"):       # of an import that was ended; this folder has one run at a time
+        shutil.rmtree(left, ignore_errors=True)
+    if local.get("cache"):
+        cache = Path(local["cache"])
+        cache.mkdir(parents=True, exist_ok=True)
+        had = any(d.is_dir() for d in cache.glob(f"{shot['map']}-*"))        # exported before, so little is added
+        room([(render_dir, needs["folder_gb"]), (cache, 0 if had else needs["cache_gb"])])
+        job.places.append(cache)
     scratch = render_dir / f".work-{os.getpid()}"
     scratch.mkdir()
     try:

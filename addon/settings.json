@@ -948,6 +948,7 @@
       "id": "good",
       "label": "Good",
       "about": "Full size, clean enough to share.",
+      "default": true,
       "settings": {
         "quality": {
           "samples": 48,

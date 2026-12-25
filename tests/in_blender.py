@@ -391,7 +391,16 @@ def saved_look(folder, addon, job):
     (OUT.parent / "own.py").write_text(OWN_SKY)
     first = folder.new(changes=[{"light": {"sun": "custom", "direction": 40, "height": 30, "sky": "colour"},
                                  "storm": {"lightning": 1.0}, "finish": {"contrast": 1.3}, "quality": {"samples": 4}}], change=OUT.parent / "own.py", by="test")
-    ident, told = folder.save_look(first, "Own  sky!", own, HERE_LOCAL, job)
+    def save(folder, version, name, ident):      # as Sightline does: an empty folder, whose files it then puts in place
+        into = OUT.parent / "into"
+        shutil.rmtree(into, ignore_errors=True)
+        into.mkdir()
+        told = folder.save_look(version, name, ident, into, HERE_LOCAL, job)
+        assert len(files := [f for f in into.rglob("*") if f.is_file()]) <= 4 and all(f.name.startswith(ident) for f in files), files
+        shutil.copytree(into, own, dirs_exist_ok=True)
+        return told
+
+    told = save(folder, first, "Own  sky!", ident := "my-own-sky")
     doc = json.loads((own / "mood" / "my-own-sky.json").read_text(encoding="utf-8"))
     light = doc["settings"]["light"]
     assert ident == "my-own-sky" and "1 lamp " in " ".join(told) and doc["label"] == "Own sky!", (ident, told, doc)
@@ -420,9 +429,9 @@ def saved_look(folder, addon, job):
     main, _ = keep_look.suns()
     assert [round(c, 3) for c in main.data.color] == [1.0, 0.3, 0.1]
     # A version that wears a saved look can be saved again, sky and all.
-    twice, _ = again.save_look(other, "Own sky twice", own, HERE_LOCAL, job)
+    save(again, other, "Own sky twice", twice := "my-own-sky-twice")
     assert (own / "mood" / f"{twice}.blend").is_file()
-    assert json.loads((own / "mood" / f"{twice}.json").read_text(encoding="utf-8"))["own_sky"]
+    assert json.loads((own / "mood" / f"{twice}.json").read_text(encoding="utf-8"))["file"] == f"{twice}.blend"
     scene = bpy.context.scene
     # Turned with the sun; and another sky picked afterwards wins.
     turns = lambda: [n.inputs["Angle"].default_value for n in scene.world.node_tree.nodes if n.type == "VECTOR_ROTATE"]
@@ -433,33 +442,20 @@ def saved_look(folder, addon, job):
     assert abs(turns()[0] + math.pi / 2) < 0.002
     child = again.new(parent=other.name, by="test")
     assert (child / "sky.blend").is_file() and not (again.new(["night"], parent=other.name, by="test") / "sky.blend").exists()
-    refused("a look with a taken name", lambda: folder.save_look(first, "Night", own, HERE_LOCAL, job))
 
-    # Renamed in Sightline, it is safe from a new one under its first name; saving under its new name replaces it.
-    files = lambda: {str(f.relative_to(own)): f.read_bytes() for f in own.glob("*/*") if f.is_file()}
-    at = own / "mood" / "my-own-sky.json"
-    at.write_text(json.dumps({**doc, "label": "My first"}), encoding="utf-8")
-    (own / "camera" / "my-own-sky-film.json").write_text(json.dumps({"label": "Mine", "settings": {}}), encoding="utf-8")
-    (own / "mood" / "my-torn.json").write_text("{", encoding="utf-8")
-    before = files()
-    again = Folder(OUT, addon, own)
-    ident, _ = again.save_look(first, "Own sky!", own, HERE_LOCAL, job)
-    after = files()
-    assert ident == "my-own-sky-2" and all(after[f] == before[f] for f in before), (ident, set(after) ^ set(before))
-    style = json.loads((own / "camera" / f"{ident}-camera.json").read_text(encoding="utf-8"))
-    assert style["made_for"] == ident and read_json(own / "mood" / f"{ident}.json")["with"] == {"camera": f"{ident}-camera"}
-    # Replaced by one that wears a style of the add-on's and has no sky: its own style and sky go, the rest stays.
+    # One that wears a style of the add-on's and has no sky is one file.
     plain = again.new(["film"], by="test")
     (plain / "change.py").unlink()
     again.scene(plain, HERE_LOCAL, job)
-    assert again.save_look(plain, "own SKY!", own, HERE_LOCAL, job)[0] == ident
-    assert files().keys() == before.keys() | {str(Path("mood", f"{ident}.json"))} and all(files()[f] == before[f] for f in before)
-    assert read_json(own / "mood" / f"{ident}.json")["with"] == {"camera": "film"}
+    save(again, plain, "Plain", "my-plain")
+    assert [f.name for f in own.glob("*/my-plain*")] == ["my-plain.json"]
+    assert read_json(own / "mood" / "my-plain.json")["with"] == {"camera": "film"}
+    (own / "mood" / "my-torn.json").write_text("{", encoding="utf-8")
     # The render's own tools hold copies of the looks, not of the damaged one, and work beside the user's own.
     again = Folder(OUT, addon, own)
     again.guide()
     have = {f.stem for f in (OUT / "tools" / "presets").glob("*/*.json")}
-    assert {"my-own-sky", ident, "night"} <= have and "my-torn" not in have, have
+    assert {"my-own-sky", "my-plain", "night"} <= have and "my-torn" not in have, have
     assert (OUT / "tools" / "presets" / "mood" / "my-own-sky.blend").is_file()
     beside = Folder(OUT, OUT / "tools", own)
     assert (beside.new(["my-own-sky"], by="test") / "sky.blend").is_file()
@@ -497,7 +493,7 @@ def in_one_go(away):
     code = worker("render", OUT, made, "--local", local, "--job", away)
     told = read_json(OUT / "progress.json")
     assert code == 0 and told["status"] == "done", told
-    assert told["result"]["frames"]["done"] == len(every) and (OUT / "versions" / made / told["result"]["video"]["file"]).is_file()
+    assert told["result"]["frames"]["done"] == len(every) and (OUT / "versions" / made / told["result"]["clip"]).is_file()
     local.unlink()
     shutil.rmtree(away)
 
@@ -515,12 +511,12 @@ def main():
     made_up_shot.write(OUT / "shot")
     addon = HERE.parent / "addon"
     folder, job = Folder(OUT, addon), Job(OUT)
-    folder.about["needs"] = {"import_gb": 3, "render_gb": 3, "disk_gb": 2}    # the made-up shot is small
+    folder.about["needs"] = {"import_gb": 3, "render_gb": 3, "folder_gb": 0, "cache_gb": 0}    # the made-up shot is small
     fast = {"quality": {"samples": 4}}
 
     one = folder.new(["golden-hour"], changes=[fast])
     receipt = folder.make(one, HERE_LOCAL, job)
-    assert receipt["status"] == "done" and receipt["video"]["frames"] == 16, receipt
+    assert receipt["status"] == "done" and receipt["details"]["video"]["frames"] == 16 and receipt["clip"] == "clip.mp4", receipt
     assert not check(folder)["problems"], check(folder)
     # The folder's own tools must be enough to build a look: nothing they load may stay behind in the add-on.
     alone = OUT / "tools" / "worker" / "sightline_blender"
@@ -606,7 +602,7 @@ def main():
         "finish": {"tone": "Standard", "exposure": 0.5, "contrast": 1.2, "saturation": 0.5, "tint": [1.0, 0.9, 0.8],
                    "bloom": 1.0, "vignette": 1.0, "grain": 1.0}, "quality": {"engine": "eevee"}}])
     got = folder.make(v, HERE_LOCAL, job, preview=True, frames=list(range(1, 11)))
-    assert got["video"], got
+    assert got["clip"] == "preview/clip.mp4" and "video" not in got["details"], got
 
     # What an LLM does: a copy, a script, a look, then the frames.
     two = folder.new(parent=one.name, by="a test", name="Gold")

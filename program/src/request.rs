@@ -1,0 +1,246 @@
+//! The request Sightline writes. Anything in it this program doesn't know
+//! refuses the whole of it: an option must never be left out without a word.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::schema;
+
+#[derive(Debug, PartialEq)]
+pub enum Task {
+    /// A new version: every frame, or a few quick ones.
+    Make {
+        quick: bool,
+        /// Preset ids, in the order of the kinds.
+        look: Vec<String>,
+        quality: Option<String>,
+        settings: Value,
+    },
+    /// The frames this version lacks, as it was made.
+    Finish(String),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Asked {
+    pub folder: PathBuf,
+    pub task: Task,
+    /// `game`, `models`, `source2viewer`: what Sightline told.
+    pub paths: BTreeMap<String, String>,
+}
+
+/// A version's folder name and nothing else: no way out of `versions`.
+pub fn is_version(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 120
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+
+/// A preset's id, the same letters as in Sightline.
+pub fn is_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 100
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
+}
+
+fn only(v: &Value, what: &str, known: &[&str]) -> Result<(), String> {
+    match v {
+        Value::Null => Ok(()),
+        Value::Object(o) => match o.keys().find(|k| !known.contains(&k.as_str())) {
+            Some(k) => Err(format!("{what} has {k}, which this add-on doesn't know.")),
+            None => Ok(()),
+        },
+        _ => Err(format!("{what} isn't a list.")),
+    }
+}
+
+fn empty(v: &Value) -> bool {
+    v.is_null() || v.as_object().is_some_and(|o| o.is_empty())
+}
+
+pub fn read_json(file: &Path) -> Result<Value, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    serde_json::from_slice(bytes).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// `home` is the add-on's folder, `data` the player's own presets' parent.
+pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, String> {
+    if !r.is_object() || r["format"] != "sightline-render-request" || r["request"] != 1 {
+        return Err("This isn't a request this add-on knows.".into());
+    }
+    only(
+        r,
+        "The request",
+        &[
+            "format", "request", "task", "folder", "look", "quality", "settings", "paths",
+        ],
+    )?;
+    let folder = PathBuf::from(r["folder"].as_str().ok_or("There is no folder.")?);
+    if !folder.is_absolute() {
+        return Err("The folder isn't a full path.".into());
+    }
+    only(&r["paths"], "paths", &["game", "models", "source2viewer"])?;
+    let mut paths = BTreeMap::new();
+    for (k, v) in r["paths"].as_object().into_iter().flatten() {
+        let v = v
+            .as_str()
+            .ok_or_else(|| format!("The path {k} isn't text."))?;
+        paths.insert(k.clone(), v.to_owned());
+    }
+    let task = match &r["task"] {
+        Value::String(t) if t == "make" || t == "preview" => {
+            let doc = read_json(&home.join("settings.json"))?;
+            let mut look = Vec::new();
+            let picked = r["look"].as_object().cloned().unwrap_or_default();
+            if !(r["look"].is_null() || r["look"].is_object()) {
+                return Err("The look isn't a list.".into());
+            }
+            for (kind, id) in &picked {
+                let id = id.as_str().filter(|i| is_id(i));
+                let id = id.ok_or_else(|| format!("The look's {kind} isn't a preset's name."))?;
+                let own = data.map(|d| d.join("presets"));
+                let there = |d: &Path| d.join(kind).join(format!("{id}.json")).is_file();
+                if !schema::has(&doc, "kinds", kind)
+                    || !(there(&home.join("presets")) || own.as_deref().is_some_and(there))
+                {
+                    return Err(format!("There is no {kind} called {id}."));
+                }
+                look.push(id.to_owned());
+            }
+            let quality = match &r["quality"] {
+                Value::Null => None,
+                Value::String(q) if schema::has(&doc, "qualities", q) => Some(q.clone()),
+                q => return Err(format!("There is no quality {q}.")),
+            };
+            let settings = match &r["settings"] {
+                Value::Null => serde_json::json!({}),
+                s => s.clone(),
+            };
+            schema::check(&doc, &settings)?;
+            Task::Make {
+                quick: t == "preview",
+                look,
+                quality,
+                settings,
+            }
+        }
+        t @ Value::Object(_) => {
+            only(t, "The task", &["finish"])?;
+            only(&t["finish"], "finish", &["version"])?;
+            if !(empty(&r["look"]) && empty(&r["settings"]) && r["quality"].is_null()) {
+                return Err(
+                    "A version is finished as it was made, without a look of its own.".into(),
+                );
+            }
+            let version = t["finish"]["version"].as_str().filter(|v| is_version(v));
+            Task::Finish(version.ok_or("finish names no version.")?.to_owned())
+        }
+        t => return Err(format!("This add-on doesn't know the task {t}.")),
+    };
+    Ok(Asked {
+        folder,
+        task,
+        paths,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn addon() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../addon")
+    }
+
+    fn good() -> Value {
+        json!({"format": "sightline-render-request", "request": 1, "task": "make",
+            "folder": "C:\\Renders\\one", "look": {"mood": "night", "camera": "film"},
+            "quality": "good", "settings": {"light": {"height": 10}},
+            "paths": {"game": "C:\\game\\csgo"}})
+    }
+
+    #[test]
+    fn a_request_is_taken_apart() {
+        let a = understand(&good(), &addon(), None).unwrap();
+        assert_eq!(a.folder, Path::new("C:\\Renders\\one"));
+        assert_eq!(a.paths["game"], "C:\\game\\csgo");
+        let Task::Make {
+            quick,
+            mut look,
+            quality,
+            settings,
+        } = a.task
+        else {
+            panic!()
+        };
+        look.sort();
+        assert_eq!((quick, look), (false, vec!["film".into(), "night".into()]));
+        assert_eq!(
+            (quality.as_deref(), settings),
+            (Some("good"), json!({"light": {"height": 10}}))
+        );
+        let mut r = good();
+        r["task"] = json!("preview");
+        r["quality"] = Value::Null;
+        let a = understand(&r, &addon(), None).unwrap();
+        assert!(matches!(
+            a.task,
+            Task::Make {
+                quick: true,
+                quality: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn finish_takes_nothing_but_the_version() {
+        let finish = |look: Value, version: &str| {
+            json!({"format": "sightline-render-request", "request": 1,
+                "task": {"finish": {"version": version}}, "folder": "C:\\Renders\\one",
+                "look": look, "quality": null, "settings": {}, "paths": {}})
+        };
+        let ask = |r: Value| understand(&r, &addon(), None);
+        assert_eq!(
+            ask(finish(json!({}), "001-night")).unwrap().task,
+            Task::Finish("001-night".into())
+        );
+        assert!(ask(finish(json!({"mood": "night"}), "001-night")).is_err());
+        for bad in ["", "..", "a/b", "a\\b", "C:x", ".hidden", "a b"] {
+            assert!(ask(finish(json!({}), bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn anything_unknown_refuses_it() {
+        for (at, v) in [
+            ("/extra", json!(1)),
+            ("/request", json!(2)),
+            ("/format", json!("other")),
+            ("/task", json!("draw")),
+            ("/task", json!({"finish": {"version": "001-a"}, "also": 1})),
+            ("/folder", json!("relative")),
+            ("/look/mood", json!("no-such-mood")),
+            ("/look/mood", json!("../mood/night")),
+            ("/look/weather", json!("night")),
+            ("/quality", json!("huge")),
+            ("/settings/light/height", json!("high")),
+            ("/settings/light/glitter", json!(1)),
+            ("/paths/demo", json!("C:\\x")),
+        ] {
+            let mut r = good();
+            let (parent, key) = at.rsplit_once('/').unwrap();
+            r.pointer_mut(parent).unwrap()[key] = v;
+            assert!(understand(&r, &addon(), None).is_err(), "{at}");
+        }
+    }
+}

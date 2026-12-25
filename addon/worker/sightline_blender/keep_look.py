@@ -13,7 +13,6 @@ its style under `with`, so picking the look sets both.
 
 import json
 import math
-import os
 from pathlib import Path
 
 import bpy
@@ -22,7 +21,7 @@ from mathutils import Matrix, Vector
 from . import lifelike, look
 from .coords import to_source
 from .files import Stop, write_json
-from .settings import MINE, load_presets, look_to_save, made_style, own_id, style_label
+from .settings import MINE
 
 SKY = "Saved sky"
 FLASH = "Lightning in the clouds"       # storm.py's; it is made again for every shot
@@ -96,15 +95,12 @@ def pictures(world, base):
     return out
 
 
-def save(folder, version, values, name, presets):
-    """Write the look of the open scene. Returns (its id, what to tell the user)."""
+def save(folder, version, values, name, ident, into):
+    """Write the look of the open scene into the empty folder `into`, as Sightline takes it: the mood, its sky, and the
+    camera style made for it, if it needs one. Returns what to tell the user. Names and older looks are Sightline's."""
     schema, shot, light = folder.schema, look.Shot(folder.root / "shot"), dict(values["light"])
     coded = (version / "change.py").is_file() or json.loads((version / "scene.json").read_text("utf-8")).get("by_hand")
     label = " ".join(name.split())
-    presets = Path(presets)
-    mine = load_presets(schema, None, presets)
-    ident, old = look_to_save(schema, presets, mine, folder.presets, label)
-    target = presets / "mood" / f"{ident}.json"
     main, more = suns()
     sky = None
     if coded:
@@ -125,52 +121,37 @@ def save(folder, version, values, name, presets):
            "by": by, "order": 200, "settings": settings}
     if light["sun"] != "map" and (sky or light["sun"] == "custom"):
         doc["sun_from_camera"] = round(wrap(light["direction"] - camera_yaw(shot)), 1)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    blend = target.with_suffix(".blend")
-    part = None
+    (into / "mood").mkdir()
     if sky:
-        doc["own_sky"] = True
-        part = write_sky(blend, sky, more if light["sun"] != "map" else [], light)
-    # Everything slow is done; now all its files at once, so a stop leaves the old look or the new one.
-    was = made_style(mine, old)
-    doc["with"] = {"camera": camera_style(folder, version, values, ident, label, presets, mine, was)}
-    if part:
-        os.replace(part, blend)
-    write_json(target, doc)
-    if not sky:
-        blend.unlink(missing_ok=True)       # the one it replaced had a sky
-    if was and was["id"] != doc["with"]["camera"]:
-        was["file"].unlink()
+        doc["file"] = f"{ident}.blend"
+        write_sky(into / "mood" / doc["file"], sky, more if light["sun"] != "map" else [], light)
+    doc["with"] = {"camera": camera_style(folder, version, values, ident, label, into)}
+    write_json(into / "mood" / f"{ident}.json", doc)
     if coded:
         lamps = [o for o in look.objects_in("Look") if o.type == "LIGHT" and o.data.type != "SUN"]
         told.append(f"Left out, because they belong to this one spot: "
                     f"{f'{len(lamps)} lamps' if len(lamps) != 1 else '1 lamp'} and any objects or changed surfaces.")
         if not sky:
             told.append("Its sky is the map's own, so each shot keeps the sky of its map.")
-    return ident, told
+    return told
 
 
-def camera_style(folder, version, values, ident, label, presets, mine, was):
-    """The name of the camera style that gives the version's picture finish: the one it wears, or one made for the mood.
-
-    `was` is the style made for the look this one replaces. No other file is written over: a style can be one the user
-    saved, or worn by another look.
-    """
+def camera_style(folder, version, values, ident, label, into):
+    """The name of the camera style that gives the version's picture finish: the one it wears, or one made for the mood."""
     schema = folder.schema
     worn = folder.presets.get(json.loads((version / "version.json").read_text("utf-8"))["presets"].get("camera"))
-    lasts = worn and (worn["id"] in mine or not worn["id"].startswith(MINE))     # not only a copy in this render's tools
-    if lasts and worn["id"] != (was or {}).get("id") and all(schema.with_preset(values, worn)[g][k] == values[g][k] for g, k in finish_of(schema)):
+    # Not one that is only a copy in this render's tools.
+    lasts = worn and (not worn["id"].startswith(MINE) or folder.own_presets and folder.own_presets in worn["path"].parents)
+    if lasts and all(schema.with_preset(values, worn)[g][k] == values[g][k] for g, k in finish_of(schema)):
         return worn["id"]
     plain, settings = schema.defaults(), {}
     for group, key in finish_of(schema):
         if values[group][key] != plain[group][key]:
             settings.setdefault(group, {})[key] = values[group][key]
-    name = was["id"] if was else own_id(schema, presets, mine, f"{ident}-camera")
-    (presets / "camera").mkdir(parents=True, exist_ok=True)
-    others = [*mine.values(), *(p for p in folder.presets.values() if not p["id"].startswith(MINE))]
-    write_json(presets / "camera" / f"{name}.json", {
-        "label": style_label(others, label, was), "about": f"Goes with the mood {label}.", "order": 200, "made_for": ident,
-        "settings": settings})
+    name = f"{ident}-camera"
+    (into / "camera").mkdir()
+    write_json(into / "camera" / f"{name}.json", {
+        "label": label, "about": f"Goes with the mood {label}.", "order": 200, "made_for": ident, "settings": settings})
     return name
 
 
@@ -180,7 +161,7 @@ def finish_of(schema):
 
 
 def write_sky(blend, world, more, light):
-    """Write the sky beside `blend` and return that file; the caller puts it in place."""
+    """Write the sky as a file of its own. One that holds something of the shot isn't left there."""
     for tree in trees(world.node_tree):
         for n in tree.nodes:
             if n.type == "VALUE" and n.label == FLASH:
@@ -195,16 +176,14 @@ def write_sky(blend, world, more, light):
         o.light_linking.receiver_collection = o.light_linking.blocker_collection = None
         o.parent = None
         o.name = f"{SKY} light"
-    part = blend.with_name(f".{blend.name}-{os.getpid()}")
-    bpy.data.libraries.write(str(part), {world, *more}, path_remap="NONE", fake_user=True, compress=True)
+    bpy.data.libraries.write(str(blend), {world, *more}, path_remap="NONE", fake_user=True, compress=True)
     from .world import notes_of_this_pc
-    with bpy.data.libraries.load(str(part), link=False) as (inside, _):
+    with bpy.data.libraries.load(str(blend), link=False) as (inside, _):
         foreign = [*inside.meshes, *inside.materials, *inside.collections, *inside.scenes, *inside.texts, *inside.armatures,
                    *(o for o in inside.objects if not o.startswith(SKY))]
-    if foreign or notes_of_this_pc(part):
-        part.unlink()
+    if foreign or notes_of_this_pc(blend):
+        blend.unlink()
         raise Stop("This sky holds something of the shot or of this PC, so it wasn't saved.")
-    return part
 
 
 def turned(world, degrees):

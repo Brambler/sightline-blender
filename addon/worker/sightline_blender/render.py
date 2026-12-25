@@ -137,8 +137,10 @@ def steady(scene):
                                                             Vector((math.cos(turn), math.sin(turn), 0.0)))
 
 
-def render(folder, frames, kills, recipe, job, device):
-    """Render the frames that aren't done yet into `folder`. Returns every frame's record."""
+def render(folder, frames, kills, recipe, job, device, told=None):
+    """Render the frames that aren't done yet into `folder`. Returns every frame's record.
+
+    `told` is called after each with the frames there are and the newest one."""
     scene = bpy.context.scene
     steady(scene)
     (folder / "frames").mkdir(exist_ok=True)
@@ -184,6 +186,8 @@ def render(folder, frames, kills, recipe, job, device):
         job.tell(message=f"Frame {len(done)} of {len(frames)}", done=len(done), total=len(frames),
                  latest=picture.relative_to(job.folder).as_posix(), seconds_left=round(pace * left),
                  seconds_per_frame=round(pace, 2))
+        if told:
+            told(set(done), f)
     return [done[f] for f in sorted(done)]
 
 

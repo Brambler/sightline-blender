@@ -1,0 +1,338 @@
+//! One run: the folder is taken, Blender works in it, and `progress.json`
+//! says how it went. Blender's side writes that file; this writes the first
+//! one, before Blender is up, and the last word when Blender can't.
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::request::{Asked, Task, is_id, read_json};
+use crate::{BUSY, DONE, FAILED, NOT_UNDERSTOOD, blender, cache, given, home};
+
+const POLL: Duration = Duration::from_millis(200);
+/// Blender's side sees `cancel` by itself, once it is up. This long after
+/// one it hasn't answered, it is ended.
+const DEAF: Duration = Duration::from_secs(20);
+/// How long Blender may take to close after its last word.
+const CLOSE: Duration = Duration::from_secs(45);
+
+struct Run {
+    folder: PathBuf,
+    /// Sightline's name for this run, copied into every `progress.json`.
+    id: Option<String>,
+    /// Held as long as this program works in the folder.
+    _lock: fs::File,
+    /// This PC's paths and the changed settings, which stay out of the
+    /// render folder. Removed at the end.
+    notes: PathBuf,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.notes);
+        if let Some(cache) = cache::folder() {
+            cache::tidy(&cache);
+        }
+    }
+}
+
+/// Written beside its place and renamed, so nobody reads half of it.
+fn write_whole(file: &Path, v: &Value) -> std::io::Result<()> {
+    let part = file.with_extension(format!("json.{}.part", std::process::id()));
+    fs::write(&part, format!("{v:#}\n"))?;
+    // A reader that has the file open makes this fail for a moment.
+    for _ in 0..50 {
+        if fs::rename(&part, file).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let last = fs::rename(&part, file);
+    if last.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    last
+}
+
+/// Somebody else's run that is still going: its process is there, and it is
+/// a Blender or this program.
+fn at_work(progress: &Value) -> bool {
+    progress["status"] == "working"
+        && progress["pid"]
+            .as_u64()
+            .and_then(|p| u32::try_from(p).ok())
+            .filter(|p| *p != std::process::id())
+            .and_then(program_of)
+            .is_some_and(|p| p.to_ascii_lowercase().contains("blender"))
+}
+
+/// The file name of a running process's program.
+pub fn program_of(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        QueryFullProcessImageNameW, WaitForSingleObject,
+    };
+    let mut name = vec![0u16; 1024];
+    let mut length = name.len() as u32;
+    // SAFETY: the handle is closed below; the buffer has the length told.
+    let found = unsafe {
+        let p = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        );
+        if p.is_null() {
+            return None;
+        }
+        let ok = WaitForSingleObject(p, 0) == WAIT_TIMEOUT
+            && QueryFullProcessImageNameW(p, 0, name.as_mut_ptr(), &mut length) != 0;
+        CloseHandle(p);
+        ok
+    };
+    let path = found.then(|| PathBuf::from(String::from_utf16_lossy(&name[..length as usize])))?;
+    Some(path.file_name()?.to_string_lossy().into_owned())
+}
+
+/// Sightline's lock on the folder is this program's standard input. A child
+/// that got a copy of it would keep the folder busy for as long as it runs.
+fn keep_own_handles() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: only a flag of this process's own handle is changed.
+        unsafe { SetHandleInformation(GetStdHandle(which), HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
+impl Run {
+    /// Take the folder and say so, within the second Sightline waits for.
+    fn begin(folder: &Path) -> Result<Self, u8> {
+        keep_own_handles();
+        if !folder.join("shot").join("shot.json").is_file() {
+            return Err(NOT_UNDERSTOOD);
+        }
+        let lock = fs::File::create(folder.join(".busy")).map_err(|_| FAILED)?;
+        let old = read_json(&folder.join("progress.json")).unwrap_or_default();
+        if lock.try_lock().is_err() || at_work(&old) {
+            return Err(BUSY);
+        }
+        let _ = fs::remove_file(folder.join("cancel"));
+        if let Some(cache) = cache::folder() {
+            cache::tidy(&cache);
+        }
+        let notes = given("SIGHTLINE_ADDON_CACHE").unwrap_or_else(std::env::temp_dir);
+        let run = Self {
+            folder: folder.to_path_buf(),
+            id: std::env::var("SIGHTLINE_ADDON_RUN").ok(),
+            _lock: lock,
+            notes: notes.join(format!("run-{}", std::process::id())),
+        };
+        run.tell("working", "Starting Blender")
+            .map_err(|_| FAILED)?;
+        Ok(run)
+    }
+
+    fn tell(&self, status: &str, message: &str) -> std::io::Result<()> {
+        write_whole(
+            &self.folder.join("progress.json"),
+            &json!({"format": "sightline-blender-progress", "version": 1, "status": status,
+                "step": "Starting", "message": message, "run": self.id, "pid": std::process::id()}),
+        )
+    }
+
+    fn fail(&self, why: &str) -> u8 {
+        let _ = self.tell("failed", why);
+        FAILED
+    }
+
+    /// `progress.json`, if it is this run's and by Blender's side.
+    fn progress(&self) -> Option<Value> {
+        let p = read_json(&self.folder.join("progress.json")).ok()?;
+        (p["run"].as_str() == self.id.as_deref() && p["pid"] != std::process::id()).then_some(p)
+    }
+
+    fn note(&self, name: &str, v: &Value) -> std::io::Result<PathBuf> {
+        fs::create_dir_all(&self.notes)?;
+        let file = self.notes.join(name);
+        fs::write(&file, v.to_string())?;
+        Ok(file)
+    }
+
+    /// One command of `worker/run.py`, to its end.
+    fn blender(&self, mut args: Vec<OsString>, paths: &Value) -> Result<Value, u8> {
+        let home = home();
+        let data = given("SIGHTLINE_ADDON_DATA");
+        let found = blender::find(&home, data.as_deref()).map_err(|why| self.fail(&why))?;
+        let mut local = json!({
+            "sourcemvm": home.join("sourcemvm"),
+            "map_data_tool": home.join("tools").join("MapDataTool.exe"),
+            "cache": given("SIGHTLINE_ADDON_CACHE"),
+            "presets": data.map(|d| d.join("presets")),
+        });
+        for (k, v) in paths.as_object().into_iter().flatten() {
+            local[k] = v.clone();
+        }
+        let local = self.note("local.json", &local).map_err(|e| {
+            self.fail(&format!(
+                "The add-on's cache folder can't be written to: {e}."
+            ))
+        })?;
+        args.extend(["--local".into(), local.into()]);
+        let worker = home.join("worker").join("run.py");
+        let child = blender::background(&found.program, &worker, &args).spawn();
+        let mut child =
+            child.map_err(|e| self.fail(&format!("Blender couldn't be started: {e}.")))?;
+        self.follow(&mut child)
+    }
+
+    fn follow(&self, child: &mut Child) -> Result<Value, u8> {
+        let cancel = self.folder.join("cancel");
+        let (mut asked, mut over) = (None, None);
+        loop {
+            let ended = child.try_wait().ok().flatten();
+            let said = self.progress();
+            let status = said
+                .as_ref()
+                .and_then(|p| p["status"].as_str())
+                .unwrap_or("");
+            let last = matches!(status, "done" | "failed" | "cancelled");
+            if last {
+                let since = *over.get_or_insert_with(Instant::now);
+                if ended.is_none() && since.elapsed() < CLOSE {
+                    std::thread::sleep(POLL);
+                    continue;
+                }
+                blender::end(child);
+                return if status == "done" {
+                    Ok(said.unwrap_or_default())
+                } else {
+                    Err(FAILED)
+                };
+            }
+            if let Some(code) = ended {
+                return Err(self.fail(&stopped(said.is_some(), code.code())));
+            }
+            if cancel.exists() {
+                if asked.get_or_insert_with(Instant::now).elapsed() > DEAF {
+                    blender::end(child);
+                    let _ = self.tell("cancelled", "Cancelled.");
+                    let _ = fs::remove_file(&cancel);
+                    return Err(FAILED);
+                }
+            } else {
+                asked = None;
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+}
+
+/// Blender is gone and its last word wasn't one.
+fn stopped(began: bool, code: Option<i32>) -> String {
+    match (began, code) {
+        (true, _) => "Blender stopped by itself. The end of log.txt in the render's folder says how far it got. \
+                      Finished frames are kept."
+            .into(),
+        (false, Some(c)) => format!("Blender closed before it began (code {c}). Check that it opens by itself."),
+        (false, None) => "Blender closed before it began. Check that it opens by itself.".into(),
+    }
+}
+
+fn with(run: Result<Run, u8>, work: impl FnOnce(&Run) -> Result<u8, u8>) -> u8 {
+    match run {
+        Ok(run) => work(&run).unwrap_or_else(|code| code),
+        Err(code) => code,
+    }
+}
+
+pub fn render(asked: &Asked) -> u8 {
+    with(Run::begin(&asked.folder), |run| {
+        let mut args: Vec<OsString> = Vec::new();
+        match &asked.task {
+            Task::Make {
+                quick,
+                look,
+                quality,
+                settings,
+            } => {
+                args.extend(["make".into(), asked.folder.clone().into()]);
+                for preset in look {
+                    args.extend(["--preset".into(), preset.into()]);
+                }
+                if let Some(q) = quality {
+                    args.extend(["--quality".into(), q.into()]);
+                }
+                let file = run.note("settings.json", settings).map_err(|e| {
+                    run.fail(&format!(
+                        "The add-on's cache folder can't be written to: {e}."
+                    ))
+                })?;
+                args.extend(["--settings".into(), file.into()]);
+                if *quick {
+                    args.push("--preview".into());
+                }
+            }
+            Task::Finish(version) => {
+                if !asked.folder.join("versions").join(version).is_dir() {
+                    return Err(run.fail(&format!("{version} isn't in this folder any more.")));
+                }
+                args.extend(["render".into(), asked.folder.clone().into(), version.into()]);
+            }
+        }
+        run.blender(args, &json!(asked.paths)).map(|_| DONE)
+    })
+}
+
+/// A copy of the version, scene and all, opened in Blender's window.
+pub fn edit(folder: &Path, version: &str) -> u8 {
+    with(Run::begin(folder), |run| {
+        let args = [
+            "new".into(),
+            folder.into(),
+            "--from".into(),
+            version.into(),
+            "--copy-scene".into(),
+        ];
+        let made = run.blender(args.to_vec(), &json!({}))?;
+        let scene = made["version"]
+            .as_str()
+            .map(|v| folder.join("versions").join(v).join("scene.blend"))
+            .filter(|s| s.is_file())
+            .ok_or_else(|| run.fail("The copy has no scene to open."))?;
+        let found = blender::find(&home(), given("SIGHTLINE_ADDON_DATA").as_deref())
+            .map_err(|why| run.fail(&why))?;
+        // The window is the player's. It stays when this program ends, and
+        // that is the next thing that happens.
+        match blender::window(&found.program, &scene).spawn() {
+            Ok(_) => Ok(DONE),
+            Err(e) => Err(run.fail(&format!("Blender's window couldn't be opened: {e}."))),
+        }
+    })
+}
+
+pub fn save_look(folder: &Path, version: &str, name: &str, id: &str, into: &Path) -> u8 {
+    let empty = into.is_absolute() && fs::read_dir(into).is_ok_and(|mut d| d.next().is_none());
+    if name.trim().is_empty() || !(is_id(id) && id.starts_with("my-")) || !empty {
+        return NOT_UNDERSTOOD;
+    }
+    with(Run::begin(folder), |run| {
+        let args = [
+            "save-look".into(),
+            folder.into(),
+            version.into(),
+            // One argument each, so a name that begins with a dash stays one.
+            format!("--name={name}").into(),
+            format!("--id={id}").into(),
+            "--into".into(),
+            into.into(),
+        ];
+        run.blender(args.to_vec(), &json!({})).map(|_| DONE)
+    })
+}

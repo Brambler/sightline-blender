@@ -35,7 +35,7 @@ def check(folder):
             files += 1
             if not is_done(v, int(picture.stem), state["frames_id"]):
                 problems.append(f"{v.name}/frames/{picture.name} doesn't match its record")
-        if receipt.is_file() and (video := read_json(receipt).get("video")):
+        if receipt.is_file() and (video := (made := read_json(receipt)).get("video") or made.get("details", {}).get("video")):
             files += 1
             path = v / video["file"]
             if not path.is_file() or sha256(path) != video["sha256"]:

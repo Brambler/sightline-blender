@@ -1,4 +1,4 @@
-"""Plain Python: python own_looks_test.py. The user's own looks: damaged ones, copies in a render's tools, and names."""
+"""Plain Python: python own_looks_test.py. The user's own looks: damaged ones, copies in a render's tools, and their skies."""
 import json
 import sys
 import tempfile
@@ -6,7 +6,7 @@ from pathlib import Path
 
 ADDON = Path(__file__).resolve().parents[1] / "addon"
 sys.path.insert(0, str(ADDON / "worker"))
-from sightline_blender.settings import BadSetting, Schema, load_presets, look_to_save, made_style, own_id, style_label
+from sightline_blender.settings import BadSetting, Schema, load_presets
 
 schema = Schema(ADDON / "settings.json")
 ships = load_presets(schema, ADDON / "presets")
@@ -58,41 +58,19 @@ with tempfile.TemporaryDirectory() as t:
 
 with tempfile.TemporaryDirectory() as t:
     own = Path(t)
-    put(own, "mood", "my-red-dawn", {"label": "Red sky", "with": {"camera": "my-red-dawn-camera"}})      # renamed since
-    put(own, "camera", "my-red-dawn-camera", {"label": "Red sky", "made_for": "my-red-dawn"})
-    put(own, "camera", "my-film", {"label": "Film of mine"})
-    put(own, "mood", "my-torn", "{")
-    put(own, "mood", "my-sky", "{").rename(own / "mood" / "my-sky.blend")
-
-    def where(label):
-        mine = load_presets(schema, None, own)
-        ident, old = look_to_save(schema, own, mine, ships, label)
-        return ident, old and old["id"]
-
-    assert where("red SKY") == ("my-red-dawn", "my-red-dawn"), "the one the user sees by this name"
-    assert where("Red dawn") == where("Red dawn!") == ("my-red-dawn-2", None), "never the renamed one"
-    assert where("Film") == ("my-film-2", None), "the name of a camera style's file"
-    assert where("Torn") == ("my-torn-2", None) and where("Sky") == ("my-sky-2", None), "a damaged file, or a sky, is kept"
-    assert where("Red dawn camera") == ("my-red-dawn-camera-2", None)
-    assert "already" in refused("a shipped mood's name", lambda: where("night"))
-    refused("a name without letters", lambda: where("??"))
-
-    # Only the style that was made for a look, and that no other look wears, goes with it.
-    def style():
-        mine = load_presets(schema, None, own)
-        found = made_style(mine, mine["my-red-dawn"])
-        return found and found["id"]
-
-    assert style() == "my-red-dawn-camera" and made_style({}, None) is None
-    put(own, "mood", "my-late", {"label": "Late", "with": {"camera": "my-red-dawn-camera"}})
-    assert style() is None, "worn by another look"
-    (own / "mood" / "my-late.json").unlink()
-    put(own, "camera", "my-red-dawn-camera", {"label": "Saved by hand"})
-    assert style() is None, "saved by the user"
-    (own / "camera" / "my-red-dawn-camera.json").unlink()
-    assert own_id(schema, own, load_presets(schema, None, own), "my-red-dawn-camera") == "my-red-dawn-camera-2", "still asked for"
-    # Two styles of one name couldn't be told apart.
-    styles = [{"kind": "camera", "id": "my-a", "label": "Red sky"}, {"kind": "mood", "id": "my-b", "label": "Dusk"}]
-    assert style_label(styles, "red sky", None) == "red sky (look)"
-    assert style_label(styles, "Red sky", styles[0]) == "Red sky" and style_label(styles, "Dusk", None) == "Dusk"
+    # A look's sky is named in it. One that isn't there, or isn't its own, makes it damaged; others say nothing of it.
+    put(own, "mood", "my-sky", {"label": "Sky", "file": "my-sky.blend"})
+    put(own, "mood", "my-sky.blend", "x").rename(own / "mood" / "my-sky.blend")
+    put(own, "mood", "my-lost", {"label": "Lost", "file": "my-lost.blend"})
+    put(own, "mood", "my-thief", {"label": "Thief", "file": "my-sky.blend"})
+    put(own, "mood", "my-out", {"label": "Out", "file": "../mood/my-sky.blend"})
+    put(own, "mood", "my-list", {"label": "List", "file": ["my-sky.blend"]})
+    # A field of ours that Sightline doesn't check counts as not there when it isn't what it should be.
+    put(own, "mood", "my-sun", {"label": "Sun", "sun_from_camera": "left"})
+    put(own, "mood", "my-sun2", {"label": "Sun", "sun_from_camera": -12.5})
+    out = {}
+    got = load_presets(schema, None, own, out)
+    assert set(got) == {"my-sky", "my-sun", "my-sun2"} and set(out) == {"my-lost", "my-thief", "my-out", "my-list"}, (set(got), out)
+    assert got["my-sky"]["sky"] == own / "mood" / "my-sky.blend" and got["my-sun"]["sky"] is None
+    assert "sun_from_camera" not in got["my-sun"] and got["my-sun2"]["sun_from_camera"] == -12.5
 print("own looks: ok")

@@ -121,12 +121,12 @@ What stopped them, and what changed because of it:
 
 ## A look for other shots
 
-`tools\run.cmd save-look 002 --name "Totality"` turns a version into a mood (`keep_look.py`):
+"Save this look" on a version's card in Sightline turns that version into a mood (`keep_look.py`). The program hands the look over in an empty folder and Sightline puts it among the player's own:
 
 - its settings, with whatever `change.py` did to the sun written back as settings;
 - the sky, if it made its own, as a small `.blend` holding a world and nothing else. A sky with a picture of the map's, or one that follows an object of the shot, isn't saved;
-- its picture finish as a camera style of the same name. The mood names it under `with`, so one pick sets both. A style made this way says for which mood (`made_for`): only that one is replaced, renamed or deleted along with it, and only while no other mood wears it. If another style already has the look's name, it is listed as "Red dawn (look)".
+- its picture finish as a camera style of the same name. The mood names it under `with`, so one pick sets both.
 
-The name typed is what counts, not the file's: saving under the name of one of your looks replaces that look, wherever its file is, and any other name makes a new file (`my-red-dawn-2.json` if the first is taken). A damaged look is left out with a line in the log; it stops nothing else.
+What a look is called, which one it replaces and what goes when it is deleted is Sightline's part, the same for every add-on (`docs/addons.md` there).
 
 Lamps, objects and changed surfaces stay behind: they were made for one spot. The sun and sky keep their angle to the way the camera looks over the shot, not their compass direction, so an eclipse in view stays in view.
