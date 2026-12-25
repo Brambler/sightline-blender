@@ -6,6 +6,9 @@ or belongs to the map (its surfaces) can't mean anything elsewhere and is left o
 
 Where the sky stands: a look is composed for a camera, so its sun and sky keep their place beside the way the camera
 looks, not their compass direction. `sun_from_camera` is that angle.
+
+Its picture finish is a camera style, `presets/camera/<id>-camera.json` when the version's was made by hand. The mood names
+its style under `with`, so picking the look sets both.
 """
 
 import json
@@ -101,9 +104,10 @@ def save(folder, version, values, name, presets):
     ident = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:40]
     if not ident:
         raise Stop("Give the look a name with letters or numbers in it.")
-    taken = folder.presets.get(ident)
+    ident = f"my-{ident}"       # like Sightline's own: never the name of one that comes with the add-on, now or later
     target = Path(presets) / "mood" / f"{ident}.json"
-    if (taken and not target.is_file()) or any((Path(presets) / k / f"{ident}.json").is_file() for k in schema.kinds if k != "mood"):
+    if (any(p["label"].lower() == label.lower() and not p["id"].startswith("my-") for p in folder.presets.values())
+            or any((Path(presets) / k / f"{ident}.json").is_file() for k in schema.kinds if k != "mood")):
         raise Stop(f"There already is a look called {label}. Choose another name.")
     main, more = suns()
     sky = None
@@ -119,7 +123,9 @@ def save(folder, version, values, name, presets):
     for (group, key), kind in schema.owner.items():
         if kind == "mood" and wanted[group][key] != plain[group][key]:
             settings.setdefault(group, {})[key] = wanted[group][key]
-    doc = {"label": label, "about": f"Saved from {version.name[4:].replace('-', ' ')}.", "order": 200, "settings": settings}
+    by = json.loads((version / "version.json").read_text("utf-8")).get("by") or "Sightline"
+    doc = {"label": label, "about": f"Saved from {version.name[4:].replace('-', ' ')}." if by in ("Sightline", "you") else f"Made by an assistant ({by}).",
+           "by": by, "order": 200, "settings": settings}
     if light["sun"] != "map" and (sky or light["sun"] == "custom"):
         doc["sun_from_camera"] = round(wrap(light["direction"] - camera_yaw(shot)), 1)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -129,9 +135,8 @@ def save(folder, version, values, name, presets):
         write_sky(blend, sky, more if light["sun"] != "map" else [], light)
     elif blend.is_file():
         blend.unlink()
+    doc["with"] = {"camera": camera_style(folder, version, values, ident, label, target.parents[1] / "camera")}
     write_json(target, doc)
-    if made := camera_style(folder, version, values, ident, label, target.parents[1] / "camera"):
-        told.append(f"Its tone, contrast and other picture finish are a camera style of the same name (--preset {made}): use both.")
     if coded:
         lamps = [o for o in look.objects_in("Look") if o.type == "LIGHT" and o.data.type != "SUN"]
         told.append(f"Left out, because they belong to this one spot: "
@@ -142,19 +147,19 @@ def save(folder, version, values, name, presets):
 
 
 def camera_style(folder, version, values, ident, label, target):
-    """The picture finish the version was given by hand, as a camera style beside the mood. None if it wears one as it is."""
-    schema = folder.schema
+    """The name of the camera style that gives the version's picture finish: the one it wears, or a new one beside the mood."""
+    schema, new = folder.schema, target / f"{ident}-camera.json"
     worn = folder.presets.get(json.loads((version / "version.json").read_text("utf-8"))["presets"].get("camera"))
-    if worn and all(schema.with_preset(values, worn)[g][k] == values[g][k] for g, k in finish_of(schema)):
-        return None
+    if worn and worn["id"] != new.stem and all(schema.with_preset(values, worn)[g][k] == values[g][k] for g, k in finish_of(schema)):
+        new.unlink(missing_ok=True)     # an earlier save under this name
+        return worn["id"]
     plain, settings = schema.defaults(), {}
     for group, key in finish_of(schema):
         if values[group][key] != plain[group][key]:
             settings.setdefault(group, {})[key] = values[group][key]
     target.mkdir(parents=True, exist_ok=True)
-    write_json(target / f"{ident}-camera.json", {"label": label, "about": f"Goes with the mood {label}.", "order": 200,
-                                                 "settings": settings})
-    return f"{ident}-camera"
+    write_json(new, {"label": label, "about": f"Goes with the mood {label}.", "order": 200, "settings": settings})
+    return new.stem
 
 
 def finish_of(schema):

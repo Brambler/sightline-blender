@@ -305,6 +305,10 @@ class Folder:
             if p["kind"] in named:
                 raise BadSetting(f"{named[p['kind']]} and {name_} are both a {self.schema.kinds[p['kind']]}. Pick one.")
             named[p["kind"]] = name_
+        for name_ in list(named.values()):      # a saved look brings its camera style, unless another is named
+            for kind, other in self.presets[name_].get("with", {}).items():
+                if self.presets.get(other, {}).get("kind") == kind:
+                    named.setdefault(kind, other)
         looks.update(named)
         for name_ in (looks if source is None else named).values():
             values = self.schema.with_preset(values, self.presets[name_])
@@ -323,7 +327,7 @@ class Folder:
             for p in self.presets.values():
                 plain.setdefault(p["kind"], p["id"])
             picked = [self.presets[i]["label"] for k, i in looks.items() if i in self.presets and i != plain.get(k)]
-            label = ", ".join(picked) or self.presets[plain[next(iter(self.schema.kinds))]]["label"]
+            label = ", ".join(dict.fromkeys(picked)) or self.presets[plain[next(iter(self.schema.kinds))]]["label"]
         else:
             label = read_json(source / "version.json")["name"]
         mood = self.presets.get(named.get("mood") or ("" if source else looks.get("mood", "")), {})

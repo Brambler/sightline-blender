@@ -38,7 +38,7 @@ A preview is drawn at half the version's own size with at most 16 samples, so a 
 
 Change `settings.json` or `change.py` and preview again as often as you like. Previews don't count, but once `render` has drawn a frame the version is fixed: to change it more, make a new one from it.
 
-A saved look keeps the version's settings, its sky and its sun. The sun and sky keep their place beside the way the camera looks. Its picture finish becomes a camera style of the same name. Lamps and objects placed in one spot, and surfaces changed by `change.py`, stay behind: they belong to this shot.
+A saved look keeps the version's settings, its sky and its sun. The sun and sky keep their place beside the way the camera looks. Its camera style comes along: `--preset my-red-dawn` sets both, and a camera style named beside it wins. Lamps and objects placed in one spot, and surfaces changed by `change.py`, stay behind: they belong to this shot.
 
 A look is three choices that go together freely, one of each kind. {presets}.
 

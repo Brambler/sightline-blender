@@ -367,19 +367,25 @@ def saved_look(folder, addon, job):
     first = folder.new(changes=[{"light": {"sun": "custom", "direction": 40, "height": 30, "sky": "colour"},
                                  "storm": {"lightning": 1.0}, "finish": {"contrast": 1.3}, "quality": {"samples": 4}}], change=OUT.parent / "own.py", by="test")
     ident, told = folder.save_look(first, "Own  sky!", own, HERE_LOCAL, job)
-    doc = json.loads((own / "mood" / "own-sky.json").read_text(encoding="utf-8"))
+    doc = json.loads((own / "mood" / "my-own-sky.json").read_text(encoding="utf-8"))
     light = doc["settings"]["light"]
-    assert ident == "own-sky" and "1 lamp " in " ".join(told) and doc["label"] == "Own sky!", (ident, told, doc)
+    assert ident == "my-own-sky" and "1 lamp " in " ".join(told) and doc["label"] == "Own sky!", (ident, told, doc)
     assert light["direction"] == 40.0 and light["height"] == 30.0 and light["sun_colour"] == [1.0, 0.3, 0.1], light
-    assert "quality" not in doc["settings"] and not world.notes_of_this_pc(own / "mood" / "own-sky.blend")
+    assert "quality" not in doc["settings"] and not world.notes_of_this_pc(own / "mood" / "my-own-sky.blend")
     yaw = keep_look.camera_yaw(look.Shot(OUT / "shot"))
     assert abs(keep_look.wrap(yaw + doc["sun_from_camera"] - 40)) < 0.06, (yaw, doc)
     assert "changed" in read_json(first / "version.json")
-    style = json.loads((own / "camera" / "own-sky-camera.json").read_text(encoding="utf-8"))
-    assert style["settings"] == {"finish": {"contrast": 1.3}}, style
+    style = json.loads((own / "camera" / "my-own-sky-camera.json").read_text(encoding="utf-8"))
+    assert style["settings"] == {"finish": {"contrast": 1.3}} and doc["with"] == {"camera": "my-own-sky-camera"}, (style, doc)
+    assert doc["about"] == "Made by an assistant (test).", doc
 
     again = Folder(OUT, addon, own)
-    other = again.new(["own-sky"], changes=[{"light": {"height": 31}}], by="test")
+    other = again.new(["my-own-sky"], changes=[{"light": {"height": 31}}], by="test")
+    contrast = lambda v: read_json(v / "settings.json")["finish"]["contrast"]
+    named = read_json(other / "version.json")
+    assert contrast(other) == 1.3 and named["name"] == "Own sky!" and named["presets"]["camera"] == "my-own-sky-camera", named
+    film = again.schema.with_preset(again.schema.defaults(), again.presets["film"])["finish"]["contrast"]
+    assert contrast(again.new(["my-own-sky", "film"], by="test")) == film      # one chosen beside it wins
     (other / "change.py").unlink()
     again.scene(other, HERE_LOCAL, job)
     scene = bpy.context.scene

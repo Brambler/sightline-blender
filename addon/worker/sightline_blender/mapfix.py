@@ -11,7 +11,7 @@ from mathutils import Vector
 from . import absent, pov
 from .coords import to_blender
 
-MATERIALS = {"tint_masks": True, "second_layer": True, "steam": True, "metal": True, "overlay_tint": True}
+MATERIALS = dict.fromkeys(("tint_masks", "second_layer", "steam", "metal", "overlay_tint", "no_tint", "self_lit"), True)
 LAMP_SHINE = 0.4    # how strongly surfaces mirror the map's lamps; 1 is what the map's numbers give, 0.4 looks like CS2
 SHINE = "Lamp shine"
 

@@ -18,8 +18,7 @@ def flash_material(strength):
 def card():
     me=bpy.data.meshes.new('Muzzle flash'); me.from_pydata([(-1,-1,0),(1,-1,0),(1,1,0),(-1,1,0)],[],[(0,1,2,3)]); return me
 def fade(ld,how):
-    """CS2's flash light hardly fades along the gun; Blender's own fades with the square of the distance."""
-    if how=='Quadratic': return
+    """How the lamp fades: Quadratic, Linear or Constant (a Light Falloff node)."""
     ld.use_nodes=True; T=ld.node_tree; e=next(n for n in T.nodes if n.bl_idname=='ShaderNodeEmission'); f=T.nodes.new('ShaderNodeLightFalloff'); f.inputs['Strength'].default_value=1.; T.links.new(f.outputs[how],e.inputs['Strength'])
 def casing(kind,Z):
     l,r,n=Z["sizes"].get(kind,Z["default"]); P=[(0,0),(r*.9,0),(r,.0008),(r,.0014),(r*.82,.0018),(r*.82,.0026),(r*.95,.0034)]+([(r*.88,l*.7),(n,l*.82),(n,l),(n*.86,l),(n*.86,l*.8)] if n<r*.9 else [(n,l),(n*.86,l),(n*.86,l*.2)]); k=20; V=[]; F=[]
@@ -29,7 +28,7 @@ def casing(kind,Z):
 def add(file,space,F,G_,Z,local=None,Q=None):
     """`space` is the empty the gun hangs from (one_scene.join), so everything here is written where SourceMVM put the gun. F, G_, Z: settings flash, flash_light, casing."""
     from blender_take import scene_transform,SOURCE_TO_BLENDER
-    POWER,SIZE,PATH,size=F['power'],F['grow'],Z['path'],F['size']; d=json.load(open(file)); main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); v=bpy.data.scenes['First-person models']; V=v.camera; N=main.frame_end; col=space.users_collection[0]; mat=flash_material(F['strength']); mesh=card(); mesh.materials.append(mat); cases={}; R=random.Random(F['seed'])
+    POWER,SIZE,PATH,size=F['power'],F['grow'],Z['path'],F['size']; d=json.load(open(file)); main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); v=bpy.data.scenes['First-person models']; V=v.camera; N=main.frame_end; col=space.users_collection[0]; mat=flash_material(F['strength']); mesh=card(); mesh.materials.append(mat); cases={}; R=random.Random(F['seed']); LR=random.Random(F['seed']+3); UNIT=.0254
     from one_scene import VIEW; view=lambda f:VIEW[f]
     def new(name,data):
         o=bpy.data.objects.new(name,data); col.objects.link(o); o.parent=space; o.rotation_mode='QUATERNION'; return o
@@ -47,14 +46,14 @@ def add(file,space,F,G_,Z,local=None,Q=None):
             if f not in FR: FR=[x for x in FR if x<f]; break
         big=F['cards'] if F['on'] and not game else []; O=[new(f'Flash {num} {j}',mesh) for j in range(len(big))]; ld=bpy.data.lights.new(f'Flash light {num}','POINT'); ld.color=g['color']; ld.shadow_soft_size=g['radius']; fade(ld,g['fade']); ld.use_shadow=g['shadow'] or not g['gun_only']; lo=new(f'Flash light {num}',ld); guns=bpy.data.collections.get('First person in the map')
         if g['gun_only'] and guns: lo.light_linking.receiver_collection=guns   # as in CS2: the gun and hands glow, the ground doesn't
-        turn=R.random()*6.28
+        turn=R.random()*6.28; lo_,hi_=(g['at'],g['at']) if g['at'] else flash_fx.lamp(kind,files) if game else ([0]*3,[0]*3); at=Vector([LR.uniform(a,b)*UNIT for a,b in zip(lo_,hi_)])   # CS2 puts the lamp somewhere new for each shot
         for o in O: o.visible_shadow=False; o.visible_diffuse=False
         for i,f in enumerate(FR):
             m=scene_transform(d['muzzle'][f-1]); p=m.translation; fw=(m.to_quaternion()@(SOURCE_TO_BLENDER.to_3x3()@Vector((1,0,0)))).normalized(); C,_=view(f); face=C.to_quaternion()
             for o,(ahead,s) in zip(O,big):
                 q=size*s*SIZE[f-f0]; o.location=p+fw*size*ahead*SIZE[f-f0]; o.rotation_quaternion=face@Quaternion((0,0,1),turn+ahead); o.scale=(q,q,q); o.color=(*[POWER[f-f0]]*3,1)
                 for x in('location','rotation_quaternion','scale','color'): o.keyframe_insert(x,frame=f)
-            lo.location=p+fw*g['ahead']+C.to_quaternion()@Vector((0,1,0))*g['above']; lo.keyframe_insert('location',frame=f)
+            lo.location=m@(SOURCE_TO_BLENDER.to_3x3()@at); lo.keyframe_insert('location',frame=f)
         for o in(*O,lo): key(o,'hide_render',[False]*len(FR),f0,True)
         key(lo,(ld,'energy'),[g['on']*g['watts']*lamp[f-f0]*hush if f-f0<len(lamp) else 0. for f in FR],f0,0.)
         if Z['on'] and not any(k in kind for k in Z['none']):

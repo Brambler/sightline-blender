@@ -418,7 +418,10 @@ def lamps(scene, gain):
         if m.node_tree and LAMP.search(m.name.lower()):
             for n in m.node_tree.nodes:
                 if n.type == "BSDF_PRINCIPLED" and not n.inputs["Emission Strength"].is_linked:
-                    n.inputs["Emission Strength"].default_value *= min(gain, 2.0)
+                    # map_fixes.self_lit adds the map's stored light to the glow; only the glow is the lamp's.
+                    both = next((l.from_node for l in n.inputs["Emission Color"].links), None)
+                    own = both.inputs[0].links[0].from_node.inputs["Scale"] if both and both.label == "Glow and stored light" else None
+                    (own or n.inputs["Emission Strength"]).default_value *= min(gain, 2.0)
 
 
 def windows(share, strength=1.0, tone=(1.0, 0.66, 0.36)):
@@ -909,6 +912,8 @@ def quality(scene, shot, s, stored=False, stormy=False):
     # Even haze in 9.6 s a frame instead of 17.4, and it looks the same. Thick smoke turns flat and brighter with it, so that keeps the slow way.
     smoky = shot.doc["kind"] == "pov" or any(e["kind"] == "smoke" for e in shot.doc["effects"])
     c.volume_biased = not (smoky or stormy)     # and lightning in haze comes out wrong
+    # Among a map's two hundred lamps the light tree all but misses the muzzle flash's lamp on the gun and hands.
+    c.use_light_tree = shot.doc["kind"] != "pov"
     c.use_adaptive_sampling, c.adaptive_threshold = True, 0.02
     c.use_denoising, c.denoiser = s["denoise"], "OPENIMAGEDENOISE"
     c.denoising_use_gpu = True      # on the processor it takes longer than drawing the frame
