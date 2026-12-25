@@ -22,7 +22,7 @@ def show(o,frames):
     for f,v in [(max(frames[0]-1,0),True),(frames[0],False),(frames[-1]+1,True)]: o.hide_render=v; o.keyframe_insert('hide_render',frame=f)
 def others(bullets,T,main,mesh,new,off,seed=9):
     """The other players' tracers. The demo has where each shot started, its direction and how far it may miss, but not where it went. streaks.py reads
-    that from the recording's own picture; without it the miss is drawn at random. CS2 shows other players a little late (T['late'] frames), and the line runs on by T['others_step'] metres in each frame."""
+    that from the recording's own picture; without it the miss is drawn at random. CS2 shows other players a little late (T['late'] frames). The streak flies at T['others_speed'], so one from far off shows on two frames: a stretch at the shooter, then the rest past the camera."""
     from blender_take import source_position,SOURCE_TO_BLENDER
     R=random.Random(seed); t0=main.get('mvm_demo_in_tick',0); n=0
     mine={o.name for k in('First person in the map','Gun','Effects','Viewmodel') for c in [bpy.data.collections.get(k)] if c for o in c.all_objects}
@@ -42,12 +42,20 @@ def others(bullets,T,main,mesh,new,off,seed=9):
         if (o-eye).length<40*U: continue   # the watched player's own
         if b.get('miss'): m,w=b['miss']   # read from the recording's picture (streaks.py)
         d=(SOURCE_TO_BLENDER.to_3x3()@Vector((math.cos(a)*math.cos(y),math.cos(a)*math.sin(y),-math.sin(a)))).normalized(); s=d.cross(Vector((0,0,1))).normalized(); d=(d+s*m*math.cos(w)+s.cross(d)*m*math.sin(w)).normalized()
-        st=o+d*30*U-Vector((0,0,6*U)); v=end(st,d)-st; k_=T['others_step']/max(v.length,.01); G=[(f+late+j,(max(0,j*k_-.03),min(1,(j+1)*k_),T['others_strength'])) for j in range(min(6,math.ceil(1/k_))) if f+late+j<=main.frame_end]; h=new(f'Tracer of others {i}',mesh); h.visible_shadow=False
+        st=o+d*30*U-Vector((0,0,6*U)); v=end(st,d)-st; G=[(f+late+j,(a_,b_,T['others_strength'])) for j,(a_,b_) in enumerate(flight(v.length,T['others_speed']*U/main.render.fps,T['others_first'],T['others_trail'])) if f+late+j<=main.frame_end]; h=new(f'Tracer of others {i}',mesh); h.visible_shadow=False
         if not G: continue
         for x,(u0,u1,al) in G:
             h.location=st+v*u0; h.rotation_quaternion=v.to_track_quat('Z','Y'); h.scale=(T['others_radius'],T['others_radius'],v.length*(u1-u0)); h.color=(al,al,al,1); [h.keyframe_insert(k,frame=x) for k in('location','rotation_quaternion','scale','color')]
         show(h,[x for x,_ in G]); n+=1
     print('ONE tracers of others',n)
+def flight(length,step,first,trail):
+    """Where a streak is on its way in each frame: (tail, head) as shares of `length`. step: metres a frame, first: frames flown when it first shows, trail: its length in metres by frame, the last one kept."""
+    out=[]
+    for j in range(60):
+        head=(first+j)*step; tail=max(0.,head-trail[min(j,len(trail)-1)])
+        if tail>=length: break
+        out.append((tail/length,min(1.,head/length)))
+    return out or [(0.,1.)]   # one that lands sooner still shows once
 def add(file,space,T,B,landed=None,extras=None):
     """landed: {frame: (eye, direction, point or None)} from impacts.add."""
     from blender_take import scene_transform,source_position

@@ -13,6 +13,12 @@ def effect(kind,files):
         L=[l.split()[0] for l in run('-l','-e','vmdl_c').splitlines() if l.startswith('weapons/models/') and name in l and '/weapon_' in l]
         t=run('-f',L[0],'-a') if L else ''; m=[x for x in re.findall(r'particles/[a-z0-9_/]+\.vpcf',t) if 'casing' not in x and ('muz' in x)]; silent=[x for x in m if 'silenc' in x]; K[kind]=(silent if 'silencer' in kind and 'off' not in kind and silent else [x for x in m if 'silenc' not in x] or m or ['particles/unified_weapon_fx/uweapon_muzzleflash_pist.vpcf'])[0]; json.dump(K,open(keep,'w'))
     return K[kind]
+def lamp(kind,files):
+    """Where the effect's own light may sit, seen from the muzzle (ahead, left, up; units): the lowest and highest corner. The AK's is two back, two up and up to two to either side, new for each shot, and that alone decides how much of the gun glows."""
+    for n in files.tree(effect(kind,files)):
+        if any('StandardLight' in r['_class'] or 'OmniLight' in r['_class'] for r in F.on(files.read(n),'Renderers')):
+            o=[x for x in F.on(files.read(n),'Initializers') if x['_class']=='C_INIT_PositionOffset']; add_=lambda k:[sum(F.vec(x.get(k),random)[i] for x in o) for i in range(3)]; return add_('m_OffsetMin'),add_('m_OffsetMax')
+    return [0.]*3,[0.]*3
 def add(shots,muzzle,view,files,Q,ALL,new,fps,slow=1.):
     """shots: [(frame, gun)]. muzzle(frame): the muzzle's matrix with +x along the barrel, or None. view(frame): (camera matrix, picture width at 1 m).
     new(name, mesh): makes the object. Returns frames drawn."""

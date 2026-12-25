@@ -31,7 +31,7 @@ After it: `Source map fog`, then back faces hidden from the camera. The occlusio
 - One Sun, from the map's `light_environment`: strength 7.54 on Nuke, which is the game's value times pi. With the gun in the map's scene, walls shade it by themselves.
 - Reflections: the map's own 360-degree reflection picture (`Source cubemap`, 1024 x 512) sits in the World, for rays that hit nothing. Map surfaces near the gun reflect directly. 4 glossy bounces.
 - The importer's `Stationary light highlights` lamps are for shine only: diffuse, volume and transmission are off. Cycles ignores the importer's own way of saying that.
-- Muzzle flash: a separate small lamp at the muzzle, `flash_light` in `settings.py`. It lights the gun only, casts no shadow and hardly fades with distance (`shots.fade`), which is how CS2's looks. Checked beside CS2 on the AK.
+- Muzzle flash: a separate small lamp at the muzzle, `flash_light` in `settings.py`. It lights the gun and hands only and casts no shadow. Its place comes from the gun's own effect file; strength, colour and fade were matched beside CS2 on the full map, for the AK and the MP9. In a scene with many lamps turn Cycles' light tree off, or this light is nearly lost.
 
 ## 4. Exposure and view transform
 

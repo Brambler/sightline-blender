@@ -1,4 +1,4 @@
-"""Five things SourceMVM's importer leaves out of CS2's map materials, put back with the formulas of Source 2 Viewer's renderer
+"""Seven things SourceMVM's importer leaves out of CS2's map materials, put back with the formulas of Source 2 Viewer's renderer
 (ValveResourceFormat 549c8410, Renderer/Shaders/csgo/csgo_effects.frag.slang, csgo_complex, features/decal_texture_ps.slang):
  tint masks    the tint colours only the masked part of a texture (container trim, sign panels)
  second layer  F_DECAL_TEXTURE: a picture on the second UV map (radiation signs on containers)
@@ -6,6 +6,8 @@
  metal         a surface CS2 calls metal by one number (g_flMetalness) instead of a picture; the map converter writes no metal for those
  overlay tint  a tinted overlay that darkens what lies below (F_BLEND_MODE 3): twice its tint, as it is. The importer takes the tint through the gamma curve first,
                so Nuke's floor arrows took 7 % of the light away where CS2 takes about 65 %
+ no tint       F_NOTINT: a part of a coloured prop that keeps its own colour. The importer painted it too, so the concrete foot of Nuke's yellow posts came out brown
+ self lit      a surface that glows somewhere (lamps, windows, vending machines) got no stored light at all, so whatever does not glow on it was black: the end caps of Nuke's tube lamps
 Left out: depth feather (steam fading where it meets a wall) and fog on steam. Textures come from the installed game into `folder`, kept local."""
 import bpy,os,subprocess
 U=.0254
@@ -55,6 +57,32 @@ def overlay_tint():
         if B.is_linked or not A.is_linked or not sep or not com: continue
         t.links.new(A.links[0].from_socket,sep.inputs[0]); to=[l.to_socket for l in com.outputs[0].links]; v=t.nodes.new('ShaderNodeVectorMath'); v.operation='MULTIPLY'; v.label='Overlay tint'; v.inputs[1].default_value=tuple(B.default_value)[:3]; t.links.new(com.outputs[0],v.inputs[0]); [t.links.new(v.outputs[0],x) for x in to]; m['overlay_tint']=True; n.append(m.name)
     return n
+def no_tint():
+    n=[]
+    for m in bpy.data.materials:
+        v=vm(m)
+        if not v or not m.node_tree or not v.get('IntParams',{}).get('F_NOTINT'): continue
+        cf=next((x for x in m.node_tree.nodes if x.bl_idname=='ShaderNodeMix' and x.label=='Color Factor'),None); b=cf and next(i for i in cf.inputs if i.type=='RGBA' and i.name=='B')
+        if not cf or b.is_linked: continue
+        b.default_value=(1,1,1,1); n.append(m.name)
+    return n
+def self_lit():
+    """Adds the stored light to the glow, from the same place as the part's neighbours: the light probes for a prop, the light map for a wall. Before stored_light.py."""
+    from blender_take_lightmaps import FACE_MASK,sync_irradiance_inputs
+    G=lambda k:next((g for g in bpy.data.node_groups if g.name.startswith(k) and not g.library),None); probe,wall=G('Source probe irradiance'),G('Source baked irradiance'); at={}; n=[]
+    for o in bpy.data.objects:
+        if o.type!='MESH': continue
+        k=probe if 'source_probe_px' in o else wall if FACE_MASK in o.data.attributes else None
+        if k:
+            for s in o.material_slots:
+                if s.material: at.setdefault(s.material.name,[]).append(k)
+    for m in list(bpy.data.materials):
+        if m.name not in at or not m.node_tree or m.library or any(x.bl_idname=='ShaderNodeGroup' and x.node_tree and 'irradiance' in x.node_tree.name for x in m.node_tree.nodes): continue
+        t=m.node_tree; p=next((x for x in t.nodes if x.bl_idname=='ShaderNodeBsdfPrincipled'),None); e=p and p.inputs['Emission Color']; f=p and p.inputs['Emission Strength']
+        if not p or not e.is_linked or f.is_linked: continue
+        g=t.nodes.new('ShaderNodeGroup'); g.node_tree=max(set(at[m.name]),key=at[m.name].count); sync_irradiance_inputs(t,p,g)
+        a=t.nodes.new('ShaderNodeVectorMath'); a.operation='SCALE'; a.inputs['Scale'].default_value=f.default_value; t.links.new(e.links[0].from_socket,a.inputs[0]); b=t.nodes.new('ShaderNodeVectorMath'); b.operation='ADD'; b.label='Glow and stored light'; t.links.new(a.outputs[0],b.inputs[0]); t.links.new(g.outputs['Irradiance'],b.inputs[1]); t.links.new(b.outputs[0],e); f.default_value=1.; n.append(m.name)
+    return n
 def apply(q,folder,cli,pak,maps=()):
     W=wanted(q); names=sorted({t for w in W for t in [w[6]['mask'],w[6]['decal'],*([w[5].get(f'g_tMask{k}') for k in(1,2,3)] if w[6]['steam'] else [])] if t}); os.makedirs(folder,exist_ok=True); miss=fetch(names,folder,cli,pak,maps); n=dict(mask=0,decal=0,steam=0); odd=[]
     for m,s,I,F,V,T,do in W:
@@ -103,4 +131,4 @@ def apply(q,folder,cli,pak,maps=()):
             L.new(x.outputs[0],out.inputs['Surface']); m.cycles.emission_sampling='NONE'; n['steam']+=1
             for o in bpy.data.objects:
                 if o.type=='MESH' and any(k.material==m for k in o.material_slots): o.visible_shadow=False
-    print('ONE map fixes: metal by number',len(metal()) if q['metal'] else 'off','overlay tints',overlay_tint() if q['overlay_tint'] else 'off','| tint masks',n['mask'],'second layers',n['decal'],'steam',n['steam'],'textures',len(names),'missing',miss[:5],'skipped',odd[:8]); return n
+    print('ONE map fixes: metal by number',len(metal()) if q['metal'] else 'off','overlay tints',overlay_tint() if q['overlay_tint'] else 'off','untinted again',no_tint() if q['no_tint'] else 'off','self-lit parts given stored light',len(self_lit()) if q['self_lit'] else 'off','| tint masks',n['mask'],'second layers',n['decal'],'steam',n['steam'],'textures',len(names),'missing',miss[:5],'skipped',odd[:8]); return n

@@ -38,7 +38,7 @@ def arrange(main):
 def finish(q,shot_file,local,extras=None):
     """`local`: game (.../game/csgo), cache, source2viewer. `extras`: the demo's bullets and grenades (JSON). Returns what was built."""
     main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); FP=bpy.data.scenes['First-person models']
-    if any(q['map'][k] for k in('tint_masks','second_layer','steam','metal','overlay_tint')):
+    if any(q['map'][k] for k in('tint_masks','second_layer','steam','metal','overlay_tint','no_tint','self_lit')):
         import map_fixes; bpy.context.window.scene=main; G=str(local['game']); M_=main.get('mvm_map_asset','')
         map_fixes.apply(q['map'],os.path.join(str(local['cache']),'map-fixes'),str(local['source2viewer']),G+'/pak01_dir.vpk',[x for x in [G+'/maps/'+os.path.splitext(M_)[0]+'.vpk'] if os.path.exists(x)])
     v=os.path.join(str(local['game']),'maps',os.path.splitext(main.get('mvm_map_asset',''))[0]+'.vpk')
@@ -106,7 +106,7 @@ def finish(q,shot_file,local,extras=None):
     return dict(collections=A,scene=main.name,frames=main.frame_end,fps=main.render.fps,shots=len(d['shots']),hits=len(d['hits']),smokes=B('Recorded smoke'),fire=B('Recorded fire'))
 def quality(s,q):
     """Render settings on the finished scene."""
-    c=s.cycles; r=s.render; r.engine='CYCLES'; c.device='GPU'; c.samples=q['render']['samples']; c.use_denoising=True; c.denoiser='OPENIMAGEDENOISE'; c.denoising_prefilter='FAST'; c.denoising_use_gpu=True; r.resolution_percentage=q['render']['percent']; r.use_persistent_data=True
+    c=s.cycles; r=s.render; r.engine='CYCLES'; c.device='GPU'; c.samples=q['render']['samples']; c.use_light_tree=q['light']['tree']; c.use_denoising=True; c.denoiser='OPENIMAGEDENOISE'; c.denoising_prefilter='FAST'; c.denoising_use_gpu=True; r.resolution_percentage=q['render']['percent']; r.use_persistent_data=True
     r.image_settings.file_format='PNG'; r.image_settings.color_mode='RGB'; r.use_simplify=True; c.texture_limit_render=str(q['render']['textures'] or 'OFF')
 def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_size=1024,tell=None,map_file=None,extras=None):
     """`take`: a SourceMVM recording folder, only read. `local` as in finish(), plus sourcemvm (its folder with src/) and map_data_tool. importer_fixes: a folder with a newer blender_take_lightmaps.py and what it imports, used in place of SourceMVM's own.
