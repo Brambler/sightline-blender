@@ -210,7 +210,8 @@ class Folder:
         self.addon = addon
         self.own_presets = Path(own_presets) if own_presets and Path(own_presets).is_dir() else None
         self.schema = Schema(addon / "settings.json")
-        self.presets = load_presets(self.schema, *(d for d in (addon / "presets", self.own_presets) if d))
+        self.left_out = {}
+        self.presets = load_presets(self.schema, addon / "presets", self.own_presets, self.left_out)
         if not (root / "shot" / "shot.json").is_file():
             raise Stop("This isn't a render folder: shot/shot.json is missing.")
         self.shot_doc = read_json(root / "shot" / "shot.json")
@@ -238,9 +239,12 @@ class Folder:
             shutil.copytree(self.addon / "worker", tools / "worker", ignore=quiet)
             (tools / "pov").mkdir()        # the one part of the player views' builder that every look needs
             shutil.copyfile(self.addon / "pov" / "stored_light.py", tools / "pov" / "stored_light.py")
-            for d in (self.addon / "presets", self.own_presets):
-                if d:
-                    shutil.copytree(d, tools / "presets", ignore=quiet, dirs_exist_ok=True)
+            shutil.copytree(self.addon / "presets", tools / "presets", ignore=quiet)
+            for p in self.presets.values():     # the user's own too, but not a damaged one
+                if self.own_presets in p["file"].parents:
+                    for f in filter(Path.is_file, (p["file"], p["file"].with_suffix(".blend"))):
+                        (tools / "presets" / p["kind"]).mkdir(exist_ok=True)
+                        shutil.copyfile(f, tools / "presets" / p["kind"] / f.name)
             (tools / "textures").mkdir(exist_ok=True)
             for picture in (self.addon / "textures").iterdir():    # scenes read these, so they are added, never replaced
                 if not (tools / "textures" / picture.name).exists():
@@ -300,6 +304,8 @@ class Folder:
         before, named = values, {}
         for name_ in presets:
             p = self.presets.get(name_)
+            if p is None and name_ in self.left_out:
+                raise BadSetting(f"The saved look {name_} can't be used: {self.left_out[name_]}.")
             if p is None:
                 raise BadSetting(f"There is no preset {name_}. There are: {', '.join(self.presets)}.")
             if p["kind"] in named:
@@ -335,7 +341,7 @@ class Folder:
             from . import keep_look
             yaw = keep_look.camera_yaw(look.Shot(self.root / "shot"))
             values["light"]["direction"] = round(keep_look.wrap(yaw + mood["sun_from_camera"]), 1)
-        sky = source / SKY_FILE if source and "mood" not in named else self.preset_file(mood).with_suffix(".blend") if mood.get("own_sky") else None
+        sky = source / SKY_FILE if source and "mood" not in named else mood["file"].with_suffix(".blend") if mood.get("own_sky") else None
         script = None
         if change:
             script = Path(change).read_text(encoding="utf-8")
@@ -365,13 +371,6 @@ class Folder:
             "by": by, "from": source.name if source else None, "presets": looks, "quality": quality, "note": note,
             "changed": differences(self.schema, before, values) if source else []})
         return folder
-
-    def preset_file(self, preset):
-        for d in (self.own_presets, self.addon / "presets"):
-            f = d / preset["kind"] / f"{preset['id']}.json" if d else None
-            if f and f.is_file():
-                return f
-        return self.addon / "presets" / preset["kind"] / f"{preset['id']}.json"
 
     def save_look(self, version, name, presets, local, job):
         """A finished version's look as a mood for other shots."""

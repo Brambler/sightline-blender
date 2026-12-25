@@ -410,6 +410,36 @@ def saved_look(folder, addon, job):
     assert (child / "sky.blend").is_file() and not (again.new(["night"], parent=other.name, by="test") / "sky.blend").exists()
     refused("a look with a taken name", lambda: folder.save_look(first, "Night", own, HERE_LOCAL, job))
 
+    # Renamed in Sightline, it is safe from a new one under its first name; saving under its new name replaces it.
+    files = lambda: {str(f.relative_to(own)): f.read_bytes() for f in own.glob("*/*") if f.is_file()}
+    at = own / "mood" / "my-own-sky.json"
+    at.write_text(json.dumps({**doc, "label": "My first"}), encoding="utf-8")
+    (own / "camera" / "my-own-sky-film.json").write_text(json.dumps({"label": "Mine", "settings": {}}), encoding="utf-8")
+    (own / "mood" / "my-torn.json").write_text("{", encoding="utf-8")
+    before = files()
+    again = Folder(OUT, addon, own)
+    ident, _ = again.save_look(first, "Own sky!", own, HERE_LOCAL, job)
+    after = files()
+    assert ident == "my-own-sky-2" and all(after[f] == before[f] for f in before), (ident, set(after) ^ set(before))
+    style = json.loads((own / "camera" / f"{ident}-camera.json").read_text(encoding="utf-8"))
+    assert style["made_for"] == ident and read_json(own / "mood" / f"{ident}.json")["with"] == {"camera": f"{ident}-camera"}
+    # Replaced by one that wears a style of the add-on's and has no sky: its own style and sky go, the rest stays.
+    plain = again.new(["film"], by="test")
+    (plain / "change.py").unlink()
+    again.scene(plain, HERE_LOCAL, job)
+    assert again.save_look(plain, "own SKY!", own, HERE_LOCAL, job)[0] == ident
+    assert files().keys() == before.keys() | {str(Path("mood", f"{ident}.json"))} and all(files()[f] == before[f] for f in before)
+    assert read_json(own / "mood" / f"{ident}.json")["with"] == {"camera": "film"}
+    # The render's own tools hold copies of the looks, not of the damaged one, and work beside the user's own.
+    again = Folder(OUT, addon, own)
+    again.guide()
+    have = {f.stem for f in (OUT / "tools" / "presets").glob("*/*.json")}
+    assert {"my-own-sky", ident, "night"} <= have and "my-torn" not in have, have
+    assert (OUT / "tools" / "presets" / "mood" / "my-own-sky.blend").is_file()
+    beside = Folder(OUT, OUT / "tools", own)
+    assert (beside.new(["my-own-sky"], by="test") / "sky.blend").is_file()
+    refused("a damaged look", lambda: beside.new(["my-torn"], by="test"))
+
 
 def main():
     recorded_ticks()

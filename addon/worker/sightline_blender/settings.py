@@ -3,6 +3,7 @@
 import copy
 import json
 import math
+import re
 
 
 class BadSetting(ValueError):
@@ -101,21 +102,102 @@ def number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
-def load_presets(schema, *folders):
-    """{id: preset} from presets/<kind>/<id>.json, in the order they are shown. Every id is used once."""
-    found = []
-    for folder in folders:
-        for f in sorted(folder.glob("*/*.json")):
-            if f.parent.name in schema.kinds:
-                found.append({**json.loads(f.read_text(encoding="utf-8")), "id": f.stem, "kind": f.parent.name})
+MINE = "my-"      # how the name of every look saved by the user begins, so it never meets one that comes with the add-on
+
+
+def read_preset(schema, file):
+    """A preset's file, checked. Raises BadSetting saying what is wrong with it."""
+    try:
+        p = json.loads(file.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError) as e:
+        raise BadSetting(f"it can't be read ({e})") from None
+    if not isinstance(p, dict) or not isinstance(p.get("label"), str) or not p["label"].strip():
+        raise BadSetting("it has no label")
+    if not isinstance(p.get("settings"), dict) or not isinstance(p.get("with", {}), dict) or not all(
+            isinstance(i, str) for i in p.get("with", {}).values()):
+        raise BadSetting("its settings aren't written as {group: {setting: value}}")
+    if type(p.get("order", 100)) is not int or abs(p.get("order", 100)) >= 2 ** 63 or not number(p.get("sun_from_camera", 0)):
+        raise BadSetting("its order isn't a whole number, or its sun_from_camera isn't a number")
+    if not isinstance(p.get("about", ""), str):
+        raise BadSetting("its about isn't text")
+    try:
+        (json.dumps(p, ensure_ascii=False) + file.name).encode("utf-8")
+    except UnicodeEncodeError:
+        raise BadSetting("it holds text that can't be written") from None
+    p.update(id=file.stem, kind=file.parent.name, file=file)
+    schema.merge(schema.defaults(), p["settings"])
+    schema.with_preset(schema.defaults(), p)
+    return p
+
+
+def load_presets(schema, built_in, own=None, left_out=None):
+    """{id: preset} from <folder>/<kind>/<id>.json, in the order they are shown. Every id is used once.
+
+    `own` holds the user's own looks. One of those that is damaged, or has a name that is in use, is left out and goes
+    into `left_out` as {id: why}; it never stops the others. A render's tools hold copies of them: the user's own win.
+    """
+    found, left_out = {}, {} if left_out is None else left_out
+    for folder in filter(None, (built_in, own)):
+        for file in (f for kind in schema.kinds for f in sorted((folder / kind).glob("*.json"))):
+            mine = folder is own or file.stem.startswith(MINE)
+            try:
+                p, other = read_preset(schema, file), found.get(file.stem)
+                if other and not (folder is own and other["id"].startswith(MINE) and own not in other["file"].parents):
+                    raise BadSetting(f"another one is called {file.stem} too")
+            except Exception as e:      # whatever is wrong with it, it is one file of the user's
+                if not mine:
+                    raise BadSetting(f"The preset {file.parent.name}/{file.name} can't be used: {e}") from None
+                left_out[file.stem] = str(e).encode("ascii", "backslashreplace").decode()
+                print(f"Left out the saved look {file.parent.name}/{ascii(file.name)}: {left_out[file.stem]}")
+                continue
+            found[file.stem] = p
     kinds = list(schema.kinds)
-    found.sort(key=lambda p: (kinds.index(p["kind"]), p.get("order", 100), p["id"]))
-    out = {}
-    for p in found:
-        if p["id"] in out:
-            raise BadSetting(f"Two presets are called {p['id']}.")
-        out[p["id"]] = p
-    return out
+    return {p["id"]: p for p in sorted(found.values(), key=lambda p: (kinds.index(p["kind"]), p.get("order", 100), p["id"]))}
+
+
+def own_id(schema, folder, mine, wanted):
+    """A name for a new look's file in `folder` that nothing there has, or is still asked for by."""
+    asked = {i for p in mine.values() for i in p.get("with", {}).values()}
+    n, ident = 1, wanted
+    while ident in asked or any((folder / kind / f"{ident}{end}").exists() for kind in schema.kinds for end in (".json", ".blend")):
+        n, ident = n + 1, f"{wanted}-{n + 1}"
+    return ident
+
+
+def look_to_save(schema, folder, mine, others, label):
+    """Where a look called `label` goes: (its id, the user's own look it replaces or None).
+
+    It replaces one only when that is what the user sees by this name now. The name of its file says nothing: a renamed
+    look keeps its file, and "Red dawn!" is another look than "Red dawn". `others` are all the presets there are.
+    """
+    def named(p):
+        return p["kind"] == "mood" and p["label"].strip().lower() == label.lower()
+
+    old = next((p for p in mine.values() if named(p) and p["id"].startswith(MINE)), None)
+    if old:
+        return old["id"], old
+    if any(named(p) and not p["id"].startswith(MINE) for p in (*others.values(), *mine.values())):
+        raise BadSetting(f"There already is a look called {label}. Choose another name.")
+    slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:40].strip("-")
+    if not slug:
+        raise BadSetting("Give the look a name with letters or numbers in it.")
+    return own_id(schema, folder, mine, MINE + slug), None
+
+
+def style_label(presets, label, was):
+    """What the camera style made for a look is called: like the look, unless another style has that name."""
+    taken = any(p["kind"] == "camera" and p["id"] != (was or {}).get("id") and p["label"].strip().lower() == label.lower()
+                for p in presets)
+    return f"{label} (look)" if taken else label
+
+
+def made_style(mine, old):
+    """The camera style that was made for the look `old`, unless another look wears it too."""
+    style = mine.get((old or {}).get("with", {}).get("camera"))
+    if style and style.get("made_for") == old["id"] and not any(
+            style["id"] in p.get("with", {}).values() for p in mine.values() if p["id"] != old["id"]):
+        return style
+    return None
 
 
 def parse_set(schema, text):
