@@ -10,12 +10,12 @@ DEFAULTS=dict(
  light=dict(gun_apart=False,samples=True,gun=1.,smooth=9,bounces=0,once=True,sun_shine=True),
  # shadows in the map's baked sunlight. reach: how far to look towards the sun, lift: gap above the surface, both in metres
  sun_shadows=dict(on=True,players=True,props=True,cables=True,world=True,cutouts=['chainlink','fence','grating','railing','wires'],through=4,edge=[.1,.45],reach=150.,lift=.01),
- # smoke. shape: the outline the recorded cells give, padded and softened by so many cells, never further than `reach` cells from one; false: the importer's round dome
+ # smoke. shape: how far it spreads from its middle through open space, in cells of 12 units (`reach`), how much harder up and down than sideways (`flat`), its soft rim (`pad`, `soft`); on false: the importer's round dome
  # tint: how much of the team colour in the recording to keep; CS2's own picture shows none of it. density: times the importer's. edge: where the soft rim starts and where the smoke is full
  # white: how much sun it passes on, red green blue; sun: the sun's strength on smoke alone. sky, fill: the light it gives off by itself, at its top and everywhere, in `color`; more of it hides the sun's shading
  # top: how closely that light keeps to the top. indoors: how much of `sky` is left for a cloud with a ceiling above it
  # detail, drift: how fine the billows are and how far they push the rim. wisps: loose streaks CS2 doesn't show
- smoke=dict(on=True,wisps=False,shape=dict(on=True,pad=1.7,soft=1.1,reach=4.7),edge=[0.,.65],tint=0.,density=2.4,white=[.64,.79,.97],sun=1.65,sky=1.2,top=6.,indoors=.18,fill=0.,color=[.53,.56,.62],bright=1.,detail=5.,drift=1.3), fire=dict(on=True),
+ smoke=dict(on=True,wisps=False,shape=dict(on=True,flat=1.7,reach=16.,pad=2.,soft=1.1),edge=[0.,.65],tint=0.,density=2.4,white=[.615,.765,1.],sun=1.65,sky=1.2,top=6.,indoors=.18,fill=0.,color=[.53,.56,.62],bright=1.,detail=5.,drift=1.3), fire=dict(on=True),
  # cs2: the gun's own effect from the game, a new pick of flames and streaks each shot; its strength, size, wide halo and how long to follow it. simple: one round flame, set by the second line
  flash=dict(on=True,cs2=dict(on=True,strength=.75,size=.9,drift=.3,glow=.05,steady=0.,play=1.,late=1.,late_size=1.,tint=[1.,1.,1.],first=.75,first_pistol=.35,smoke_light=.35,streak=[.6,2.4],streak_pale=0.,streak_start=.5,streak_life=0.,haze=0.,haze_size=8.,haze_color=[1.,.45,.25],weak=0.,weak_look=dict(strength=.13,size=2.3,tint=[1.,.5,.4]),weak_first=dict(strength=.04,tint=[1.,.75,.25]),haze_vary=[.5,1.2],near=None,seconds=.12,seed=4,always=['ak47'],
   guns=dict(ak47=dict(size=.57,drift=.08,glow=0.,steady=.062,play=.55,late=.3,late_size=.6,tint=[1.,1.2,.8],haze=.5,haze_size=10.,haze_color=[1.,.72,.32],weak=.3),

@@ -163,18 +163,18 @@ The gun needed no lift. One cost: very rough surfaces mirror glowing walls less 
 
 Our clouds were white, round and hard, like cauliflower. CS2's are grey-blue, bright on top, and dark where a roof keeps the sun off. Four causes:
 
-- **Outline.** CS2 records which 12-unit cells hold smoke, with gaps between them. The importer fills the gaps with a round blob: 10,372 cells where 1,642 were recorded. `smoke_shape.py` wraps the recorded cells instead, pads them by 1.7 cells and softens the edge. It adds nothing further than 4.7 cells from recorded smoke, so smoke can't fill the room next door.
+- **Outline.** The recording doesn't hold the smoke. It holds the map around it: a cube of 32 cells a side (12 units each), sent in blocks of 4x4x4 as the smoke reaches them, and a block's bits are its *solid* cells. Checked on the AK clip's demo: none of 175 smoke middles lies in such a cell, the cells never change once sent, and above the ground they sit on map surfaces 3 to 6 times as often as open cells do. SourceMVM's importer reads the bits as smoke, so it drew a dome around pieces of floor and wall. `smoke_shape.py` lets the smoke spread from its middle through the open cells instead, up to `reach` (16) cells along the way, with up and down counting 1.7 times as far (`flat`). Walls stop it, also its soft rim. `flat` and `reach` were fitted to CS2's outline in two throws; clouds in small rooms and the first moments after a throw are untested.
 - **Sun.** The importer's cloud mostly glows by itself, and that hides the sun's shading. The smoke now has its own copy of the sun, 1.65 times as strong as the walls' sun, and far less glow. The sharp diagonal line under the garage roof comes from that.
 - **Top.** What glow is left stays at the very top (`smoke.top`). CS2's top is about twice as bright as its middle.
 - **A ceiling above.** Such a cloud must not get a white top. `open_sky` looks straight up from 25 points; with less than half of them free, the glow goes down, to `smoke.indoors` at least.
 
-On the full map CS2 is within 1.0 to 1.2 times ours at the foot, middle and top of the cloud in frame 20. `smoke.shape.on` false gives the importer's dome back.
+On the full map, five frames of the AK clip: the cloud is as wide as CS2's, and the middle and foot of its sunlit side average 9 % from CS2's brightness (worst: the foot in frame 190, 32 % too bright). The colour (`smoke.white`) is within 3 % in red and 5 % in blue, except the shaded side of frame 230 (7 %). `smoke.shape.on` false gives the importer's dome back.
 
 ### Not right yet
 
 - Garage floors are too bright: about 1.35 times CS2's picture value on the left of the floor in frame 230 of the AK clip (1.5 before the Wingman door was taken out); the right side matches. Cause of the rest unknown.
 - In the sun, blue walls are 8 to 9 % too dark, and the front of the red container is still 7 to 24 % too bright.
-- Smoke: our cloud rises to a point where CS2's has a flat top, and once it has spread out its middle is about 1.4 times too bright.
+- Smoke: our cloud's top is a little higher than CS2's, and its dark side under a roof ends more steeply. The flash of a shot turns the whole cloud beige; in CS2 only the smoke near the muzzle gets orange.
 - Leaves cast no mesh shadow: the sun's ray in `sun_shadows.py` stops at the card and lets the light through. Only fences and gratings have their picture read (`sun_shadows.cutouts`).
 - The second shot of an AK burst throws its casing a little lower than CS2's. Casing paths after the first shot are measured for the AK only.
 - MP9: when it fires, the fingertips nearest the muzzle get about half of CS2's light; knuckles, sleeve and gun are close. Checked in the small test scene, not on the map yet.
