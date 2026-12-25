@@ -34,6 +34,10 @@ def patches(file,first,last,dt):
         if cells: out[k]=(f0,cells)
     return out
 class Blast(F.Burst): full=True
+def cooling(age,E):
+    """(brightness, opacity) of a burst's fireball this many seconds after the bottle broke. White-hot, then dark smoke, then gone, as in the recording:
+    yellow at .5 s, black smoke at .67, nearly gone at .9. The files leave the cards their full light until they die, up to 1.5 s."""
+    a,b=E['cools']; c,d=E['gone']; return .003**min(max((age-a)/(b-a),0),1),1-min(max((age-c)/(d-c),0),1)
 class Flame(Blast):
     """One flame. The files start it with settings that hang on the fire's age, its own place and its parent; those are read here."""
     def __init__(s,doc,at,out,R,age,size,middle):
@@ -67,7 +71,7 @@ class Flame(Blast):
         if l>s.most: p['v']=[a*s.most/l for a in p['v']]
 def halo(at,r,c,a):
     """The glow CS2's bloom leaves round something bright."""
-    return dict(kind='sprite',x=list(at),r=r,a=a,c=c,power=1.,add=True,tex='soft',seq=0,frame=0.,roll=0.,rnd=0.,fresh=0.,lit=0.,small=0.,big=1e9,fade=(1e9,2e9),flip=False,ramp=None,lum=False,bloom=False,blood=True,flat=False)
+    return dict(kind='sprite',drape=True,x=list(at),r=r,a=a,c=c,power=1.,add=True,tex='soft',seq=0,frame=0.,roll=0.,rnd=0.,fresh=0.,lit=0.,small=0.,big=1e9,fade=(1e9,2e9),flip=False,ramp=None,lum=False,bloom=False,blood=True,flat=False)
 def from_demo(fires,first,last):
     """The same from the demo itself: exact ticks, and the first patch of each fire, which the journal leaves out."""
     out={}
@@ -124,6 +128,7 @@ def add(scene,file,files,Q,E,extras=None):
         for k in('x','tail'):
             if k in s: s[k]=list(turn@Vector(s[k]))
         return s
+    ground=impacts.Solid(scene,[source_position(p) for _,cells in P.values() for p,_,_ in cells]) if E['soft'] else None
     for f in range(1,N+1):
         while i<len(born) and born[i][0]<=f:
             t,k,x,out,d,size,age,end=born[i]; z=Flame(doc[k],x,out,R,age,size,d); z.name=k; live.append((t,end,z)); i+=1; back=(f-t)*dt
@@ -143,9 +148,9 @@ def add(scene,file,files,Q,E,extras=None):
             kind_=getattr(z,'name','')
             for s in T:
                 if s['bloom'] and not E['glow']: continue
-                r=s['r']
+                r=s['r']; heat,left=cooling((f-t)*dt,E) if end is None and s['lit']<.5 else (1.,1.)
                 for a,b in getattr(z,'limits',()): r=min(max(r,a),b)
-                solid=1. if end is None or s['lit']>=.5 else 1-E['clear']; S.append((place(dict(s,blood=True,r=r*E['size']*(E['ground_size'] if 'groundfire_main' in kind_ else 1.),a=min(1,s['a']*gone*solid),power=s['power']*(1. if s['lit']>=.5 else E['burst_strength'] if end is None else E['strength']*(E['edge_strength'] if 'outline' in kind_ else 1.)/solid))),light_))
+                solid=1. if end is None or s['lit']>=.5 else 1-E['clear']; S.append((place(dict(s,blood=True,r=r*E['size']*(E['ground_size'] if 'groundfire_main' in kind_ else 1.),a=min(1,s['a']*gone*solid)*left,power=s['power']*heat*(1. if s['lit']>=.5 else E['burst_strength'] if end is None else E['strength']*(E['edge_strength'] if 'outline' in kind_ else 1.)/solid))),light_))
         live=keep
         if E['halo']:
             for f0,mid,own_ in bursts:
@@ -155,7 +160,7 @@ def add(scene,file,files,Q,E,extras=None):
                 on=[p for p,a,b in cells if a+.4/dt<=f<=b]
                 for p in on: S.append((place(halo((p[0],p[1],p[2]+22),95.,(1.,.8,.55),.05*E['halo'])),light_))
         if not S: continue
-        z=impacts.draw(S,at(f),wide,files,mats,dict(Q,sparks=1.,pull=E['pull']),name='Fire')
+        z=impacts.draw(S,at(f),wide,files,mats,dict(Q,sparks=1.,pull=E['pull'],solid=ground),name='Fire')
         if z: o=bpy.data.objects.new('Fire flames %d'%f,z[0]); o.location=z[1]; col.objects.link(o); impacts.plain(o); impacts.show(o,f,f); drawn+=1; most=max(most,len(z[0].polygons))
     for key,cells,mid in lamps if E['light'] else ():
         L=bpy.data.lights.new('Fire light '+key.split('-')[0],'POINT'); L.color=E['light_color']; L.specular_factor=E['shine']; o=bpy.data.objects.new(L.name,L); far=max((math.dist(mid,p) for p,_,_ in cells),default=0); L.shadow_soft_size=max(.3,far*U*.6); o.location=source_position((mid[0],mid[1],mid[2]+E['light_up'])); col.objects.link(o); o.visible_camera=False; r=random.Random(key); a_=1.
@@ -163,5 +168,5 @@ def add(scene,file,files,Q,E,extras=None):
             on=sum(min(1,(f-a+1)*dt/.4)*(1 if f<=b else max(0,1-(f-b)*dt/.35)) for _,a,b in cells if f>=a)
             if f%3==1: a_=r.uniform(1-E['flicker'],1+E['flicker'])
             if f%3==1 or f==N: L.energy=E['light']*on*a_; L.keyframe_insert('energy',frame=f)
-    scene.cycles.transparent_max_bounces=max(scene.cycles.transparent_max_bounces,LAYERS); print('ONE fire: fires',len(P),'patches',sum(len(c) for _,c in P.values()),'from',[f for f,_ in P.values()],'flames',len(born),'bursts',len(bursts),'frames',drawn,'most cards',most,'importer flames hidden',len(old)); return len(P)
+    scene.cycles.transparent_max_bounces=max(scene.cycles.transparent_max_bounces,LAYERS); print('ONE fire: fires',len(P),'patches',sum(len(c) for _,c in P.values()),'from',[f for f,_ in P.values()],'flames',len(born),'bursts',len(bursts),'frames',drawn,'most faces',most,'map faces round it',ground.faces if ground else 0,'importer flames hidden',len(old)); return len(P)
 light_=[(.35,)*3]*6
