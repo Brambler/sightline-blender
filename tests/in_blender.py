@@ -466,6 +466,42 @@ def saved_look(folder, addon, job):
     refused("a damaged look", lambda: beside.new(["my-torn"], by="test"))
 
 
+def worker(*argv):
+    """The worker as Sightline starts it. It sends what it prints to the folder's log, so that is put back after."""
+    import run
+    kept, out, err = [os.dup(1), os.dup(2)], sys.stdout, sys.stderr
+    try:
+        return run.main([str(a) for a in argv])
+    finally:
+        sys.stdout.flush()
+        sys.stdout, sys.stderr = out, err
+        for i, fd in enumerate(kept, 1):
+            os.dup2(fd, i)
+            os.close(fd)
+
+
+def in_one_go(away):
+    """How Sightline renders on other computers: one step that makes a version and packs it, the frames from elsewhere, and
+    one step that takes them in, draws what is missing and makes the video."""
+    shutil.rmtree(away, ignore_errors=True)
+    local = away.with_name("local.json")
+    local.write_text(json.dumps({**HERE_LOCAL, "presets": str(away.with_name("no-presets"))}), encoding="utf-8")
+    had = {p.name for p in (OUT / "versions").iterdir()}
+    code = worker("make", OUT, "--local", local, "--preset", "night", "--quality", "draft", "--job", away)
+    told = read_json(OUT / "progress.json")
+    assert code == 0 and told["status"] == "done", told
+    made, = {p.name for p in (OUT / "versions").iterdir()} - had
+    assert told["version"] == made and not list((OUT / "versions" / made).glob("frames/*")), "it drew something here"
+    every = read_json(away / "job.json")["frames"]
+    parcel.run(away, sorted(every)[:-1], Job(away))
+    code = worker("render", OUT, made, "--local", local, "--job", away)
+    told = read_json(OUT / "progress.json")
+    assert code == 0 and told["status"] == "done", told
+    assert told["result"]["frames"]["done"] == len(every) and (OUT / "versions" / made / told["result"]["video"]["file"]).is_file()
+    local.unlink()
+    shutil.rmtree(away)
+
+
 def main():
     recorded_ticks()
     storm()
@@ -632,6 +668,7 @@ def main():
     assert parcel.collect(OUT, five, away) == 2 and parcel.collect(OUT, five, away) == 0
     folder.make(five, HERE_LOCAL, job, frames=[1, 2, 9])
     refused("frames of another version", lambda: parcel.collect(OUT, one, away))
+    in_one_go(away.with_name("job-in-one"))
     stray = away / "inputs" / "extra.png"
     stray.write_bytes(b"x")
     refused("a file that isn't listed", lambda: parcel.run(away, [2], away_job))

@@ -66,7 +66,8 @@ def arguments(argv):
     p.add_argument("--by", default="")
     p.add_argument("--frames", help="1-60 or 1,30,90")
     p.add_argument("--preview", action="store_true", help="with make: only a preview")
-    p.add_argument("--job", type=Path, help="with pack and collect: the job's folder")
+    p.add_argument("--job", type=Path, help="with pack and collect: the job's folder; with make: a new folder to pack the version "
+                                             "into, not drawn here; with render: take that job's frames in first")
     p.add_argument("--to", type=Path, help="with save-look: another folder of presets than Sightline's own")
     p.add_argument("--no-video", action="store_true")
     return p.parse_args(argv)
@@ -177,11 +178,14 @@ def main(argv):
             folder.measure(version, local, job, args.change)
             job.finish("done", "The script ran; what it printed is at the end of log.txt. Nothing was saved.")
             return 0
-        if args.command in ("pack", "collect"):
+        if args.command == "render" and args.job:
+            from sightline_blender import parcel
+            parcel.collect(root, version, args.job)
+        if args.command in ("pack", "collect") or args.command == "make" and args.job:
             from sightline_blender import parcel
             if args.job is None:
                 raise Stop("Say where the job is with --job.")
-            if args.command == "pack":
+            if args.command != "collect":
                 folder.scene(version, local, job)
                 packed = parcel.pack(folder, version, args.job)
                 size = sum(i["size"] for i in packed["inputs"])

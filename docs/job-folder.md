@@ -54,6 +54,8 @@ blender --background --factory-startup --disable-autoexec --python-exit-code 1 -
 run collect <render folder> <version> --job <job folder>
 ```
 
+In one go, as Sightline does it: `run make <render folder> … --job <new folder>` makes a version and packs it without drawing, and `run render <render folder> <version> --job <job folder>` takes the pictures in, draws what is still missing and makes the video.
+
 `job` ends with code 0 (done), 1 or 2 (failed; the reason is in `progress.json`), 3 (cancelled), 4 (out of memory).
 
 The scene and textures hold Valve's files. They go only to machines of the person who rendered the shot. The scene and its pictures are deleted there when the frames are back. Textures may stay for up to 24 hours after their last use, at most 20 GB in all, so the next look starts sooner. *Free it now* deletes them at once, and closing the helper does too.
