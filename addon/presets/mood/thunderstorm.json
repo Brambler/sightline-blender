@@ -1,7 +1,7 @@
 {
   "label": "Thunderstorm",
   "about": "Heavy rain at dusk, wet ground and lightning.",
-  "order": 11,
+  "order": 1,
   "settings": {
     "world": {
       "wet": 1.0
