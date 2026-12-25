@@ -1,0 +1,60 @@
+diff --git a/AfxHookSource2/CMakeLists.txt b/AfxHookSource2/CMakeLists.txt
+index bdd6f34..3a2be5d 100644
+--- a/AfxHookSource2/CMakeLists.txt
++++ b/AfxHookSource2/CMakeLists.txt
+@@ -216,7 +216,7 @@ add_custom_command(OUTPUT "${ENVIRONMENT_SHADER_BUNDLE}/ready.stamp"
+     USES_TERMINAL
+     VERBATIM)
+ add_custom_target(EnvironmentShaderBundle DEPENDS "${ENVIRONMENT_SHADER_BUNDLE}/ready.stamp")
+-add_dependencies(${PROJECT_NAME} EnvironmentShaderBundle)
++# The recording hook needs neither the weather shader bundle nor the script snippets (npm).
+ # Bundle file names are content hashes and an install only adds files, so every shader change
+ # used to leave its old .cso behind in the staged folder. Clear it first: the staged set is then
+ # exactly this build's.
+@@ -229,7 +229,6 @@ install(DIRECTORY "${ENVIRONMENT_SHADER_BUNDLE}/"
+ add_dependencies(${PROJECT_NAME}
+     OpenEXR
+     AfxHookSource2Shaders
+-    AfxHookSource2Snippets
+ )
+ 
+ SET(AFXHOOKSOURCE2SNIPPETS_OUTPUTS ${AFXHOOKSOURCE2SNIPPETS_OUTPUTS} PARENT_SCOPE)
+diff --git a/AfxHookSource2/Filmmaker/Environment/EnvironmentRender.cpp b/AfxHookSource2/Filmmaker/Environment/EnvironmentRender.cpp
+index d30b094..4525936 100644
+--- a/AfxHookSource2/Filmmaker/Environment/EnvironmentRender.cpp
++++ b/AfxHookSource2/Filmmaker/Environment/EnvironmentRender.cpp
+@@ -243,7 +243,7 @@ std::future<std::vector<PreparedShader>> pendingShaders;
+ bool devicePending = false;
+ bool shaderPreparationFailed = false;
+ std::atomic<bool> rendererReady{false};
+-std::vector<PreparedShader> PrepareShaders() {
++std::vector<PreparedShader> PrepareShaders() { if(!std::getenv("MVM_ENV_SHADERS"))throw std::runtime_error("left out of this build");
+     const ULONGLONG started=GetTickCount64();
+     const auto requests=EnvironmentShaderRequests();
+ 
+diff --git a/AfxHookSource2/main.cpp b/AfxHookSource2/main.cpp
+index 09a6c47..8ff2596 100644
+--- a/AfxHookSource2/main.cpp
++++ b/AfxHookSource2/main.cpp
+@@ -130,7 +130,7 @@ FovScaling GetDefaultFovScaling() {
+ void PrintInfo() {
+ 	advancedfx::Message(
+ 		"|" "\n"
+-		"| AfxHookSource2 (" __DATE__ " " __TIME__ ")" "\n"
++		"| AfxHookSource2 (Sightline recording hook, SOURCE:MVM 75cbf8d)" "\n"
+ 		"| https://advancedfx.org/" "\n"
+ 		"|" "\n"
+ 	);
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8dee621..de8d37d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -70,7 +70,7 @@ execute_process(
+ string(REPLACE "\\" "/" VS_INSTALLPATH ${VS_INSTALLPATH})
+ 
+ execute_process(
+-    COMMAND "$ENV{ProgramFiles\(x86\)}\\Microsoft Visual Studio\\Installer\\vswhere.exe" "-latest" "-version" "[17.0,18.0)" "-requires" "Microsoft.Component.MSBuild" "-find" "MSBuild\\**\\**\\Bin\\MSBuild.exe"
++    COMMAND "$ENV{ProgramFiles\(x86\)}\\Microsoft Visual Studio\\Installer\\vswhere.exe" "-latest" "-products" "*" "-version" "[17.0,18.0)" "-requires" "Microsoft.Component.MSBuild" "-find" "MSBuild\\**\\**\\Bin\\MSBuild.exe"
+     OUTPUT_VARIABLE VS_MSBUILD
+     OUTPUT_STRIP_TRAILING_WHITESPACE
+ )

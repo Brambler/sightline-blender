@@ -1,0 +1,201 @@
+diff --git a/AfxHookSource2/Filmmaker/Render/RenderBlender.cpp b/AfxHookSource2/Filmmaker/Render/RenderBlender.cpp
+index d57b393..c553489 100644
+--- a/AfxHookSource2/Filmmaker/Render/RenderBlender.cpp
++++ b/AfxHookSource2/Filmmaker/Render/RenderBlender.cpp
+@@ -14,6 +14,7 @@
+ #include "RenderSessionDriver.h"
+ #include "../Demo/PlayingDemoPath.h"
+ #include "../Movie/CameraBridge.h"
++#include "../Platform/AppDataPath.h"
+ #include "../Platform/JsonBuilder.h"
+ #include "../Platform/TextEncoding.h"
+ #include "../Cosmetics/CosmeticOverrideSystem.h"
+@@ -195,9 +196,7 @@ std::wstring DefaultCacheDirW() {
+ 	if (!g_cacheDirOverride.empty()) return g_cacheDirOverride;
+ 	const auto cache = GetEnvW(L"SOURCEMVM_BLENDER_CACHE");
+ 	if (!cache.empty()) return cache;
+-	const std::wstring localApp = GetEnvW(L"LOCALAPPDATA");
+-	if (!localApp.empty()) return localApp + L"\\SourceMVM\\blender-cache";
+-	return L"C:\\SourceMVM\\blender-cache";
++	return HlaeAppDataPathW(L"blender-cache"); // with the hook's other files
+ }
+ 
+ std::wstring DefaultOutputDirW() {
+@@ -205,9 +204,6 @@ std::wstring DefaultOutputDirW() {
+ 	if (!folder.empty()) return folder;
+ 	const RenderOutputSettings& out = RenderOutputSettingsRef();
+ 	if (!out.folder.empty()) return out.folder;
+-	wchar_t docs[MAX_PATH]{};
+-	if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, docs)) && docs[0])
+-		return std::wstring(docs) + L"\\SourceMVM\\Blender";
+ 	return DefaultCacheDirW() + L"\\exports";
+ }
+ 
+diff --git a/AfxHookSource2/Filmmaker/Render/RenderHdrCapture.cpp b/AfxHookSource2/Filmmaker/Render/RenderHdrCapture.cpp
+index c2b29a0..858a79d 100644
+--- a/AfxHookSource2/Filmmaker/Render/RenderHdrCapture.cpp
++++ b/AfxHookSource2/Filmmaker/Render/RenderHdrCapture.cpp
+@@ -1,5 +1,6 @@
+ #include "RenderHdrCapture.h"
+ 
++#include "../Platform/AppDataPath.h"
+ #include "../Platform/ExrWriter.h"
+ #include "../Debug/MvmDebugLog.h"
+ #include "../../../Shared/AfxConsole.h"
+@@ -336,9 +337,7 @@ void RenderHdrCapture_RunCommand(int argc, advancedfx::ICommandArgs* args, const
+ 		}
+ 	}
+ 	if (path.empty()) {
+-		wchar_t tmp[MAX_PATH] = {};
+-		::GetTempPathW(MAX_PATH, tmp);
+-		path = std::wstring(tmp) + L"mvm_hdrgrab.exr";
++		path = HlaeAppDataPathW(L"mvm_hdrgrab.exr"); // not the temp folder: with the hook's other files
+ 	}
+ 	RenderHdrCapture_RequestGrab(path.c_str());
+ 	advancedfx::Message("%s: HDR grab queued for the next frame.\n", cmd);
+diff --git a/AfxHookSource2/Filmmaker/World/SkyboxLibrary.cpp b/AfxHookSource2/Filmmaker/World/SkyboxLibrary.cpp
+index 6ef8518..def620c 100644
+--- a/AfxHookSource2/Filmmaker/World/SkyboxLibrary.cpp
++++ b/AfxHookSource2/Filmmaker/World/SkyboxLibrary.cpp
+@@ -82,12 +82,18 @@ std::string JsonEscape(const std::string& value) {
+ 	return out;
+ }
+ 
++// The APPDATA variable first, like the rest of the hook: whoever starts CS2 can point it at the
++// recording's own folder. Windows is asked only without it (a launcher that scrubs the environment).
++bool AppDataFolder(char (&appData)[MAX_PATH]) {
++	const DWORD n = GetEnvironmentVariableA("APPDATA", appData, MAX_PATH);
++	if (n > 0 && n < MAX_PATH) return true;
++	return S_OK == SHGetFolderPathA(nullptr, CSIDL_APPDATA, nullptr, 0, appData);
++}
++
+ std::string LibraryIndexPath() {
+ 	// %APPDATA%\HLAE\filmmaker\skyboxes\skyboxes.json -- the exact path build-skybox.ps1 writes.
+-	// SHGetFolderPath rather than getenv("APPDATA") so it still resolves under a launcher that
+-	// scrubs the environment.
+ 	char appData[MAX_PATH] = { 0 };
+-	if (S_OK != SHGetFolderPathA(nullptr, CSIDL_APPDATA, nullptr, 0, appData)) return std::string();
++	if (!AppDataFolder(appData)) return std::string();
+ 	std::string path(appData);
+ 	path += "\\HLAE\\filmmaker\\skyboxes\\skyboxes.json";
+ 	return path;
+@@ -355,7 +361,7 @@ bool SkyboxLibrary_Delete(const char* name, std::string* outReason) {
+ 	// under the CS2 install, this module has no reliable path to them, and an orphaned .vmat_c
+ 	// costs a few KB and is overwritten if the same name is imported again.
+ 	char appData[MAX_PATH] = { 0 };
+-	if (S_OK == SHGetFolderPathA(nullptr, CSIDL_APPDATA, nullptr, 0, appData)) {
++	if (AppDataFolder(appData)) {
+ 		std::string dir(appData);
+ 		dir += "\\HLAE\\filmmaker\\skyboxes\\";
+ 		DeleteQuietly(dir + doomed + ".png");
+diff --git a/AfxHookSource2/SchemaSystem.cpp b/AfxHookSource2/SchemaSystem.cpp
+index 3aa1176..7cd57e6 100644
+--- a/AfxHookSource2/SchemaSystem.cpp
++++ b/AfxHookSource2/SchemaSystem.cpp
+@@ -361,52 +361,6 @@ void initCosmeticsOffsets()
+ 	g_cosmeticsOffsetsOk = ok;
+ }
+ 
+-// TEMP DIAGNOSTIC: dump every client.dll schema class whose name mentions Econ/Attribute (plus the
+-// player pawn) to %TEMP%\hlae_schema_econ.txt, so we can read the EXACT live field/class names the
+-// attribute-list reader needs. The names hardcoded in initCosmeticsOffsets ("C_AttributeList",
+-// "CEconItemAttribute", "m_Attributes"...) are NOT matching the current schema, leaving every skin
+-// read at 0. Runs once at init, before the schema map is cleared. Remove once the offsets are fixed.
+-void dumpEconSchemaToFile()
+-{
+-	char tmp[MAX_PATH] = {};
+-	GetEnvironmentVariableA("TEMP", tmp, MAX_PATH);
+-	std::string path = (tmp[0] ? std::string(tmp) : std::string(".")) + "\\hlae_schema_econ.txt";
+-	std::ofstream f(path, std::ios::trunc);
+-	if (!f) return;
+-
+-	auto modIt = g_SchemaSystemOffsets.find("client.dll");
+-	if (modIt == g_SchemaSystemOffsets.end()) { f << "no client.dll schema scope\n"; return; }
+-
+-	for (const auto& classEntry : modIt->second) {
+-		const std::string& className = classEntry.first;
+-		// Econ/attribute classes (skin read) + the model-state chain (agent/player-model read:
+-		// C_BaseEntity -> body component -> skeleton instance -> CModelState::m_ModelName).
+-		if (className.find("Econ") == std::string::npos
+-			&& className.find("Attribute") == std::string::npos
+-			&& className.find("Skeleton") == std::string::npos
+-			&& className.find("ModelState") == std::string::npos
+-			&& className.find("BodyComponent") == std::string::npos
+-			&& className.find("SceneNode") == std::string::npos
+-			&& className.find("Physics") == std::string::npos
+-			&& className.find("Keychain") == std::string::npos
+-			&& className.find("KeyChain") == std::string::npos
+-			&& className != "C_CSPlayerPawn"
+-			&& className != "C_BaseEntity"
+-			&& className != "C_BaseModelEntity")
+-			continue;
+-
+-		uint32_t sz = 0;
+-		if (g_SchemaSystemClassSizes.count("client.dll")) {
+-			auto& sizes = g_SchemaSystemClassSizes.at("client.dll");
+-			auto szIt = sizes.find(className);
+-			if (szIt != sizes.end()) sz = szIt->second;
+-		}
+-
+-		f << "=== " << className << " (size=" << sz << ") ===\n";
+-		for (const auto& fieldEntry : classEntry.second)
+-			f << "  " << fieldEntry.first << " @ 0x" << std::hex << fieldEntry.second << std::dec << "\n";
+-	}
+-}
+ 
+ void HookSchemaSystem(HMODULE schemaSystemDll)
+ {
+@@ -447,7 +401,6 @@ void HookSchemaSystem(HMODULE schemaSystemDll)
+ 	Filmmaker::WorldSchema_Init();
+ 	Filmmaker::Environment::NativeWater_InitSchema();
+ 	Filmmaker::Props::ClientEntitySpawn_InitSchema();
+-	dumpEconSchemaToFile(); // TEMP diagnostic; must run before the schema map is cleared below
+ 
+ 	g_SchemaSystemOffsets.clear();
+ 	g_SchemaSystemClassSizes.clear();
+diff --git a/AfxHookSource2/hlaeFolder.cpp b/AfxHookSource2/hlaeFolder.cpp
+index cd8b13f..2443083 100644
+--- a/AfxHookSource2/hlaeFolder.cpp
++++ b/AfxHookSource2/hlaeFolder.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "../Shared/StringTools.h"
+ #include "../Shared/FileTools.h"
++#include "Filmmaker/Platform/AppDataPath.h"
+ 
+ #include <Windows.h>
+ #include <Shlobj.h>
+@@ -111,28 +112,13 @@ void CalculateHlaeRoamingAppDataFolderOnce()
+ 	else
+ 		return;
+ 
+-	PWSTR path = nullptr;
++	// The APPDATA variable first, like the rest of the hook: whoever starts CS2 can point it at the
++	// recording's own folder. Windows is asked only without it.
++	g_HlaeRoamingAppDataFolderW = Filmmaker::HlaeAppDataRootW() + L"\\";
+ 
+-	if (S_OK == SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_DEFAULT,0,&path))
+-	{
+-		g_HlaeRoamingAppDataFolderW = path;
+-
+-		size_t fp = g_HlaeRoamingAppDataFolderW.find_last_of(L'\\');
+-		if (std::string::npos == fp || g_HlaeRoamingAppDataFolderW.length() != fp)
+-		{
+-			g_HlaeRoamingAppDataFolderW.resize(g_HlaeRoamingAppDataFolderW.length() + 1, L'\\');
+-		}
+-
+-		g_HlaeRoamingAppDataFolderW += L"HLAE\\";
++	WideStringToUTF8String(g_HlaeRoamingAppDataFolderW.c_str(), g_HlaeRoamingAppDataFolder);
+ 
+-		WideStringToUTF8String(g_HlaeRoamingAppDataFolderW.c_str(), g_HlaeRoamingAppDataFolder);
+-
+-		CreatePath(g_HlaeRoamingAppDataFolderW.c_str(), std::wstring());
+-	}
+-
+-	CoTaskMemFree(path);
+-
+-	return;
++	CreatePath(g_HlaeRoamingAppDataFolderW.c_str(), std::wstring());
+ }
+ 
+ const char* GetHlaeRoamingAppDataFolder()

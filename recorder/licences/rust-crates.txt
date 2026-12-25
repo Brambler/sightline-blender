@@ -1,0 +1,159 @@
+aligned-vec v0.6.4 | MIT
+allocator-api2 v0.2.21 | MIT OR Apache-2.0
+arrayvec v0.7.6 | MIT OR Apache-2.0
+async-channel v2.5.0 | Apache-2.0 OR MIT
+base64 v0.22.1 | MIT OR Apache-2.0
+bitflags v2.11.1 | MIT OR Apache-2.0
+boa_ast v1.0.0-dev | Unlicense OR MIT
+boa_engine v1.0.0-dev | Unlicense OR MIT
+boa_gc v1.0.0-dev | Unlicense OR MIT
+boa_interner v1.0.0-dev | Unlicense OR MIT
+boa_macros v1.0.0-dev | Unlicense OR MIT
+boa_parser v1.0.0-dev | Unlicense OR MIT
+boa_runtime v1.0.0-dev | Unlicense OR MIT
+boa_string v1.0.0-dev | Unlicense OR MIT
+bytemuck v1.25.0 | Zlib OR Apache-2.0 OR MIT
+bytemuck_derive v1.10.2 | Zlib OR Apache-2.0 OR MIT
+bytes v1.11.1 | MIT
+calendrical_calculations v0.2.4 | Apache-2.0
+cfg-if v1.0.4 | MIT OR Apache-2.0
+chacha20 v0.10.0 | MIT OR Apache-2.0
+concurrent-queue v2.5.0 | Apache-2.0 OR MIT
+core_maths v0.1.1 | MIT
+cow-utils v0.1.3 | MIT
+cpufeatures v0.3.0 | MIT OR Apache-2.0
+crossbeam-utils v0.8.21 | MIT OR Apache-2.0
+dashmap v6.1.0 | MIT
+deranged v0.5.8 | MIT OR Apache-2.0
+displaydoc v0.2.5 | MIT OR Apache-2.0
+dynify v0.1.2 | MIT OR Apache-2.0
+dynify-macros v0.1.2 | MIT OR Apache-2.0
+either v1.15.0 | MIT OR Apache-2.0
+equator v0.4.2 | MIT
+equator-macro v0.4.2 | MIT
+equivalent v1.0.2 | Apache-2.0 OR MIT
+event-listener v5.4.1 | Apache-2.0 OR MIT
+event-listener-strategy v0.5.4 | Apache-2.0 OR MIT
+fast-float2 v0.2.3 | MIT OR Apache-2.0
+fastrand v2.4.1 | Apache-2.0 OR MIT
+fixedbitset v0.5.7 | MIT OR Apache-2.0
+float16 v0.1.5 | MIT OR Apache-2.0
+foldhash v0.2.0 | Zlib
+form_urlencoded v1.2.2 | MIT OR Apache-2.0
+futures v0.3.32 | MIT OR Apache-2.0
+futures-channel v0.3.32 | MIT OR Apache-2.0
+futures-concurrency v7.7.1 | MIT OR Apache-2.0
+futures-core v0.3.32 | MIT OR Apache-2.0
+futures-executor v0.3.32 | MIT OR Apache-2.0
+futures-io v0.3.32 | MIT OR Apache-2.0
+futures-lite v2.6.1 | Apache-2.0 OR MIT
+futures-macro v0.3.32 | MIT OR Apache-2.0
+futures-sink v0.3.32 | MIT OR Apache-2.0
+futures-task v0.3.32 | MIT OR Apache-2.0
+futures-util v0.3.32 | MIT OR Apache-2.0
+getrandom v0.4.2 | MIT OR Apache-2.0
+hashbrown v0.14.5 | MIT OR Apache-2.0
+hashbrown v0.16.1 | MIT OR Apache-2.0
+hashbrown v0.17.1 | MIT OR Apache-2.0
+heck v0.5.0 | MIT OR Apache-2.0
+http v1.4.0 | MIT OR Apache-2.0
+icu_calendar v2.2.1 | Unicode-3.0
+icu_calendar_data v2.2.0 | Unicode-3.0
+icu_collections v2.2.0 | Unicode-3.0
+icu_locale v2.2.0 | Unicode-3.0
+icu_locale_core v2.2.0 | Unicode-3.0
+icu_locale_data v2.2.0 | Unicode-3.0
+icu_normalizer v2.2.0 | Unicode-3.0
+icu_normalizer_data v2.2.0 | Unicode-3.0
+icu_properties v2.2.0 | Unicode-3.0
+icu_properties_data v2.2.0 | Unicode-3.0
+icu_provider v2.2.0 | Unicode-3.0
+idna v1.1.0 | MIT OR Apache-2.0
+idna_adapter v1.2.2 | Apache-2.0 OR MIT
+indexmap v2.14.0 | Apache-2.0 OR MIT
+intrusive-collections v0.10.1 | Apache-2.0/MIT
+itertools v0.14.0 | MIT OR Apache-2.0
+itoa v1.0.18 | MIT OR Apache-2.0
+ixdtf v0.6.5 | Unicode-3.0
+libm v0.2.16 | MIT
+litemap v0.8.2 | Unicode-3.0
+lock_api v0.4.14 | MIT OR Apache-2.0
+memchr v2.8.0 | Unlicense OR MIT
+memoffset v0.9.1 | MIT
+num-bigint v0.4.6 | MIT OR Apache-2.0
+num-conv v0.2.1 | MIT OR Apache-2.0
+num-integer v0.1.46 | MIT OR Apache-2.0
+num-traits v0.2.19 | MIT OR Apache-2.0
+num_enum v0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0
+num_enum_derive v0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0
+once_cell v1.21.4 | MIT OR Apache-2.0
+oneshot v0.2.1 | MIT OR Apache-2.0
+parking v2.2.1 | Apache-2.0 OR MIT
+parking_lot_core v0.9.12 | MIT OR Apache-2.0
+pastey v0.2.2 | MIT OR Apache-2.0
+percent-encoding v2.3.2 | MIT OR Apache-2.0
+phf v0.13.1 | MIT
+phf_generator v0.13.1 | MIT
+phf_macros v0.13.1 | MIT
+phf_shared v0.13.1 | MIT
+pin-project v1.1.12 | Apache-2.0 OR MIT
+pin-project-internal v1.1.12 | Apache-2.0 OR MIT
+pin-project-lite v0.2.17 | Apache-2.0 OR MIT
+portable-atomic v1.13.1 | Apache-2.0 OR MIT
+potential_utf v0.1.5 | Unicode-3.0
+powerfmt v0.2.0 | MIT OR Apache-2.0
+proc-macro-crate v3.5.0 | MIT OR Apache-2.0
+proc-macro2 v1.0.106 | MIT OR Apache-2.0
+quote v1.0.45 | MIT OR Apache-2.0
+rand v0.10.1 | MIT OR Apache-2.0
+rand_core v0.10.1 | MIT OR Apache-2.0
+regress v0.11.1 | MIT OR Apache-2.0
+rustc-hash v2.1.2 | Apache-2.0 OR MIT
+rustversion v1.0.22 | MIT OR Apache-2.0
+ryu-js v1.0.2 | Apache-2.0 OR BSL-1.0
+scopeguard v1.2.0 | MIT OR Apache-2.0
+serde v1.0.228 | MIT OR Apache-2.0
+serde_core v1.0.228 | MIT OR Apache-2.0
+serde_derive v1.0.228 | MIT OR Apache-2.0
+serde_json v1.0.149 | MIT OR Apache-2.0
+siphasher v1.0.3 | MIT/Apache-2.0
+slab v0.4.12 | MIT
+small_btree v0.1.0 | Unlicense OR MIT
+smallvec v1.15.1 | MIT OR Apache-2.0
+stable_deref_trait v1.2.1 | MIT OR Apache-2.0
+static_assertions v1.1.0 | MIT OR Apache-2.0
+strum v0.28.0 | MIT
+strum_macros v0.28.0 | MIT
+syn v2.0.117 | MIT OR Apache-2.0
+synstructure v0.13.2 | MIT
+tag_ptr v0.1.0 | Unlicense OR MIT
+tap v1.0.1 | MIT
+temporal_rs v0.2.3 | MIT OR Apache-2.0
+thin-vec v0.2.18 | MIT OR Apache-2.0
+thiserror v2.0.18 | MIT OR Apache-2.0
+thiserror-impl v2.0.18 | MIT OR Apache-2.0
+time v0.3.47 | MIT OR Apache-2.0
+time-core v0.1.8 | MIT OR Apache-2.0
+time-macros v0.2.27 | MIT OR Apache-2.0
+timezone_provider v0.2.3 | MIT OR Apache-2.0
+tinystr v0.8.3 | Unicode-3.0
+toml_datetime v1.1.1+spec-1.1.0 | MIT OR Apache-2.0
+toml_edit v0.25.11+spec-1.1.0 | MIT OR Apache-2.0
+toml_parser v1.1.2+spec-1.1.0 | MIT OR Apache-2.0
+unicode-ident v1.0.24 | (MIT OR Apache-2.0) AND Unicode-3.0
+url v2.5.8 | MIT OR Apache-2.0
+utf16_iter v1.0.5 | Apache-2.0 OR MIT
+utf8_iter v1.0.4 | Apache-2.0 OR MIT
+windows-link v0.2.1 | MIT OR Apache-2.0
+winnow v1.0.2 | MIT
+write16 v1.0.0 | Apache-2.0 OR MIT
+writeable v0.6.3 | Unicode-3.0
+xsum v0.1.6 | MIT
+yoke v0.8.2 | Unicode-3.0
+yoke-derive v0.8.2 | Unicode-3.0
+zerofrom v0.1.7 | Unicode-3.0
+zerofrom-derive v0.1.7 | Unicode-3.0
+zerotrie v0.2.4 | Unicode-3.0
+zerovec v0.11.6 | Unicode-3.0
+zerovec-derive v0.11.3 | Unicode-3.0
+zmij v1.0.21 | MIT
