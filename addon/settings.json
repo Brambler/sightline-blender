@@ -585,6 +585,16 @@
           "help": "Any colour for flames, on top of their own. White leaves it. Player views only."
         },
         {
+          "id": "glow_fade",
+          "kind": "mood",
+          "label": "Soft glow edges",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 4.0,
+          "help": "How gently the glow round a burst or a muzzle flash runs out. At 0 it is the game's round card, whose rim shows as a circle in a dark picture. Player views only."
+        },
+        {
           "id": "grenades",
           "label": "Grenades in the air",
           "type": "bool",

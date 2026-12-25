@@ -30,6 +30,14 @@
     },
     "finish": {
       "exposure": 0.9
+    },
+    "effects": {
+      "fire_colour": [
+        1.0,
+        0.75,
+        0.2
+      ],
+      "glow_fade": 2.0
     }
   }
 }

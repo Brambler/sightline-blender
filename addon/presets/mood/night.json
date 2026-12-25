@@ -31,7 +31,13 @@
       "bloom": 0.3
     },
     "effects": {
-      "fire_strength": 0.25
+      "fire_strength": 0.12,
+      "fire_colour": [
+        1.0,
+        0.75,
+        0.12
+      ],
+      "glow_fade": 2.0
     }
   }
 }

@@ -18,7 +18,7 @@ schema = Schema(ADDON / "settings.json")
 plain = schema.defaults()
 assert (plain["world"]["puddles"], plain["world"]["weathering_shade"], plain["air"]["clean"], plain["players"]["gun_sun"],
         plain["light"]["sun_side"], plain["light"]["sun_turn"]) == (0.0, False, False, 1.0, "any", 0.0)
-assert (plain["effects"]["fire_cover"], plain["effects"]["fire_colour"]) == (0.0, [1.0, 1.0, 1.0])
+assert (plain["effects"]["fire_cover"], plain["effects"]["fire_colour"], plain["effects"]["glow_fade"]) == (0.0, [1.0, 1.0, 1.0], 0.0)
 assert json.loads((ADDON / "presets/mood/as-played.json").read_text("utf-8"))["settings"] == {}
 assert set(look.SKIES) <= set(look.DAY)
 
@@ -246,4 +246,22 @@ green = seen("Impact burst glow", 3.0, ORANGE, own=(1.3, 1.5, 1.2, 1))[0]
 assert green[1] < 0.5 * green[0], ("a greenish burst", green)
 bloom = seen("Impact Soft glow.001 glow", 3.0, ORANGE)[0]
 assert bloom[2] / bloom[0] > 0.8, bloom
+
+# In the dark: a colour without cover still adds its light, and caps the green.
+(r, g, b), _ = seen("Impact burst glow", 0.0, [1.0, 0.75, 0.12], own=(1.3, 1.5, 1.2, 1))
+assert r - 4 > 1.4 and 0 < g - 4 < 0.6 * (r - 4) and b - 4 < g - 4, (r, g, b)
+
+# A glow runs out gently: less near its rim, as much in its middle; other pictures are left alone.
+empty()
+for name, wired in (("Impact Soft glow glow", True), ("Impact fire glow", False)):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    picture, light = m.node_tree.nodes.new("ShaderNodeTexImage"), m.node_tree.nodes.new("ShaderNodeEmission")
+    m.node_tree.links.new(picture.outputs["Alpha"], light.inputs["Strength"])
+    for _ in range(2):      # two bursts share it: it is changed once
+        bpy.ops.mesh.primitive_plane_add()
+        bpy.context.object.data.materials.append(m)
+    look.soft_glows(bpy.context.scene.objects, 2.0)
+    first = light.inputs["Strength"].links[0].from_node
+    assert (first.type == "MATH" and first.inputs[1].default_value == 3 and first.inputs[0].links[0].from_node == picture) if wired else first == picture, name
 print("moods: all passed")

@@ -719,6 +719,8 @@ def recorded_effects(s):
         for n in m.node_tree.nodes if m.node_tree else ():
             if n.type == "VALUE" and n.label == "Smoke density":
                 n.outputs[0].default_value *= s["smoke_density"]
+    if s["glow_fade"] > 0:
+        soft_glows(bpy.context.scene.objects, s["glow_fade"])
     if s["muzzle_flash"] != 1.0:
         brighter([o for o in bpy.context.scene.objects if o.name.startswith("Flash ")], s["muzzle_flash"])
     flames = [o for o in bpy.context.scene.objects if o.name.startswith("Fire flames")]
@@ -794,6 +796,27 @@ def solid_flames(flames, cover, colour):
         tint.inputs[1].default_value = colour
         link(warm.outputs[0], tint.inputs[0])
         link(tint.outputs[0], emission.inputs["Color"])
+
+
+def soft_glows(shots, fade):
+    """The game's glow round a burst or a muzzle flash is a round card. It reaches nothing at its rim while still falling, and in
+    a dark picture that shows as a disc with an edge. A power of it runs out gently instead."""
+    done = set()
+    for o in shots:
+        for slot in o.material_slots if o.type == "MESH" else ():
+            m = slot.material
+            if not m or m in done or "Soft glow" not in m.name or not m.node_tree:
+                continue
+            done.add(m)
+            t = m.node_tree
+            for n in [n for n in t.nodes if n.type == "TEX_IMAGE"]:
+                for wire in list(n.outputs["Alpha"].links):
+                    p = t.nodes.new("ShaderNodeMath")
+                    p.operation = "POWER"
+                    p.inputs[1].default_value = 1.0 + fade
+                    end = wire.to_socket
+                    t.links.new(n.outputs["Alpha"], p.inputs[0])
+                    t.links.new(p.outputs[0], end)
 
 
 def times_strength(tree, socket, times):

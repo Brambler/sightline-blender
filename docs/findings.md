@@ -271,12 +271,16 @@ Checked on one frame of the AK shot (a player's view with 186 lamps in the map) 
 - **The molotov's burst is a little green in the recorded particles**, which a yellow tint made lime. A coloured flame's red is raised to at least its green, and its green kept to 0.7 of that. Without the second half the burst was lemon; at 0.4 it was pink.
 - Golden hour, Low sun, After the rain and Clearing storm use 3 and (1, 0.75, 0.15); with less green the film curve turns them coral. Both settings are off by default, so As played and every older version draw as before.
 
+### Fire in the dark
+
+Night, Dusk, Thunderstorm, Snowy evening and Fog use a flame colour without the cover, since fire that only adds light suits the dark. The colour brings the cap on green, which had left pale green shards and a greenish burst. Salmon instead of orange means too little green for the film curve, not too much red: (1, 0.7, 0.25) was salmon, (1, 0.75, 0.12) is orange. White cores need less light: `fire_strength` 0.12 in Night, 0.5 in Dusk, Thunderstorm and Snowy evening.
+
 ### What only shows in motion
 
 Both clips are the AK shot, 161 frames at 64 a second and 1280 wide, looked at in rows of frames and measured.
 
 - **Night's stars flickered.** They kept their places, but the smallest were a third of a pixel wide, so of 48 samples a few hit one or none did. From frame to frame the brightest third varied by 31%, the faintest by 84%. `stars.drawn` makes each at least 1.4 pixels wide at the size the version is drawn at, and dimmer by as much: 4% and 19%. A single frame shows nothing of this.
-- **Still there in Night:** the burst's glow is one big round card, and against a black sky its edge shows as a circle in the first frames.
+- **Night's glow had an edge**, a disc round the burst and the muzzle flash. Not the camera style's bloom and not the haze: with either gone it stayed. It is the round card CS2's own bloom is drawn with, which reaches nothing at its rim while still falling; 2.3 stops of exposure show that last step. `effects.glow_fade` raises it to a power, so it runs out gently. Off by default.
 - **Golden hour** has no flicker in the haze and the sun stays where it is.
 - **Thunderstorm's dark specks**, eleven frames in a row: a few pixels each, a handful a frame, in other places every frame. Hard to see even in stills. The cause is still unknown.
 
