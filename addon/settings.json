@@ -155,6 +155,17 @@
           "help": "Above 0 is golden, below 0 is blue moonlight."
         },
         {
+          "id": "sun_colour",
+          "label": "Sun colour",
+          "type": "colour",
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "help": "Any colour for the sun or moon, on top of its warmth. White leaves it."
+        },
+        {
           "id": "softness",
           "label": "Shadow softness",
           "type": "number",
@@ -232,6 +243,17 @@
             0.9
           ],
           "help": "For the plain sky."
+        },
+        {
+          "id": "sky_tint",
+          "label": "Sky tint",
+          "type": "colour",
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "help": "Colours any sky but the map's, and the light it gives. White leaves it."
         },
         {
           "id": "lamps",
@@ -377,7 +399,7 @@
           "label": "Show players",
           "type": "bool",
           "default": true,
-          "help": "Players move by Sightline's estimate from the demo: walking, running and crouching, without shooting, jumping or falling."
+          "help": "Shows the players. On a camera path they move by an estimate: walking, running and crouching, without shooting, jumping or falling. A player view has their real movement."
         },
         {
           "id": "light",
@@ -388,6 +410,16 @@
           "min": 0.0,
           "max": 2.0,
           "help": "An extra light that only reaches players, as a film crew would use, so nobody is lost in the shade."
+        },
+        {
+          "id": "gun_light",
+          "kind": "mood",
+          "label": "Light on the gun",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 2.0,
+          "help": "An extra light that only reaches the player's own gun and hands, for dark looks. Player views only."
         },
         {
           "id": "team_colours",
@@ -437,6 +469,16 @@
           "type": "bool",
           "default": true,
           "help": "A warm light where a molotov burns."
+        },
+        {
+          "id": "fire_strength",
+          "kind": "mood",
+          "label": "Fire strength",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0,
+          "help": "How bright flames are, and the light they give. Dark looks with a high exposure need about 0.3, or flames turn white."
         },
         {
           "id": "grenades",

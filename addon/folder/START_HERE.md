@@ -21,18 +21,24 @@ tools\run.cmd new --from {latest} --name "Red dawn" --by "your name" --note "wha
 makes `versions/NNN-red-dawn/` with a copy of version {latest}'s settings and a `change.py` to write in. Edit `settings.json` there (every setting is listed below). For anything the settings can't do, write Blender Python in `change.py`; its first lines say what you're given.
 
 ```
-tools\run.cmd preview NNN                    four quick frames: look at versions/NNN-.../preview/sheet.png
+tools\run.cmd preview NNN                    four quick frames, kills first: look at versions/NNN-.../preview/sheet.png
+tools\run.cmd preview NNN --frames 60,81     the frames you pick, with commas and ranges as you like
 tools\run.cmd preview NNN --frames 40-70     a short moving clip: versions/NNN-.../preview/clip.mp4
-tools\run.cmd measure NNN --change find.py   run a script on the scene, rendering and saving nothing: to print where walls are
+tools\run.cmd measure NNN --change find.py   run a script on the scene, rendering nothing: to print where walls are
 tools\run.cmd render NNN                     every frame and clip.mp4; goes on where it stopped
-tools\run.cmd check                          whether the shot, the base and finished versions are as they were made
+tools\run.cmd save-look NNN --name "Red dawn"   puts the look in the list of moods, for other shots too
+tools\run.cmd check                          whether the shot, the base and finished frames are as they were made
 ```
+
+`preview`, `measure` and `render` first build the version's scene when it has none yet, or when its settings or code changed. That takes from seconds to a minute.
 
 Each preview replaces the one before it: copy `preview/` if you want to compare. A clip is made from eight frames in a row or more; the sheet shows the first twelve.
 
 A preview is drawn at half the version's own size with at most 16 samples, so a draft's preview is small. To judge fine things such as snow or rain, set `quality.scale` to 200 while previewing a draft, and back before the render.
 
-Change `settings.json` or `change.py` and preview again as often as you like. Once it has rendered frames the version is fixed: to change it more, make a new one from it.
+Change `settings.json` or `change.py` and preview again as often as you like. Previews don't count, but once `render` has drawn a frame the version is fixed: to change it more, make a new one from it.
+
+A saved look keeps the version's settings, its sky and its sun. The sun and sky keep their place beside the way the camera looks. Its picture finish becomes a camera style of the same name. Lamps and objects placed in one spot, and surfaces changed by `change.py`, stay behind: they belong to this shot.
 
 A look is three choices that go together freely, one of each kind. {presets}.
 
@@ -41,7 +47,7 @@ Shortcuts for `new`: `--preset night --preset film` swaps the mood and the camer
 If something fails, the reason is in the printed line and the details are at the end of `log.txt`.
 To stop a running job, create an empty file called `cancel` here. `render` goes on where it stopped.
 `progress.json` says what a running job is doing: its step, the frame, and about how many seconds are left. If it doesn't change for several minutes, look at the end of `log.txt`.
-A render needs about 6 GB of free memory. It stops by itself when the computer runs out; close something and run `render` again.
+A render needs 6 to 10 GB of free memory, a player view the most; so does a preview. It stops by itself when the computer runs out; close something and run `render` again.
 
 ## What is where
 
@@ -51,7 +57,7 @@ A render needs about 6 GB of free memory. It stops by itself when the computer r
 | `shot/camera.csv` | The camera on every frame |
 | `shot/players.json` | Every player on every frame |
 | `base/scene.blend` | The map, players and camera before any look |
-| `versions/` | Numbers may have gaps: a version that was deleted doesn't give its number back |
+| `versions/` | Numbers may have gaps where a version was deleted |
 | `versions/NNN-name/settings.json` | This version's values |
 | `versions/NNN-name/change.py` | This version's own code, if it has any |
 | `versions/NNN-name/scene.blend` | The finished scene, made from the two above |

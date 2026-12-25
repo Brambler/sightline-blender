@@ -2,7 +2,7 @@
 {"flash": {"on": false}, "render": {"samples": 128}}"""
 import json,copy
 DEFAULTS=dict(
- map=dict(tint_masks=True,second_layer=True,steam=True,doubled_cards=False),  # map material layers the importer leaves out; doubled_cards: part fences and grass whose two sides lie in one place; the worker does that for every kind of shot
+ map=dict(tint_masks=True,second_layer=True,steam=True,metal=True,overlay_tint=True,doubled_cards=False),  # map material layers the importer leaves out; doubled_cards: part fences and grass whose two sides lie in one place; the worker does that for every kind of shot
  gun=dict(on=True,shrink=None,custom=None),                 # shrink: depth squeeze, None = from the two lenses
  # light. samples: the light CS2 stores through the map, for the gun, players and props; off = the ground below them. gun: its strength on the
  # gun. smooth: frames. bounces: 0, because the stored light already holds what the walls give back

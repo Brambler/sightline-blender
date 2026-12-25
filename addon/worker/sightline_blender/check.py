@@ -16,6 +16,11 @@ def check(folder):
                 problems.append(f"base/{name} is missing")
             elif path.stat().st_size != want["size"] or sha256(path) != want["sha256"]:
                 problems.append(f"base/{name} was changed")
+        for name, want in base.get("shot", {}).items():
+            path = folder.root / "shot" / name
+            files += 1
+            if not path.is_file() or sha256(path) != want:
+                problems.append(f"shot/{name} was changed or is missing")
     else:
         problems.append("there is no base scene yet")
     for v in folder.versions():

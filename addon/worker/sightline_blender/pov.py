@@ -12,7 +12,9 @@ import sys
 from pathlib import Path
 
 import bpy
+import numpy as np
 
+from .coords import to_blender
 from .files import Stop
 
 BUILDER = Path(__file__).resolve().parents[2] / "pov"
@@ -40,7 +42,55 @@ def map_light(scene, keep):
                     for link in list(n.inputs["Scale"].links):
                         g.links.remove(link)
                     n.inputs["Scale"].default_value = 0.0
+        for m in bpy.data.materials:        # leaves have a second share of it, shining through from behind
+            for n in m.node_tree.nodes if m.node_tree else ():
+                if n.type == "EMISSION" and n.label == "Source probe light through the back":
+                    n.inputs["Strength"].default_value = 0.0
     return bool(groups) and keep
+
+
+def number_players(scene, players, near=1.5):
+    """A recording names its models by CS2's own handles. Give each the number the shot's files use, by where it walks."""
+    roots = {}
+    for o in getattr(scene.collection.children.get("Players"), "all_objects", ()):
+        while o.parent:
+            o = o.parent
+        if o.get("source_role") in ("player", "gloves", "povPlayer", "povWeapon", "ragdoll"):
+            roots[o.name] = o
+    walkers = [o for o in roots.values() if o["source_role"] == "player"]
+    frames = sorted({round(1 + (scene.frame_end - 1) * k / 8) for k in range(9)})
+    where = {o.name: [] for o in walkers}
+    eye, now_at = [], scene.frame_current
+    for f in frames:
+        scene.frame_set(f)
+        eye.append(tuple(scene.camera.matrix_world.translation))
+        for o in walkers:
+            where[o.name].append(tuple(o.matrix_world.translation))
+    scene.frame_set(now_at)
+
+    def apart(path, p):     # the middle one: a dead player's model stays where it fell
+        real = to_blender([p["pos"][min(f, len(p["pos"])) - 1] for f in frames])
+        return float(np.median(np.linalg.norm((np.array(path) - real)[:, :2], axis=1)))
+
+    pairs = sorted((apart(where[o.name], p), o.name, p["id"]) for o in walkers for p in players)
+    of, taken = {}, set()
+    for distance, name, number in pairs:
+        if distance < near and name not in of and number not in taken:
+            of[name] = number
+            taken.add(number)
+    by_handle = {roots[name].get("source_entity_handle"): number for name, number in of.items()}
+    left = sorted((apart(eye, p), p["id"]) for p in players if p["id"] not in taken)
+    for o in roots.values():
+        role, number = o["source_role"], by_handle.get(o.get("source_entity_handle"))
+        if role.startswith("pov"):
+            number = left[0][1] if left and left[0][0] < near else None
+        elif role == "gloves":      # they have a handle of their own: whoever is nearest
+            hands = min(walkers, key=lambda w: (w.matrix_world.translation - o.matrix_world.translation).length, default=None)
+            number = of.get(hands.name) if hands else None
+        if number is not None:
+            o["player"] = number
+    print(f"Players numbered: {len(of)} of {len(walkers)}, and the one who looks: {'yes' if left and left[0][0] < near else 'no'}")
+    return of
 
 
 def import_shot(render_dir, shot, local, job, base, scratch, importer):
@@ -72,5 +122,6 @@ def import_shot(render_dir, shot, local, job, base, scratch, importer):
         sys.path.remove(str(BUILDER))
     if made["frames"] != time["frames"]:
         raise Stop(f"The recording gave {made['frames']} frames and the shot has {time['frames']}.")
+    number_players(bpy.context.scene, json.loads((render_dir / "shot" / "players.json").read_text(encoding="utf-8"))["players"])
     print("POV scene:", json.dumps({k: v for k, v in made.items() if k != "folders"}))
     return {k: made[k] for k in ("shots", "unpaired", "hits", "smokes", "fire") if k in made}

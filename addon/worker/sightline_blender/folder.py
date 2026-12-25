@@ -48,6 +48,9 @@ tools   helpers:
 Good to know:
   The scene's collections are "Map" (in it "3D skybox", the far scenery, and "Authored map lights"), "Players" and
   "Look" (sky, haze, effects). Materials keep the game's names, so "grass" or "sheet_glass" finds them.
+  A light of your own: bpy.data.lights.new(name, "POINT"), then tools.add(bpy.data.objects.new(name, light)). A few hundred
+  watts reach across a yard. shot.kills[0]["at"] is where somebody was hit: tools.place turns it into a location.
+  A sky of your own goes into scene.world's nodes. ShaderNodeTexCoord's Generated output is the direction, z up.
   Frames are drawn in any order and on their own. Anything that moves needs keyframes or drivers. Particles, physics and
   other simulations come out wrong.
   scene.ray_cast tries every object for every ray: fine for ten rays, minutes for thousands. Use tools.solid for those.
@@ -60,6 +63,9 @@ Good to know:
 def change(scene, shot, tools):
     pass
 '''
+
+
+SKY_FILE = "sky.blend"      # in a version: the sky of the saved look it was made from
 
 
 def now():
@@ -92,14 +98,7 @@ class Tools:
 
     @staticmethod
     def player(number):
-        found = []
-        for o in look.objects_in("Players"):
-            root = o
-            while root.parent:
-                root = root.parent
-            if root.get("source_entity_handle") == str(number):
-                found.append(o)
-        return found
+        return [o for o in look.objects_in("Players") if look.player_of(o) == int(number)]
 
     @staticmethod
     def add(obj):
@@ -233,10 +232,12 @@ class Folder:
         """Keep START_HERE.md and tools/ beside the render, so the folder can be worked on by itself."""
         tools = self.root / "tools"
         if self.addon != tools:
-            for old in ("worker", "presets", "folder"):
+            for old in ("worker", "presets", "folder", "pov"):
                 shutil.rmtree(tools / old, ignore_errors=True)
             quiet = shutil.ignore_patterns("__pycache__")
             shutil.copytree(self.addon / "worker", tools / "worker", ignore=quiet)
+            (tools / "pov").mkdir()        # the one part of the player views' builder that every look needs
+            shutil.copyfile(self.addon / "pov" / "stored_light.py", tools / "pov" / "stored_light.py")
             for d in (self.addon / "presets", self.own_presets):
                 if d:
                     shutil.copytree(d, tools / "presets", ignore=quiet, dirs_exist_ok=True)
@@ -325,6 +326,12 @@ class Folder:
             label = ", ".join(picked) or self.presets[plain[next(iter(self.schema.kinds))]]["label"]
         else:
             label = read_json(source / "version.json")["name"]
+        mood = self.presets.get(named.get("mood") or ("" if source else looks.get("mood", "")), {})
+        if "sun_from_camera" in mood and not any("direction" in c.get("light", {}) for c in changes):
+            from . import keep_look
+            yaw = keep_look.camera_yaw(look.Shot(self.root / "shot"))
+            values["light"]["direction"] = round(keep_look.wrap(yaw + mood["sun_from_camera"]), 1)
+        sky = source / SKY_FILE if source and "mood" not in named else self.preset_file(mood).with_suffix(".blend") if mood.get("own_sky") else None
         script = None
         if change:
             script = Path(change).read_text(encoding="utf-8")
@@ -341,6 +348,8 @@ class Folder:
         folder = versions / f"{last + 1:03}-{slug(label) or 'version'}"
         folder.mkdir()
         write_json(folder / "settings.json", values)
+        if sky and sky.is_file():
+            shutil.copyfile(sky, folder / SKY_FILE)
         if copy_scene:
             shutil.copyfile(source / "scene.blend", folder / "scene.blend")
             shutil.copyfile(source / "scene.json", folder / "scene.json")
@@ -352,6 +361,20 @@ class Folder:
             "by": by, "from": source.name if source else None, "presets": looks, "quality": quality, "note": note,
             "changed": differences(self.schema, before, values) if source else []})
         return folder
+
+    def preset_file(self, preset):
+        for d in (self.own_presets, self.addon / "presets"):
+            f = d / preset["kind"] / f"{preset['id']}.json" if d else None
+            if f and f.is_file():
+                return f
+        return self.addon / "presets" / preset["kind"] / f"{preset['id']}.json"
+
+    def save_look(self, version, name, presets, local, job):
+        """A finished version's look as a mood for other shots."""
+        from . import keep_look
+        _, values = self.scene(version, local, job)
+        job.step("look", "Saving the look")
+        return keep_look.save(self, version, values, name, presets)
 
     @staticmethod
     def unused(folder, values, about):
@@ -393,8 +416,10 @@ class Folder:
         """Changes when anything the scene is made from changes."""
         script = folder / "change.py"
         info = read_json(self.root / "base" / "info.json")
+        sky = folder / SKY_FILE
         return world.digest(info["scene"]["sha256"], json.dumps(read_json(folder / "settings.json"), sort_keys=True),
-                            script.read_bytes().replace(b"\r\n", b"\n") if script.is_file() else b"")
+                            script.read_bytes().replace(b"\r\n", b"\n") if script.is_file() else b"",
+                            *([sky.read_bytes()] if sky.is_file() else []))
 
     def scene(self, folder, local, job):
         """Open the version's scene, making it when it is missing or its settings changed. Returns its state."""
@@ -430,7 +455,7 @@ class Folder:
         recipe = self.recipe(folder)
         shot = look.Shot(self.root / "shot")
         job.step("look", "Applying the look")
-        look.apply(shot, values)
+        look.apply(shot, values, folder / SKY_FILE if (folder / SKY_FILE).is_file() else None)
         script = folder / "change.py"
         if script.is_file():
             job.step("change", "Running change.py (what it prints is in log.txt)")
@@ -449,7 +474,17 @@ class Folder:
                  "frames_id": world.digest(found), "by_hand": False, "blender": bpy.app.version_string,
                  "blender_build": bpy.app.build_hash.decode()}
         write_json(state_file, state)
+        self.note_changes(folder, values)
         return state, values
+
+    def note_changes(self, folder, values):
+        """version.json says what was changed by hand since the version was made, too."""
+        info = read_json(folder / "version.json")
+        parent = self.root / "versions" / (info.get("from") or "-") / "settings.json"
+        if parent.is_file():
+            changed = differences(self.schema, self.schema.merge(self.schema.defaults(), read_json(parent)), values)
+            if changed != info.get("changed"):
+                write_json(folder / "version.json", {**info, "changed": changed})
 
     def measure(self, folder, local, job, script):
         """Run a script on the version's scene without rendering or saving: to find out where things are."""

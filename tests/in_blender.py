@@ -2,6 +2,7 @@
 blender --background --factory-startup --python tests/in_blender.py -- <new folder> <log>"""
 
 import json
+import math
 import os
 import shutil
 import sys
@@ -20,7 +21,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "addon" / "worker")]
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 import made_up_shot  # noqa: E402
-from sightline_blender import doubles, families, look, parcel, world  # noqa: E402
+from sightline_blender import doubles, families, look, parcel, pov, world  # noqa: E402
 from sightline_blender.check import check  # noqa: E402
 from sightline_blender.files import Job, Stop, read_json, sha256  # noqa: E402
 from sightline_blender.folder import Folder  # noqa: E402
@@ -338,6 +339,67 @@ def storm():
     assert rest.collection_children[0].light_linking.link_state == "EXCLUDE" and lamp.light_linking.receiver_collection == guns
 
 
+OWN_SKY = """import bpy
+
+
+def change(scene, shot, tools):
+    world = bpy.data.worlds.new("Mine")
+    world.use_nodes = True
+    scene.world = world
+    t = world.node_tree
+    way = t.nodes.new("ShaderNodeTexCoord").outputs["Generated"]
+    t.links.new(way, next(n for n in t.nodes if n.type == "BACKGROUND").inputs["Color"])
+    flash = t.nodes.new("ShaderNodeValue")
+    flash.label, flash.outputs[0].default_value = "Lightning in the clouds", 4.0
+    sun = next(o for o in scene.objects if o.type == "LIGHT" and o.name.startswith("Sun") and not o.hide_render)
+    sun.data.color = (1.0, 0.3, 0.1)
+    lamp = bpy.data.objects.new("Spot", bpy.data.lights.new("Spot", "POINT"))
+    tools.add(lamp)
+"""
+
+
+def saved_look(folder, addon, job):
+    """A look goes from one version to a mood and back into another shot's version: sky and sun, not its lamps."""
+    from sightline_blender import keep_look
+    own = OUT.parent / "own-looks"
+    shutil.rmtree(own, ignore_errors=True)
+    (OUT.parent / "own.py").write_text(OWN_SKY)
+    first = folder.new(changes=[{"light": {"sun": "custom", "direction": 40, "height": 30, "sky": "colour"},
+                                 "storm": {"lightning": 1.0}, "finish": {"contrast": 1.3}, "quality": {"samples": 4}}], change=OUT.parent / "own.py", by="test")
+    ident, told = folder.save_look(first, "Own  sky!", own, HERE_LOCAL, job)
+    doc = json.loads((own / "mood" / "own-sky.json").read_text(encoding="utf-8"))
+    light = doc["settings"]["light"]
+    assert ident == "own-sky" and "1 lamp " in " ".join(told) and doc["label"] == "Own sky!", (ident, told, doc)
+    assert light["direction"] == 40.0 and light["height"] == 30.0 and light["sun_colour"] == [1.0, 0.3, 0.1], light
+    assert "quality" not in doc["settings"] and not world.notes_of_this_pc(own / "mood" / "own-sky.blend")
+    yaw = keep_look.camera_yaw(look.Shot(OUT / "shot"))
+    assert abs(keep_look.wrap(yaw + doc["sun_from_camera"] - 40)) < 0.06, (yaw, doc)
+    assert "changed" in read_json(first / "version.json")
+    style = json.loads((own / "camera" / "own-sky-camera.json").read_text(encoding="utf-8"))
+    assert style["settings"] == {"finish": {"contrast": 1.3}}, style
+
+    again = Folder(OUT, addon, own)
+    other = again.new(["own-sky"], changes=[{"light": {"height": 31}}], by="test")
+    (other / "change.py").unlink()
+    again.scene(other, HERE_LOCAL, job)
+    scene = bpy.context.scene
+    assert scene.world.name == keep_look.SKY and not bpy.data.objects.get("Spot"), scene.world.name
+    old = [n.outputs[0].default_value for n in scene.world.node_tree.nodes if n.type == "VALUE"]
+    assert old and 4.0 not in old, ("the first shot's lightning came along", old)
+    main, _ = keep_look.suns()
+    assert [round(c, 3) for c in main.data.color] == [1.0, 0.3, 0.1]
+    # Turned with the sun; and another sky picked afterwards wins.
+    turns = lambda: [n.inputs["Angle"].default_value for n in scene.world.node_tree.nodes if n.type == "VECTOR_ROTATE"]
+    assert [round(a, 3) for a in turns()] == [0.0], turns()
+    keep_look.apply(scene, other / "sky.blend", {"sky": "colour", "sun": "custom", "direction": 130.0})
+    assert abs(turns()[0] + math.pi / 2) < 0.002, turns()
+    keep_look.apply(scene, other / "sky.blend", {"sky": "stars", "sun": "custom", "direction": 130.0})
+    assert abs(turns()[0] + math.pi / 2) < 0.002
+    child = again.new(parent=other.name, by="test")
+    assert (child / "sky.blend").is_file() and not (again.new(["night"], parent=other.name, by="test") / "sky.blend").exists()
+    refused("a look with a taken name", lambda: folder.save_look(first, "Night", own, HERE_LOCAL, job))
+
+
 def main():
     recorded_ticks()
     storm()
@@ -347,6 +409,7 @@ def main():
     short_rays()
     back_to_back()
     world.import_shot = fake_import
+    world.mapfix.apply = lambda scene, shot, local: None     # needs the real map
     made_up_shot.write(OUT / "shot")
     addon = HERE.parent / "addon"
     folder, job = Folder(OUT, addon), Job(OUT)
@@ -357,6 +420,18 @@ def main():
     receipt = folder.make(one, HERE_LOCAL, job)
     assert receipt["status"] == "done" and receipt["video"]["frames"] == 16, receipt
     assert not check(folder)["problems"], check(folder)
+    # The folder's own tools must be enough to build a look: nothing they load may stay behind in the add-on.
+    alone = OUT / "tools" / "worker" / "sightline_blender"
+    pov.BUILDER, builder = alone.parents[1] / "pov", pov.BUILDER
+    pov.map_light(bpy.context.scene, True)
+    pov.BUILDER = builder
+    shot_file = OUT / "shot" / "players.json"
+    whole = shot_file.read_bytes()
+    shot_file.chmod(0o644)
+    shot_file.write_bytes(whole + b" ")
+    assert check(folder)["problems"] == ["shot/players.json was changed or is missing"], check(folder)
+    shot_file.write_bytes(whole)
+    assert look.warmed(0.0, (0.2, 0.4, 0.6)) == (0.2, 0.4, 0.6)
     assert not world.lost_textures(OUT), world.lost_textures(OUT)
     before = {p.relative_to(OUT).as_posix(): sha256(p) for d in ("base", "shot", f"versions/{one.name}")
               for p in (OUT / d).rglob("*") if p.is_file()}
@@ -504,6 +579,7 @@ def main():
     for path in ("inputs/../a", "inputs/con.png", "inputs/a b", "inputs//a", "/inputs/a", "inputs/a.", "inputs/a\\b", "a.blend"):
         assert not parcel.good_path(path), path
 
+    saved_look(folder, addon, job)
     folder.guide()
     guide = (OUT / "START_HERE.md").read_text(encoding="utf-8")
     assert "light.warmth" in guide and "{" not in guide.replace("{group", ""), "a gap in the guide"

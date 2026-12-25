@@ -8,7 +8,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from . import lifelike
+from . import lifelike, mapfix
 from . import sun as sun_finder
 from .coords import UNIT, to_blender, yaw_matrix
 
@@ -50,6 +50,18 @@ def objects_in(*names):
         c = bpy.context.scene.collection.children.get(name)
         found.update((o.name, o) for o in (c.all_objects if c else ()))
     return [found[n] for n in sorted(found)]
+
+
+def player_of(o):
+    """The number of the player this object belongs to, or None."""
+    while o.parent:
+        o = o.parent
+    if "player" in o:       # a player view: `pov.number_players` worked it out
+        return int(o["player"])
+    try:
+        return int(o.get("source_entity_handle") or 0) or None
+    except ValueError:
+        return None
 
 
 def part_of_map(name):
@@ -126,7 +138,8 @@ class Nodes:
                 self.tree.links.remove(link)
 
 
-def apply(shot, settings):
+def apply(shot, settings, saved=None):
+    """`saved`: the sky of a look saved from another shot (keep_look.py)."""
     scene = bpy.context.scene
     scene.frame_set(1)
     world(scene, shot, settings["world"])
@@ -135,6 +148,9 @@ def apply(shot, settings):
     from . import pov
     stored = pov.map_light(scene, settings["light"]["sun"] == "map" and settings["world"]["style"] == "game")
     light(scene, settings["light"], settings["players"], stored)
+    if saved:
+        from . import keep_look
+        keep_look.apply(scene, saved, settings["light"])
     air(shot, settings["air"])
     from . import snow, storm       # they use this file's tools
     snow.apply(shot, settings["snow"], settings["finish"]["exposure"])
@@ -326,10 +342,7 @@ def players(shot, s, style):
     team = {p["id"]: p["team"] for p in shot.doc["players"]}
     bodies = objects_in("Players")
     for o in bodies:
-        root = o
-        while root.parent:
-            root = root.parent
-        o.color = TEAMS.get(team.get(int(root.get("source_entity_handle", 0) or 0)), (0.6, 0.6, 0.6, 1.0))
+        o.color = TEAMS.get(team.get(player_of(o)), (0.6, 0.6, 0.6, 1.0))
     toy = style != "game"
     amount = 1.0 if toy else s["team_colours"]
     if amount == 0 and s["glow"] == 0:
@@ -358,9 +371,9 @@ def players(shot, s, style):
 
 # Light
 
-def warmed(warmth):
+def warmed(warmth, tint):
     to = (1.0, 0.56, 0.22) if warmth > 0 else (0.42, 0.62, 1.0)
-    return tuple(1 + (c - 1) * abs(warmth) for c in to)
+    return tuple((1 + (c - 1) * abs(warmth)) * t for c, t in zip(to, tint))
 
 
 def toward_sun(direction, height):
@@ -398,6 +411,10 @@ def lamps(scene, gain):
         if o.type == "LIGHT" and o.data.type != "SUN":
             o.data.energy *= gain
     for m in bpy.data.materials:
+        if m.node_tree and m.name.startswith(mapfix.SHINE):
+            for n in m.node_tree.nodes:
+                if n.type == "EMISSION":
+                    n.inputs["Strength"].default_value *= gain
         if m.node_tree and LAMP.search(m.name.lower()):
             for n in m.node_tree.nodes:
                 if n.type == "BSDF_PRINCIPLED" and not n.inputs["Emission Strength"].is_linked:
@@ -434,11 +451,43 @@ def steam(share):
                 n.put(e.inputs["Strength"], n.math("MULTIPLY", n.current(e.inputs["Strength"]), share))
 
 
+# How much of a day's light each sky gives without a sun.
+DAY = {"map": 1.0, "real": 1.0, "clouds": 0.8, "overcast": 0.7, "golden": 0.6, "storm": 0.4, "dusk": 0.2, "blue": 0.12,
+       "stars": 0.02}
+
+
+def daylight(s):
+    """0 to 1: how light it is out there, for what shines by itself in the map as if it were day."""
+    if s["sky"] == "colour":
+        sky = max(s["sky_colour"]) * 0.7
+    elif s["sky"] == "real" and s["sun"] != "off":
+        sky = min(1.0, 0.1 + s["height"] / 20)
+    else:
+        sky = DAY[s["sky"]]
+    sun = 0.0 if s["sun"] == "off" else s["sun_strength"]
+    return min(1.0, max(0.02, sun, sky * min(1.0, s["sky_strength"])))
+
+
+def fog(share):
+    """The map's distance fog has the colour of its own bright day. In the dark the far scenery would glow with it."""
+    for g in bpy.data.node_groups:
+        if g.name.startswith("Source map fog"):
+            for e in [e for e in g.nodes if e.type == "EMISSION"]:
+                times_strength(g, e.inputs["Strength"], share)
+    far = bpy.data.collections.get("3D skybox")     # its trees and chimney smoke are pictures that shine by themselves
+    for m in {x.material for o in far.all_objects for x in o.material_slots if x.material} if far else ():
+        if m.node_tree and not m.name.startswith("steam"):
+            for e in [e for e in m.node_tree.nodes if e.type == "EMISSION"]:
+                times_strength(m.node_tree, e.inputs["Strength"], share)
+
+
 def light(scene, s, players, stored=False):
     lamps(scene, s["lamps"])
     windows(s["windows"], s["windows_strength"], s["windows_colour"])
-    if s["sun"] == "off":
-        steam(0.12)
+    if s["sun"] != "map" or s["sky"] != "map":
+        day = daylight(s)
+        steam(min(day, 0.12) if s["sun"] == "off" else day)
+        fog(day)
     suns = [o for o in scene.objects if o.type == "LIGHT" and o.data.type == "SUN"]
     # A second sun only adds the first one's shine to walls lit by the map's stored light.
     shine = [o for o in suns if o.name.startswith("Sun shine")]
@@ -454,7 +503,8 @@ def light(scene, s, players, stored=False):
     if not stored:
         for o in suns:      # nothing else lights these walls now
             o.light_linking.receiver_collection = None
-        for name, off in (("Authored map lights", False), ("Stationary light highlights", True)):
+        for name, off in (("Authored map lights", False), ("Stationary light highlights", True),
+                          (mapfix.SHINE, True)):
             c = bpy.data.collections.get(name)      # the lamps were in the stored light, all but their shine
             if c:
                 c.hide_render = c.hide_viewport = off
@@ -464,7 +514,7 @@ def light(scene, s, players, stored=False):
         if own:
             for o in [own, *shine]:
                 o.data.energy = (o.data.energy or 4.0) * s["sun_strength"]
-                o.data.color = tuple(a * b for a, b in zip(o.data.color, warmed(s["warmth"])))
+                o.data.color = tuple(a * b for a, b in zip(o.data.color, warmed(s["warmth"], s["sun_colour"])))
             aim = own.matrix_world.to_3x3() @ Vector((0, 0, 1))
         else:
             aim = toward_sun(s["direction"], s["height"])
@@ -477,7 +527,7 @@ def light(scene, s, players, stored=False):
         if s["sun"] != "off":
             data = bpy.data.lights.new("Sun", "SUN")
             data.energy = 4.5 * s["sun_strength"]
-            data.color = warmed(s["warmth"])
+            data.color = warmed(s["warmth"], s["sun_colour"])
             sun = bpy.data.objects.new("Sun", data)
             sun.rotation_euler = aim.to_track_quat("Z", "Y").to_euler()
             collection("Look").objects.link(sun)
@@ -489,6 +539,14 @@ def light(scene, s, players, stored=False):
         strength = own.data.energy if own and s["sun"] != "off" else 1.0
         lifelike.players(scene, {"toward": aim, "sun": {"strength": strength},
                                  "players": {"sun": 0.35 * players["light"], "front": 0.1 * players["light"]}})
+    gun = bpy.data.collections.get("Gun")
+    if gun and players["gun_light"] > 0:
+        data = bpy.data.lights.new("Light on the gun", "SUN")
+        data.energy, data.angle, data.color = 0.6 * players["gun_light"], math.radians(40), (1.0, 0.96, 0.9)
+        lamp = bpy.data.objects.new(data.name, data)
+        collection("Look").objects.link(lamp)
+        lamp.parent, lamp.rotation_euler = scene.camera, (math.radians(-35), math.radians(-30), 0.0)    # over the left shoulder
+        lamp.light_linking.receiver_collection = lamp.light_linking.blocker_collection = gun
 
     world = scene.world
     if s["sky"] == "map" and world and world.node_tree:
@@ -513,6 +571,7 @@ def light(scene, s, players, stored=False):
             k = Nodes(scene.world.node_tree)
             for b in [n for n in k.tree.nodes if n.type == "BACKGROUND"]:
                 k.put(b.inputs["Color"], k.mix(k.current(b.inputs["Color"]), sky["tint"], 1.0, "MULTIPLY"))
+        tint_sky(scene.world, s["sky_tint"])
         return
     world = bpy.data.worlds.new("Sky")
     world.use_nodes = True
@@ -529,6 +588,13 @@ def light(scene, s, players, stored=False):
     else:
         k.put(back.inputs["Color"], s["sky_colour"])
         back.inputs["Strength"].default_value = s["sky_strength"]
+    tint_sky(world, s["sky_tint"])
+
+
+def tint_sky(world, tint):
+    k = Nodes(world.node_tree)
+    for b in [n for n in world.node_tree.nodes if n.type == "BACKGROUND"] if min(tint) < 1 else ():
+        k.put(b.inputs["Color"], k.mix(k.current(b.inputs["Color"]), tint, 1.0, "MULTIPLY"))
 
 
 
@@ -597,12 +663,13 @@ def recorded_effects(s):
             if n.type == "VALUE" and n.label == "Smoke density":
                 n.outputs[0].default_value *= s["smoke_density"]
     if s["muzzle_flash"] != 1.0:
-        muzzle_flash(s["muzzle_flash"])
+        brighter([o for o in bpy.context.scene.objects if o.name.startswith("Flash ")], s["muzzle_flash"])
+    if s["fire_strength"] != 1.0:
+        brighter([o for o in bpy.context.scene.objects if o.name.startswith(("Fire flames", "Fire light"))], s["fire_strength"])
 
 
-def muzzle_flash(times):
-    """The recorded flames, and the lamp each shot puts on the gun and hands. The lamp's energy is keyed, so its colour is scaled."""
-    shots = [o for o in bpy.context.scene.objects if o.name.startswith("Flash ")]
+def brighter(shots, times):
+    """Recorded flames and their lamps, times as bright. A lamp's energy is keyed, so its colour is scaled."""
     for light in {o.data for o in shots if o.type == "LIGHT"}:
         light.color = [x * times for x in light.color]
     own = {}
@@ -639,7 +706,7 @@ def effects(shot, s):
             smoke(shot, i, at, first, last, s["smoke_density"])
         elif e["kind"] == "fire" and s["fire"]:
             data = bpy.data.lights.new(f"Fire {i}", "POINT")
-            data.color, data.energy, data.shadow_soft_size = (1.0, 0.35, 0.08), 900.0, 1.2
+            data.color, data.energy, data.shadow_soft_size = (1.0, 0.35, 0.08), 900.0 * s["fire_strength"], 1.2
             o = bpy.data.objects.new(f"Fire {i}", data)
             o.location = at + Vector((0, 0, 0.8))
             collection("Effects").objects.link(o)

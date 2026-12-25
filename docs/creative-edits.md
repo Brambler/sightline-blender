@@ -101,3 +101,30 @@ Ordinary download links don't work inside a Claude artifact. The page has to dec
 - Flat layers can't be relit or restyled in 3D. The space and paper guns are only recoloured. The 3D gun in [findings.md](findings.md) is the way past that.
 - Blood and bullet marks on walls are lost with the `world` layer.
 - The scripts are written for this one clip: kill frames, wall position, map name and player number are in the code.
+
+## A saved render folder, given to two models (24 December, evening)
+
+The same brief to Astra 6.3 and Muse 1.3: this folder and nothing else, a look of your own, three rounds of previews. Both managed it and changed nothing they shouldn't.
+
+| | Look | How | Time |
+|---|---|---|---|
+| Astra | Totality: a black sun in a red sky, cold blue buildings, copper light on the gun | its own sky and lights in `change.py` | 53 min, 39 of them waiting for the graphics card |
+| Muse | Blood moon: the yard at night, lit by the fire | settings alone | 20 min |
+
+What stopped them, and what changed because of it:
+
+- **The folder's own tools lacked a file every look needs** (`stored_light.py`). Nothing new could be built from a folder alone. `folder.guide` copies it now, and a test loads it from the folder.
+- **Far scenery and steam glowed at night.** The map's fog and steam shine by themselves, as bright as its own day. `look.daylight` works out how light the look is and dims both.
+- **`tools.player(3)` found nobody in a player view**: a recording names its models by CS2's handles. `pov.number_players` gives them the shot's numbers, by where they walk.
+- **Fire turned into white blobs** at a night's exposure: `effects.fire_strength`. **The gun went black**: `players.gun_light`. **A red moon had to be guessed at**: `light.sun_colour`, `light.sky_tint`.
+- **Both read our code** to learn how to name single frames and whether a preview locks a version. The guide says both now.
+
+## A look for other shots
+
+`tools\run.cmd save-look 002 --name "Totality"` turns a version into a mood (`keep_look.py`):
+
+- its settings, with whatever `change.py` did to the sun written back as settings;
+- the sky, if it made its own, as a small `.blend` holding a world and nothing else. A sky with a picture of the map's, or one that follows an object of the shot, isn't saved;
+- its picture finish as a camera style of the same name.
+
+Lamps, objects and changed surfaces stay behind: they were made for one spot. The sun and sky keep their angle to the way the camera looks over the shot, not their compass direction, so an eclipse in view stays in view.

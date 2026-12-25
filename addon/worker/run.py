@@ -7,6 +7,7 @@ Commands
     new      a new version's folder, not rendered: edit its settings.json and change.py, then render
     render   render a version (only the frames it still lacks)
     preview  a few quick frames of a version
+    save-look  a version's look as a mood for other shots: --name "Red dawn"
     check    compare every file of the render with its record
     pack     a version as a job for another machine: --job is the new folder (docs/job-folder.md)
     job      render a job's folder (the machine at the other end; <render folder> is the job)
@@ -47,7 +48,7 @@ def frame_list(text, last):
 
 def arguments(argv):
     p = argparse.ArgumentParser(prog="run", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=("make", "new", "render", "preview", "measure", "check", "pack", "job", "collect"))
+    p.add_argument("command", choices=("make", "new", "render", "preview", "measure", "save-look", "check", "pack", "job", "collect"))
     p.add_argument("folder", type=Path)
     p.add_argument("version", nargs="?", default="latest", help="a version's number, for render, preview and measure")
     p.add_argument("--local", type=Path, help="JSON with this PC's paths; kept out of the render folder")
@@ -66,8 +67,15 @@ def arguments(argv):
     p.add_argument("--frames", help="1-60 or 1,30,90")
     p.add_argument("--preview", action="store_true", help="with make: only a preview")
     p.add_argument("--job", type=Path, help="with pack and collect: the job's folder")
+    p.add_argument("--to", type=Path, help="with save-look: another folder of presets than Sightline's own")
     p.add_argument("--no-video", action="store_true")
     return p.parse_args(argv)
+
+
+def own_looks():
+    """Where Sightline keeps this user's own presets, if it is installed here."""
+    data = Path(os.environ.get("LOCALAPPDATA") or "-") / "Sightline" / "blender"
+    return data / "presets" if data.is_dir() else None
 
 
 def spoken(seconds):
@@ -134,7 +142,7 @@ def main(argv):
         local = read_json(args.local) if args.local else {}
         if args.recording:
             local["recording"] = str(args.recording.resolve())
-        folder = Folder(root, HERE.parent, local.get("presets"))
+        folder = Folder(root, HERE.parent, local.get("presets") or own_looks())
         folder.blender_fits()
         folder.guide()
         frames = frame_list(args.frames, folder.shot_doc["time"]["frames"]) if args.frames else None
@@ -156,6 +164,13 @@ def main(argv):
         else:
             version = folder.version(args.version)
             job.tell(version=version.name)
+        if args.command == "save-look":
+            if not args.name:
+                raise Stop('Give the look a name: --name "Red dawn".')
+            home = args.to or local.get("presets") or own_looks() or HERE.parent / "presets"
+            look, told = folder.save_look(version, args.name, home, local, job)
+            job.finish("done", " ".join([f"Saved. It is in the list of moods now: {args.name} (--preset {look}).", *told]))
+            return 0
         if args.command == "measure":
             if args.change is None or not args.change.is_file():
                 raise Stop("Say which script to run with --change. It has the same change(scene, shot, tools).")

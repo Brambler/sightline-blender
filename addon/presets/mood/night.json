@@ -28,6 +28,9 @@
     "finish": {
       "exposure": 2.8,
       "bloom": 0.3
+    },
+    "effects": {
+      "fire_strength": 0.25
     }
   }
 }

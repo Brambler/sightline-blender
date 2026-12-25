@@ -1,8 +1,11 @@
-"""Three things SourceMVM's importer leaves out of CS2's map materials, put back with the formulas of Source 2 Viewer's renderer
+"""Five things SourceMVM's importer leaves out of CS2's map materials, put back with the formulas of Source 2 Viewer's renderer
 (ValveResourceFormat 549c8410, Renderer/Shaders/csgo/csgo_effects.frag.slang, csgo_complex, features/decal_texture_ps.slang):
  tint masks    the tint colours only the masked part of a texture (container trim, sign panels)
  second layer  F_DECAL_TEXTURE: a picture on the second UV map (radiation signs on containers)
  steam cards   csgo_effects: moving masks, edge fade and distance fade, where the importer drew plain white
+ metal         a surface CS2 calls metal by one number (g_flMetalness) instead of a picture; the map converter writes no metal for those
+ overlay tint  a tinted overlay that darkens what lies below (F_BLEND_MODE 3): twice its tint, as it is. The importer takes the tint through the gamma curve first,
+               so Nuke's floor arrows took 7 % of the light away where CS2 takes about 65 %
 Left out: depth feather (steam fading where it meets a wall) and fog on steam. Textures come from the installed game into `folder`, kept local."""
 import bpy,os,subprocess
 U=.0254
@@ -27,6 +30,31 @@ def image(folder,name,srgb):
     p=os.path.join(folder,name[:-5]+'.png')
     if not os.path.exists(p): return None
     i=bpy.data.images.load(p,check_existing=True); i.colorspace_settings.name='sRGB' if srgb else 'Non-Color'; i.alpha_mode='CHANNEL_PACKED'; return i
+def metal():
+    """Metal surfaces whose metalness is one number. Their share of the stored light goes down by itself: its group has the same input."""
+    n=[]
+    for m in bpy.data.materials:
+        v=vm(m)
+        if not v or not m.node_tree or v.get('ShaderName') not in('csgo_complex.vfx','csgo_lightmappedgeneric.vfx') or v.get('IntParams',{}).get('F_METALNESS_TEXTURE'): continue
+        k=float(v.get('FloatParams',{}).get('g_flMetalness',0))
+        if k<=0: continue
+        for x in m.node_tree.nodes:
+            i=x.inputs.get('Metallic')
+            if i is None: continue
+            for l in list(i.links): m.node_tree.links.remove(l)
+            i.default_value=min(1.,k)
+        n.append(m.name)
+    return n
+def overlay_tint():
+    n=[]
+    for m in bpy.data.materials:
+        if m.get('mvm_overlay_blend')!=3 or (vm(m) or {}).get('ShaderName')!='csgo_static_overlay.vfx' or not m.node_tree or 'overlay_tint' in m: continue
+        t=m.node_tree; cf=next((x for x in t.nodes if x.bl_idname=='ShaderNodeMix' and x.label=='Color Factor'),None)
+        if not cf: continue
+        A,B=(next(i for i in cf.inputs if i.type=='RGBA' and i.name==k) for k in 'AB'); R=next(o for o in cf.outputs if o.type=='RGBA'); sep=next((l.to_node for l in R.links if l.to_node.bl_idname=='ShaderNodeSeparateXYZ'),None); com=next((x for x in t.nodes if x.bl_idname=='ShaderNodeCombineXYZ' and x.outputs[0].is_linked),None)
+        if B.is_linked or not A.is_linked or not sep or not com: continue
+        t.links.new(A.links[0].from_socket,sep.inputs[0]); to=[l.to_socket for l in com.outputs[0].links]; v=t.nodes.new('ShaderNodeVectorMath'); v.operation='MULTIPLY'; v.label='Overlay tint'; v.inputs[1].default_value=tuple(B.default_value)[:3]; t.links.new(com.outputs[0],v.inputs[0]); [t.links.new(v.outputs[0],x) for x in to]; m['overlay_tint']=True; n.append(m.name)
+    return n
 def apply(q,folder,cli,pak,maps=()):
     W=wanted(q); names=sorted({t for w in W for t in [w[6]['mask'],w[6]['decal'],*([w[5].get(f'g_tMask{k}') for k in(1,2,3)] if w[6]['steam'] else [])] if t}); os.makedirs(folder,exist_ok=True); miss=fetch(names,folder,cli,pak,maps); n=dict(mask=0,decal=0,steam=0); odd=[]
     for m,s,I,F,V,T,do in W:
@@ -75,4 +103,4 @@ def apply(q,folder,cli,pak,maps=()):
             L.new(x.outputs[0],out.inputs['Surface']); m.cycles.emission_sampling='NONE'; n['steam']+=1
             for o in bpy.data.objects:
                 if o.type=='MESH' and any(k.material==m for k in o.material_slots): o.visible_shadow=False
-    print('ONE map fixes: tint masks',n['mask'],'second layers',n['decal'],'steam',n['steam'],'textures',len(names),'missing',miss[:5],'skipped',odd[:8]); return n
+    print('ONE map fixes: metal by number',len(metal()) if q['metal'] else 'off','overlay tints',overlay_tint() if q['overlay_tint'] else 'off','| tint masks',n['mask'],'second layers',n['decal'],'steam',n['steam'],'textures',len(names),'missing',miss[:5],'skipped',odd[:8]); return n
