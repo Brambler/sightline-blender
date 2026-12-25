@@ -114,7 +114,8 @@ def save(folder, version, values, name, presets):
     if coded:
         if main and light["sun"] in ("custom", "shot"):
             light = sun_settings(light, main)
-        world = bpy.context.scene.world
+    world = bpy.context.scene.world
+    if coded or world and world.name.startswith(SKY):       # its own, or that of the saved look it wears
         if world and world.node_tree and pictures(world, (folder.root / "base").resolve()) is not None:
             sky = world
     told, wanted = [], {**values, "light": light}

@@ -394,6 +394,11 @@ def saved_look(folder, addon, job):
     assert old and 4.0 not in old, ("the first shot's lightning came along", old)
     main, _ = keep_look.suns()
     assert [round(c, 3) for c in main.data.color] == [1.0, 0.3, 0.1]
+    # A version that wears a saved look can be saved again, sky and all.
+    twice, _ = again.save_look(other, "Own sky twice", own, HERE_LOCAL, job)
+    assert (own / "mood" / f"{twice}.blend").is_file()
+    assert json.loads((own / "mood" / f"{twice}.json").read_text(encoding="utf-8"))["own_sky"]
+    scene = bpy.context.scene
     # Turned with the sun; and another sky picked afterwards wins.
     turns = lambda: [n.inputs["Angle"].default_value for n in scene.world.node_tree.nodes if n.type == "VECTOR_ROTATE"]
     assert [round(a, 3) for a in turns()] == [0.0], turns()
