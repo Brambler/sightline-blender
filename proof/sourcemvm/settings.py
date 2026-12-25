@@ -2,20 +2,20 @@
 {"flash": {"on": false}, "render": {"samples": 128}}"""
 import json,copy
 DEFAULTS=dict(
- map=dict(tint_masks=True,second_layer=True,steam=True,doubled_cards=True),  # map material layers the importer leaves out; doubled_cards: part fences and grass whose two sides lie in one place
+ map=dict(tint_masks=True,second_layer=True,steam=True,doubled_cards=True,absent_parts=True),  # map material layers the importer leaves out; doubled_cards: part fences and grass whose two sides lie in one place; absent_parts: take out what only other game modes show (false for a Wingman or Retakes recording)
  gun=dict(on=True,shrink=None,custom=None),                 # shrink: depth squeeze, None = from the two lenses
  # light. samples: the light CS2 stores through the map, for the gun, players and props; off = the ground below them. gun: its strength on the
  # gun. smooth: frames. bounces: 0, because the stored light already holds what the walls give back
  # once: don't let walls lit by stored light light their neighbours again. sun_shine: the sun's shine on those walls (stored_light.py)
  light=dict(gun_apart=False,samples=True,gun=1.,smooth=9,bounces=0,once=True,sun_shine=True),
  # shadows in the map's baked sunlight. reach: how far to look towards the sun, lift: gap above the surface, both in metres
- sun_shadows=dict(on=True,players=True,props=True,cables=True,world=True,cutouts=[],edge=[.1,.45],reach=150.,lift=.01),
- # smoke. shape: the outline the recorded cells give, padded and softened by so many cells, never further than `reach` cells from one; false: the importer's round dome
+ sun_shadows=dict(on=True,players=True,props=True,cables=True,world=True,cutouts=['chainlink','fence','grating','railing','wires'],through=4,edge=[.1,.45],reach=150.,lift=.01),
+ # smoke. shape: how far it spreads from its middle through open space, in cells of 12 units (`reach`), how much harder up and down than sideways (`flat`), its soft rim (`pad`, `soft`); on false: the importer's round dome
  # tint: how much of the team colour in the recording to keep; CS2's own picture shows none of it. density: times the importer's. edge: where the soft rim starts and where the smoke is full
  # white: how much sun it passes on, red green blue; sun: the sun's strength on smoke alone. sky, fill: the light it gives off by itself, at its top and everywhere, in `color`; more of it hides the sun's shading
  # top: how closely that light keeps to the top. indoors: how much of `sky` is left for a cloud with a ceiling above it
  # detail, drift: how fine the billows are and how far they push the rim. wisps: loose streaks CS2 doesn't show
- smoke=dict(on=True,wisps=False,shape=dict(on=True,pad=1.7,soft=1.1,reach=4.7),edge=[0.,.65],tint=0.,density=2.4,white=[.64,.79,.97],sun=1.65,sky=1.2,top=6.,indoors=.18,fill=0.,color=[.53,.56,.62],bright=1.,detail=5.,drift=1.3), fire=dict(on=True),
+ smoke=dict(on=True,wisps=False,shape=dict(on=True,flat=1.7,reach=16.,pad=2.,soft=1.1),edge=[0.,.65],tint=0.,density=2.4,white=[.615,.765,1.],sun=1.65,sky=1.2,top=6.,indoors=.18,fill=0.,color=[.53,.56,.62],bright=1.,detail=5.,drift=1.3), fire=dict(on=True),
  # cs2: the gun's own effect from the game, a new pick of flames and streaks each shot; its strength, size, wide halo and how long to follow it. simple: one round flame, set by the second line
  flash=dict(on=True,cs2=dict(on=True,strength=.75,size=.9,drift=.3,glow=.05,steady=0.,play=1.,late=1.,late_size=1.,tint=[1.,1.,1.],first=.75,first_pistol=.35,smoke_light=.35,streak=[.6,2.4],streak_pale=0.,streak_start=.5,streak_life=0.,haze=0.,haze_size=8.,haze_color=[1.,.45,.25],weak=0.,weak_look=dict(strength=.13,size=2.3,tint=[1.,.5,.4]),weak_first=dict(strength=.04,tint=[1.,.75,.25]),haze_vary=[.5,1.2],near=None,seconds=.12,seed=4,always=['ak47'],
   guns=dict(ak47=dict(size=.57,drift=.08,glow=0.,steady=.062,play=.55,late=.3,late_size=.6,tint=[1.,1.2,.8],haze=.5,haze_size=10.,haze_color=[1.,.72,.32],weak=.3),
@@ -26,7 +26,7 @@ DEFAULTS=dict(
  # path: where a casing is in the picture (right, down; 0 to 1), frame by frame. later: the same for a gun's shots within `burst` seconds of the last one, when it has kicked up; vary: how much they differ
  casing=dict(on=True,none=['revolver'],later=dict(ak47=[[.816,.595],[.878,.526],[.937,.460],[.980,.404],[1.03,.350],[1.08,.300],[1.13,.250]]),burst=.2,vary=.12,delay=2,distance=.46,drift=.02,spin=.55,path=[[.800,.667],[.840,.550],[.877,.430],[.925,.325],[.975,.230],[1.03,.140],[1.09,.06]],color=[.42,.27,.09],
    sizes=dict(ak47=[.039,.0057,.0043],mp9=[.019,.0050,.0049],glock=[.019,.0050,.0049],ssg08=[.051,.0060,.0044]),default=[.045,.0048,.0034]),   # length, radius, neck radius in metres
- tracer=dict(on=True,color=[1,.86,.6],strength=2.2,radius=.0065,taper=.12,parts=[[.08,.99,.8],[.5,1,.15]],others=True,late=2,ticks_ahead=1,others_radius=.002,others_step=24.,others_strength=.17),   # parts: from, to (share of the way), opacity, per frame. taper keeps the near end as thin in the picture as the far one. others: the other players' shots too, `late` frames after the shot; ticks_ahead: from the demo's bullet to the picture
+ tracer=dict(on=True,color=[1,.86,.6],strength=2.2,radius=.0065,taper=.12,parts=[[.08,.99,.8],[.5,1,.15]],others=True,late=1,ticks_ahead=1,others_radius=.0026,others_step=24.,others_strength=.26),   # parts: from, to (share of the way), opacity, per frame. taper keeps the near end as thin in the picture as the far one. others: the other players' shots too, `late` frames after the shot; ticks_ahead: from the demo's bullet to the picture
  # bullet hits from CS2's own particle files. sparks: brightness; glow: how much of the wide halo CS2 only draws for its bloom; layers: how many see-through cards may overlap; seconds: how long to follow each hit
  impacts=dict(on=True,particles=True,holes=True,hole_size=1.,sparks=1.,glow=.2,chip_size=1.2,dust=.5,seconds=1.5,layers=64,seed=5),
  explosion=dict(on=True,fire=1.,glow=.2,seconds=3.,seed=2),   # a grenade's blast: how bright its fire is, its wide halo

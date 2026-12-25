@@ -41,6 +41,10 @@ def finish(q,shot_file,local,extras=None):
     if any(q['map'][k] for k in('tint_masks','second_layer','steam')):
         import map_fixes; bpy.context.window.scene=main; G=str(local['game']); M_=main.get('mvm_map_asset','')
         map_fixes.apply(q['map'],os.path.join(str(local['cache']),'map-fixes'),str(local['source2viewer']),G+'/pak01_dir.vpk',[x for x in [G+'/maps/'+os.path.splitext(M_)[0]+'.vpk'] if os.path.exists(x)])
+    if q['map']['absent_parts']:
+        import absent; from blender_take import source_position; v=os.path.join(str(local['game']),'maps',os.path.splitext(main.get('mvm_map_asset',''))[0]+'.vpk')
+        if os.path.exists(v): bpy.context.window.scene=main; absent.apply(str(local['source2viewer']),v,os.path.join(str(local['cache']),'map-fixes'),source_position)
+        else: print('ONE WARNING map file not found: parts of other game modes may show')
     lamps=bpy.data.collections.get('Stationary light highlights'); n=0   # the importer's lamps for shine only; Cycles ignores the way it says so, and they lit walls and smoke as well
     for o in (lamps.all_objects if lamps else []): o.visible_diffuse=o.visible_volume_scatter=o.visible_transmission=False; n+=1
     print('LIGHT lamps kept to highlights',n)
