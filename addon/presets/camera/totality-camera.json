@@ -1,0 +1,16 @@
+{
+  "label": "Totality",
+  "about": "Goes with the mood Totality: strong colour, dark corners and fine grain.",
+  "order": 5,
+  "settings": {
+    "camera": {
+      "blur": 0.0
+    },
+    "finish": {
+      "contrast": 1.09,
+      "saturation": 1.16,
+      "vignette": 0.31,
+      "grain": 0.09
+    }
+  }
+}

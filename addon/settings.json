@@ -290,11 +290,15 @@
               "Dark night, clear stars"
             ],
             [
+              "eclipse",
+              "Eclipse"
+            ],
+            [
               "colour",
               "Plain colour"
             ]
           ],
-          "help": "Real sky is worked out from the sun's height: blue at noon, orange when low. The clouds are painted pictures, turned so their bright side faces the sun."
+          "help": "Real sky is worked out from the sun's height: blue at noon, orange when low. The clouds are painted pictures, turned so their bright side faces the sun. Eclipse is a black sun in red dust; the light it gives has the sky colour below."
         },
         {
           "id": "sky_strength",
@@ -323,7 +327,7 @@
             0.75,
             0.9
           ],
-          "help": "For the plain sky."
+          "help": "For the plain sky, and the light an eclipse gives."
         },
         {
           "id": "sky_tint",

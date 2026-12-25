@@ -8,7 +8,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from . import lifelike, mapfix
+from . import eclipse, lifelike, mapfix
 from . import sun as sun_finder
 from .coords import UNIT, to_blender, yaw_matrix
 
@@ -509,7 +509,7 @@ DAY = {"map": 1.0, "real": 1.0, "clouds": 0.8, "overcast": 0.7, "golden": 0.6, "
 
 def daylight(s):
     """0 to 1: how light it is out there, for what shines by itself in the map as if it were day."""
-    if s["sky"] == "colour":
+    if s["sky"] in ("colour", "eclipse"):
         sky = max(s["sky_colour"]) * 0.7
     elif s["sky"] == "real" and s["sun"] != "off":
         sky = min(1.0, 0.1 + s["height"] / 20)
@@ -658,6 +658,8 @@ def light(scene, s, players, stored=False, view=0.0):
         sky.sun_rotation = math.atan2(aim.x, aim.y)
         k.put(back.inputs["Color"], sky.outputs[0])
         back.inputs["Strength"].default_value = SKY * s["sky_strength"]
+    elif s["sky"] == "eclipse":
+        eclipse.sky(world.node_tree, back, aim, tuple(c * s["sky_strength"] for c in s["sky_colour"]))
     else:
         k.put(back.inputs["Color"], s["sky_colour"])
         back.inputs["Strength"].default_value = s["sky_strength"]

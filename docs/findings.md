@@ -326,3 +326,21 @@ All four settings are off by default, so a version made before draws as it did; 
 
 - At Night, Dusk and in the snow the hall's own windows shine white, as if it were day outside: the map's glass lights itself.
 - In a room that is opened up, a muzzle flash keeps its shape and colour (one recorded view, Golden hour, 3.5 stops). At draft quality the darkest parts, here the player's own gun and door, get black blotches from the denoiser, most in a cellar lit by a few lamps; at Good (48 samples) they are gone. Smoke and grenades indoors haven't been looked at: there is no recording of any.
+
+## Eyes (25 December)
+
+Close up, every agent's eyes were plain white. The model file isn't missing anything: CS2 draws the iris, the pupil and the shine in its shader. A face's material (`csgo_character.vfx` with `F_EYEBALLS` 1) names a picture of an eyeball (`g_tEyeAlbedo1`, the iris in its alpha), a mask over the face that says where the eyes are (`g_tEyeMask1`, red channel), the size of the iris and the pupil, a turn of the iris's hue, its saturation, and how far each eye looks outward. The shader lays the picture on a ball around the bones `eyeball_l` and `eyeball_r`, looking at the bone `eye_target`.
+
+`eyes.py` does the same in Blender, with the formulas of Source2Viewer's shader (MIT, commit 549c8410, `features/csgo_character_eyes_ps.slang` and `_vs.slang`). Every vertex of the face carries where it lies from the middle of its eye, measured on the model at rest, so the eyes follow the head. Roughness is 0.1 there, as in the game: that is the wet shine.
+
+- **Differences from CS2:** the eyes look straight ahead from the head; they don't move or blink. The ball is reached from the eye's own surface and not from the camera, which in these models is within 0.1 unit of the same place.
+- **Stored light has its own use of the face's picture**, beside the shader's own colour. The first try changed only one of the two and showed nothing in a real scene. `over()` changes both.
+- **Seen close up:** a face without a mask, two balaclavas, a painted mask with open eyes (all with iris and pupil now); two pairs of glasses and a gas mask (as they were: at most 2 of 255 apart). Glasses are meshes of their own, and a gas mask's material has no eyes.
+- New imports only: a finished import keeps the faces it has. `eyes_test.py` checks it.
+
+## Totality as settings (25 December)
+
+Totality began as a version's own script: a black sun in red dust, wet ground, copper light on blue steel. It is a built-in mood now, with a camera style of its own. The sky became a choice under Light, Eclipse (`eclipse.py`); everything else already was a setting. Two things had to change for other places than the one it was made in:
+
+- **The dust turns with the sun.** It was painted for one direction, and the sun of a look stands beside the camera (`sun_from_camera`).
+- **`world.dry_inside` is on**, as in every other wet mood.

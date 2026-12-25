@@ -1,0 +1,46 @@
+{
+  "label": "Totality",
+  "about": "A total eclipse in a red sky, ahead of the camera: cold blue steel, copper edges. Brings its own camera style.",
+  "order": 11,
+  "with": {
+    "camera": "totality-camera"
+  },
+  "sun_from_camera": -5.3,
+  "settings": {
+    "world": {
+      "wet": 0.57,
+      "dry_inside": true
+    },
+    "light": {
+      "sun": "custom",
+      "direction": 9.5,
+      "height": 29.2,
+      "sun_strength": 0.45,
+      "sun_colour": [
+        1.0,
+        0.24,
+        0.075
+      ],
+      "softness": 2.4,
+      "sky": "eclipse",
+      "sky_strength": 0.425,
+      "sky_colour": [
+        0.095,
+        0.55,
+        1.0
+      ],
+      "lamps": 3.4,
+      "windows": 0.4,
+      "windows_strength": 2.8
+    },
+    "storm": {
+      "muzzle_light": 0.42
+    },
+    "players": {
+      "light": 0.78
+    },
+    "finish": {
+      "bloom": 0.067
+    }
+  }
+}
