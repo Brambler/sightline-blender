@@ -12,8 +12,9 @@ import numpy as np
 NAME = "Stars"
 FAR = 6000.0            # metres; behind everything in the map and its distant scenery
 COUNT = 5200            # over the whole upper half
-SMALLEST, LARGEST = 0.018, 0.047        # half their width in degrees: 1 to 3 pixels at 1920 wide
+SMALLEST, LARGEST = 0.018, 0.047        # half their width in degrees: under half a pixel to one at 1920 wide
 SEED = 11
+LEAST = 0.7             # half a star's width in pixels, at least: a smaller one is hit by a few samples or by none, and flickers
 LOWEST = 0.03           # height above the horizon
 
 
@@ -33,8 +34,20 @@ def places():
     return way, size, colour * (bright * haze)[:, None]
 
 
-def discs(strength):
+def pixel(scene, width):
+    """Degrees across one pixel in the middle of a picture this wide."""
+    return math.degrees(2 * math.tan(scene.camera.data.angle_x / 2) / width)
+
+
+def drawn(size, colour, pixel):
+    """As big as it takes to be seen in every frame, and dimmer by as much: the same light in all."""
+    big = np.maximum(size, LEAST * pixel)
+    return big, colour * ((size / big) ** 2)[:, None]
+
+
+def discs(strength, pixel=0.0):
     way, size, colour = places()
+    size, colour = drawn(size, colour, pixel)
     side = np.cross(way, [0.0, 0.0, 1.0])
     side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-9)
     top = np.cross(side, way)
@@ -77,8 +90,8 @@ def camera_turns(camera, frames):
         bpy.data.scenes.remove(alone)
 
 
-def add(scene, frames, strength, into):
-    stars = bpy.data.objects.new(NAME, discs(strength))
+def add(scene, frames, strength, into, width=1920):
+    stars = bpy.data.objects.new(NAME, discs(strength, pixel(scene, width)))
     into.objects.link(stars)
     for ray in ("diffuse", "shadow", "volume_scatter"):
         setattr(stars, f"visible_{ray}", False)

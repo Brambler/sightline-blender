@@ -563,6 +563,28 @@
           "help": "How bright flames are, and the light they give. Dark looks with a high exposure need about 0.3, or flames turn white."
         },
         {
+          "id": "fire_cover",
+          "kind": "mood",
+          "label": "Solid flames",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 8.0,
+          "help": "How much flames hide what is behind them. At 0 they only add their light, as in the game, and turn white in front of sunlit ground. About 3 keeps them readable there. Player views only."
+        },
+        {
+          "id": "fire_colour",
+          "kind": "mood",
+          "label": "Flame colour",
+          "type": "colour",
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "help": "Any colour for flames, on top of their own. White leaves it. Player views only."
+        },
+        {
           "id": "grenades",
           "label": "Grenades in the air",
           "type": "bool",

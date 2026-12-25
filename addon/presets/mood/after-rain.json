@@ -27,6 +27,14 @@
     },
     "finish": {
       "exposure": 0.6
+    },
+    "effects": {
+      "fire_cover": 3.0,
+      "fire_colour": [
+        1.0,
+        0.75,
+        0.15
+      ]
     }
   }
 }

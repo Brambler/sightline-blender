@@ -263,3 +263,33 @@ Checked on one frame of the AK shot (a player's view with 186 lamps in the map) 
 - **Still there:** in Thunderstorm a few dark specks, a few pixels each, where rain crosses the haze. Without the rain or without the haze they are gone; more see-through steps don't help. The blotches hid them before.
 - Totality and Fog, drawn with the add-on before and after these changes, come out the same.
 - The same scene drawn twice on this card differs by up to 2 of 255 in 5% of the pixels (0.02 on average). A smaller difference means nothing.
+
+### Fire in daylight
+
+- **The flames were not too weak, and the haze did not hide them.** With the haze out, the Golden hour flames were just as pale; three times stronger they were whiter still; a frame 1.5 stops darker kept them pale. Recorded flames mostly *add* their light to what is behind them, as CS2 draws them. On ground in the sun that sum is past where the film curve keeps a colour.
+- `effects.fire_cover` lets a flame hide what is behind it, the brighter the more, and `effects.fire_colour` gives it a colour. Cutting the cover off at "all" gave hard, cartoonish edges; an exponential keeps them soft. More than about 5 turns the faint outer flames into black smoke. The bloom card round the fire ("Soft glow") is left out: it is light in the air, and covering with it stained the container behind.
+- **The molotov's burst is a little green in the recorded particles**, which a yellow tint made lime. A coloured flame's red is raised to at least its green, and its green kept to 0.7 of that. Without the second half the burst was lemon; at 0.4 it was pink.
+- Golden hour, Low sun, After the rain and Clearing storm use 3 and (1, 0.75, 0.15); with less green the film curve turns them coral. Both settings are off by default, so As played and every older version draw as before.
+
+### What only shows in motion
+
+Both clips are the AK shot, 161 frames at 64 a second and 1280 wide, looked at in rows of frames and measured.
+
+- **Night's stars flickered.** They kept their places, but the smallest were a third of a pixel wide, so of 48 samples a few hit one or none did. From frame to frame the brightest third varied by 31%, the faintest by 84%. `stars.drawn` makes each at least 1.4 pixels wide at the size the version is drawn at, and dimmer by as much: 4% and 19%. A single frame shows nothing of this.
+- **Still there in Night:** the burst's glow is one big round card, and against a black sky its edge shows as a circle in the first frames.
+- **Golden hour** has no flicker in the haze and the sun stays where it is.
+- **Thunderstorm's dark specks**, eleven frames in a row: a few pixels each, a handful a frame, in other places every frame. Hard to see even in stills. The cause is still unknown.
+
+### Quality set twice (looked at, left as it is)
+
+With a change.py in the version, `folder.scene` sets the quality a second time and forgets two things `look.apply` knew: that the map's stored light is used (no diffuse bounces then) and that there is lightning (haze the slow way then). A preview does the same for every version. Versions made by Sightline's button have no change.py, so their finished frames are set once.
+
+One frame each, drawn as it is, again as a control, and without the second pass (1920x1080, of 255):
+
+| Frame | Control | Without the second pass | By eye |
+| --- | --- | --- | --- |
+| Red box, Thunderstorm, at a strike | mean 0.02, max 2 | mean 1.4, max 105 in single pixels; same brightness | the noise falls differently, nothing else |
+| AK shot, Totality | mean 0.03, max 2 | mean 0.02, max 2 | the same: it has its own sun and no lightning |
+| AK shot, As played | mean 0.02, max 2 | mean 1.5; about 1% darker, most on shaded parts of the gun (59 to 51) | nothing to see side by side |
+
+Not checked: a shot indoors under the map's own sun, where bounced light counts for more. If it ever shows there, fix it for new versions only: finished ones must keep their look.

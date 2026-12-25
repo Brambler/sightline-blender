@@ -18,6 +18,7 @@ schema = Schema(ADDON / "settings.json")
 plain = schema.defaults()
 assert (plain["world"]["puddles"], plain["world"]["weathering_shade"], plain["air"]["clean"], plain["players"]["gun_sun"],
         plain["light"]["sun_side"], plain["light"]["sun_turn"]) == (0.0, False, False, 1.0, "any", 0.0)
+assert (plain["effects"]["fire_cover"], plain["effects"]["fire_colour"]) == (0.0, [1.0, 1.0, 1.0])
 assert json.loads((ADDON / "presets/mood/as-played.json").read_text("utf-8"))["settings"] == {}
 assert set(look.SKIES) <= set(look.DAY)
 
@@ -102,6 +103,15 @@ assert len(sky.data.polygons) == stars.COUNT and not sky.visible_diffuse and not
 assert cam.data.clip_end > stars.FAR and all(k.interpolation == "CONSTANT" for c in curves(sky) for k in c.keyframe_points)
 
 
+# A star smaller than a pixel is made bigger and dimmer, with the same light; one that is big enough stays.
+_, size, colour = stars.places()
+big, dim = stars.drawn(size, colour, 0.119)
+assert big.min() > 0.08 and abs((big ** 2)[:, None] * dim - (size ** 2)[:, None] * colour).max() < 1e-9
+assert stars.drawn(size, colour, 0.0)[0] is not None and (stars.drawn(size, colour, 0.0)[1] == colour).all()
+s.camera.data.angle_x = math.radians(106.26)
+assert abs(stars.pixel(s, 1280) - 0.1194) < 1e-3 and abs(stars.pixel(s, 1920) - 0.0796) < 1e-3
+
+
 def seen_from(frame, part):
     s.frame_set(frame, subframe=part)
     graph = bpy.context.evaluated_depsgraph_get()
@@ -183,4 +193,57 @@ for puddles, bumps in ((0.0, 0), (1.0, 1)):
     look.wet_ground([m], 1.0, puddles)
     b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     assert len(b.inputs["Normal"].links) == bumps, puddles
+
+
+# A flame in front of something as bright as ground in the sun: added to it, it is white; solid, it is orange. The bloom hides nothing.
+def flame(name, own=(1.5, 0.9, 0.6, 1)):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    t = m.node_tree
+    t.nodes.clear()
+    colour, strength = t.nodes.new("ShaderNodeRGB"), t.nodes.new("ShaderNodeValue")
+    colour.outputs[0].default_value, strength.outputs[0].default_value = own, 1.0
+    light, clear, both, out = (t.nodes.new("ShaderNode" + n) for n in ("Emission", "BsdfTransparent", "AddShader", "OutputMaterial"))
+    for a, b in ((colour.outputs[0], light.inputs[0]), (strength.outputs[0], light.inputs[1]), (light.outputs[0], both.inputs[0]),
+                 (clear.outputs[0], both.inputs[1]), (both.outputs[0], out.inputs["Surface"])):
+        t.links.new(a, b)
+    return m
+
+
+def seen(names, cover, colour, strength=1.0, own=(1.5, 0.9, 0.6, 1)):
+    """What one flame looks like in front of white, and whether a wall with the same picture kept its material."""
+    s = empty()
+    s.world = bpy.data.worlds.new("bright")
+    s.world.use_nodes = True
+    s.world.node_tree.nodes["Background"].inputs[0].default_value = (4, 4, 4, 1)
+    s.camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    s.collection.objects.link(s.camera)
+    m = flame(names, own)
+    for name, z in (("Fire flames 1", -2), ("Hit on a wall", 5)):
+        bpy.ops.mesh.primitive_plane_add(size=9, location=(0, 0, z))
+        o = bpy.context.object
+        o.name = name
+        o.data.materials.append(m)
+    look.recorded_effects(dict(plain["effects"], fire_cover=cover, fire_colour=colour, fire_strength=strength))
+    r = s.render
+    r.resolution_x = r.resolution_y = 4
+    s.cycles.samples, s.cycles.use_denoising, s.view_settings.view_transform = 1, False, "Raw"
+    r.image_settings.file_format, r.filepath = "OPEN_EXR", str(Path(bpy.app.tempdir) / "flame.exr")
+    bpy.ops.render.render(write_still=True)
+    picture = bpy.data.images.load(r.filepath)
+    assert bpy.data.objects["Hit on a wall"].material_slots[0].material == m and len(m.node_tree.nodes) == 6
+    return list(picture.pixels[:3]), bpy.data.objects["Fire flames 1"].material_slots[0].material == m
+
+
+ORANGE = [1.0, 0.6, 0.28]
+(r, g, b), same = seen("Impact fire glow", 0.0, [1.0, 1.0, 1.0])
+assert same and b / r > 0.8, (r, g, b)
+(r, g, b), same = seen("Impact fire glow", 3.0, ORANGE)
+assert not same and b / r < 0.25 and r > 1, (r, g, b)
+weak = seen("Impact fire glow", 3.0, ORANGE, 0.5)[0]
+assert weak[0] < 0.6 * r and weak[2] / weak[0] < 0.3, ("a weaker flame still hides as much", weak)
+green = seen("Impact burst glow", 3.0, ORANGE, own=(1.3, 1.5, 1.2, 1))[0]
+assert green[1] < 0.5 * green[0], ("a greenish burst", green)
+bloom = seen("Impact Soft glow.001 glow", 3.0, ORANGE)[0]
+assert bloom[2] / bloom[0] > 0.8, bloom
 print("moods: all passed")

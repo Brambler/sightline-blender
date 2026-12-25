@@ -159,7 +159,8 @@ def apply(shot, settings, saved=None):
     camera(scene, shot, settings["camera"])
     if settings["light"]["sky"] == "night":
         from . import stars
-        stars.add(scene, shot.frames, STARS * settings["light"]["stars"], collection("Look"))
+        stars.add(scene, shot.frames, STARS * settings["light"]["stars"], collection("Look"),
+                  shot.size[0] * settings["quality"]["scale"] / 100)
     finish(scene, shot, settings["finish"])
     quality(scene, shot, settings["quality"], stored, stormy=settings["storm"]["lightning"] > 0)
     scene["sightline_steady"] = bool(settings["air"]["haze"] > 0 and settings["air"]["clean"])       # render.steady reads it
@@ -720,6 +721,9 @@ def recorded_effects(s):
                 n.outputs[0].default_value *= s["smoke_density"]
     if s["muzzle_flash"] != 1.0:
         brighter([o for o in bpy.context.scene.objects if o.name.startswith("Flash ")], s["muzzle_flash"])
+    flames = [o for o in bpy.context.scene.objects if o.name.startswith("Fire flames")]
+    if s["fire_cover"] or tuple(s["fire_colour"]) != (1.0, 1.0, 1.0):
+        solid_flames(flames, s["fire_cover"], s["fire_colour"])
     if s["fire_strength"] != 1.0:
         brighter([o for o in bpy.context.scene.objects if o.name.startswith(("Fire flames", "Fire light"))], s["fire_strength"])
 
@@ -728,17 +732,68 @@ def brighter(shots, times):
     """Recorded flames and their lamps, times as bright. A lamp's energy is keyed, so its colour is scaled."""
     for light in {o.data for o in shots if o.type == "LIGHT"}:
         light.color = [x * times for x in light.color]
+    for m in own_materials(shots):
+        for n in [n for n in m.node_tree.nodes if n.type == "EMISSION"]:
+            times_strength(m.node_tree, n.inputs["Strength"], times)
+
+
+def own_materials(shots):
+    """Copies of the materials these objects use, now theirs alone: hits on the walls can use the same picture."""
     own = {}
     for o in shots:
         for slot in o.material_slots if o.type == "MESH" else ():
             m = slot.material
-            if not m or not m.node_tree:
-                continue
-            if m not in own:    # hits on the walls can use the same picture
-                own[m] = m.copy()
-                for n in [n for n in own[m].node_tree.nodes if n.type == "EMISSION"]:
-                    times_strength(own[m].node_tree, n.inputs["Strength"], times)
-            slot.material = own[m]
+            if m and m.node_tree:
+                own[m] = own.get(m) or m.copy()
+                slot.material = own[m]
+    return list(own.values())
+
+
+def solid_flames(flames, cover, colour):
+    """Recorded flames only add their light to what is behind them, so on ground in the sun they come out white, and
+    stronger ones whiter still. Here a flame also hides what is behind it, the brighter the more, and takes a colour."""
+    for m in own_materials(flames):
+        if "Soft glow" in m.name:    # the bloom round the fire is light in the air: it hides nothing
+            continue
+        t, link = m.node_tree, m.node_tree.links.new
+        emission = next((n for n in t.nodes if n.type == "EMISSION"), None)
+        clear = next((n for n in t.nodes if n.type == "BSDF_TRANSPARENT"), None)
+        if not emission or not clear or not emission.inputs["Color"].is_linked:
+            continue
+        light = emission.inputs["Color"].links[0].from_socket
+        if cover and emission.inputs["Strength"].is_linked:     # the others hide what is behind them already
+            bright = t.nodes.new("ShaderNodeSeparateColor")
+            bright.mode = "HSV"
+            link(light, bright.inputs[0])
+            amount = t.nodes.new("ShaderNodeMath")
+            amount.operation = "MULTIPLY"
+            link(bright.outputs[2], amount.inputs[0])
+            link(emission.inputs["Strength"].links[0].from_socket, amount.inputs[1])
+            through = t.nodes.new("ShaderNodeMath")     # what is left of the light from behind; soft at the edges
+            through.operation = "POWER"
+            through.inputs[0].default_value = math.exp(-cover)
+            link(amount.outputs[0], through.inputs[1])
+            link(through.outputs[0], clear.inputs["Color"])
+        # The burst of a molotov is a little green in the game's own pictures, and most colours would make that lime. So red is at
+        # least as bright as green, and green at most 0.7 of red: a warm gold. A flame that is orange already stays as it is.
+        parts, warm = t.nodes.new("ShaderNodeSeparateColor"), t.nodes.new("ShaderNodeCombineColor")
+        most, limit, least = (t.nodes.new("ShaderNodeMath") for _ in range(3))
+        most.operation, limit.operation, least.operation = "MAXIMUM", "MULTIPLY", "MINIMUM"
+        limit.inputs[1].default_value = 0.7
+        link(light, parts.inputs[0])
+        link(parts.outputs[0], most.inputs[0])
+        link(parts.outputs[1], most.inputs[1])
+        link(most.outputs[0], warm.inputs[0])
+        link(most.outputs[0], limit.inputs[0])
+        link(limit.outputs[0], least.inputs[0])
+        link(parts.outputs[1], least.inputs[1])
+        link(least.outputs[0], warm.inputs[1])
+        link(parts.outputs[2], warm.inputs[2])
+        tint = t.nodes.new("ShaderNodeVectorMath")
+        tint.operation = "MULTIPLY"
+        tint.inputs[1].default_value = colour
+        link(warm.outputs[0], tint.inputs[0])
+        link(tint.outputs[0], emission.inputs["Color"])
 
 
 def times_strength(tree, socket, times):

@@ -31,6 +31,14 @@
     "finish": {
       "exposure": 0.12,
       "bloom": 0.15
+    },
+    "effects": {
+      "fire_cover": 3.0,
+      "fire_colour": [
+        1.0,
+        0.75,
+        0.15
+      ]
     }
   }
 }
