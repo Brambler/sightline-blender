@@ -248,3 +248,18 @@ Convert the colours to bt709 and tag them so. FFmpeg's default for pictures is t
 - `quick.sh` imports a clip onto a plain ground instead of the map: 40 seconds instead of 14 minutes, and a few seconds a frame. Tune effects there, then check them on the map.
 - `importer.py` saves an early copy before the last texture steps.
 - `watch.py` matches processes by id and start time. By id alone it could stop a stranger's process, because Windows reuses ids; that stopped one of our renders. `test_watch.py` covers it.
+
+## Moods: what was wrong with six of them (25 December)
+
+Checked on one frame of the AK shot (a player's view with 186 lamps in the map) and on the Red box camera path.
+
+- **Speckles in haze came from how a lamp is picked.** With the light tree off, which a player's view needs for the muzzle flash, every lamp has the same chance, so a point in the haze asks the sun once in 186 tries and that dot is 186 times too bright. Raw noise in the sky fell from 30 to 3 with the tree on, to 5 without the map's lamps, and to 4-5 with the sun cut into many weak ones. The sky picture, the haze shader and motion blur made no difference. In Thunderstorm it was the lightning's own sun. `render.steady` cuts suns into many just before drawing (setting `air.clean`); nothing of it is saved in the scene.
+- **The old way was also too dark**: the clipping of very bright dots left that sky about a fifth darker. So hazy moods get a little brighter with `air.clean`, which is why it is a setting, off by default.
+- **A wide sun must be cut into small ones side by side.** Whole copies on top of each other speckle again where light scattered in the haze hits them.
+- **Night's dashes were motion blur**: the stars are painted on the sky and the camera turns. Round with blur off. `stars.py` makes them small discs that hold still while one frame's shutter is open.
+- **The sun was aimed at the gun.** Rays that look for what the camera sees hit the player's own gun, hands, flashes and flames 220 times out of 324. `sun_side` counts only the map. The old choice stays for looks made with it.
+- **The pale gun is the sun's strength**: a sun of 20 behind the camera, where the map's own is 7.5 and stands to the side. Not the haze, the players' light or the light on the gun. `players.gun_sun` gives the gun and hands a share.
+- **Lifelike never reached the light CS2 stored in the map.** That light takes the surface's colour from before the weathering, and under the map's own sun it is nearly all the light there is. `world.weathering_shade` gives it the weathered colour. The Red box camera path has no such stored light in its scene, and there Lifelike always showed.
+- **Still there:** in Thunderstorm a few dark specks, a few pixels each, where rain crosses the haze. Without the rain or without the haze they are gone; more see-through steps don't help. The blotches hid them before.
+- Totality and Fog, drawn with the add-on before and after these changes, come out the same.
+- The same scene drawn twice on this card differs by up to 2 of 255 in 5% of the pixels (0.02 on average). A smaller difference means nothing.

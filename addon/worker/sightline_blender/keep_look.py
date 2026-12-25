@@ -26,7 +26,7 @@ from .settings import MINE, load_presets, look_to_save, made_style, own_id, styl
 
 SKY = "Saved sky"
 FLASH = "Lightning in the clouds"       # storm.py's; it is made again for every shot
-OWN_LIGHTS = ("Time of day", "Sun shine", "Lightning", "players sun", "players front")
+OWN_LIGHTS = ("Time of day", "Sun shine", "Lightning", "players sun", "players front", "Sun on the gun")
 
 
 def camera_yaw(shot):
@@ -68,7 +68,7 @@ def sun_settings(light, sun):
     white = look.warmed(light["warmth"], (1.0, 1.0, 1.0))
     colour = [c / w for c, w in zip(sun.data.color, white)]
     most = max(1.0, *colour)
-    return {**light, "sun": "custom", "direction": round(math.degrees(math.atan2(at[1], at[0])), 1),
+    return {**light, "sun": "custom", "sun_turn": 0.0, "direction": round(math.degrees(math.atan2(at[1], at[0])), 1),
             "height": round(min(90.0, max(1.0, math.degrees(math.asin(max(-1.0, min(1.0, at[2] / math.hypot(*at))))))), 1),
             "sun_strength": round(min(5.0, sun.data.energy * most / 4.5), 3),
             "sun_colour": [round(max(0.0, c / most), 3) for c in colour],

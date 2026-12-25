@@ -1,6 +1,6 @@
 {
   "label": "Night",
-  "about": "A clear night: moonlight, stars, lit windows and the map's lamps.",
+  "about": "A dark, clear night: small still stars, moonlight, fire and the map's lamps.",
   "order": 8,
   "settings": {
     "light": {
@@ -9,24 +9,25 @@
       "sun_strength": 0.035,
       "warmth": -0.8,
       "softness": 1.0,
-      "sky": "stars",
+      "sky": "night",
       "lamps": 10,
-      "sky_strength": 5.0,
+      "sky_strength": 4.0,
       "windows": 0.3
     },
     "air": {
-      "haze": 0.15,
+      "haze": 0.07,
       "haze_colour": [
         0.8,
         0.9,
         1.0
-      ]
+      ],
+      "clean": true
     },
     "players": {
       "light": 1.0
     },
     "finish": {
-      "exposure": 2.8,
+      "exposure": 2.3,
       "bloom": 0.3
     },
     "effects": {

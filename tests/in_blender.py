@@ -536,7 +536,7 @@ def main():
     dawn = folder.new(["golden-hour"], parent=mixed.name)
     now, about = read_json(dawn / "settings.json"), read_json(dawn / "version.json")
     assert (now["light"]["height"], now["finish"]["grain"], now["world"]["style"], now["quality"]["samples"]) \
-        == (13.0, 0.9, "bricks", 8) and now["effects"]["smoke"] is False and now["players"]["glow"] == 0.0, now
+        == (14.0, 0.9, "bricks", 8) and now["effects"]["smoke"] is False and now["players"]["glow"] == 0.0, now
     assert about["presets"]["mood"] == "golden-hour" and about["presets"]["camera"] == "bodycam", about
     refused("two moods", lambda: folder.new(["night", "low-sun"]))
     v = folder.new(name="Everything on", changes=[fast, {

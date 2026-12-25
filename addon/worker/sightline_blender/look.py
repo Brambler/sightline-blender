@@ -147,9 +147,9 @@ def apply(shot, settings, saved=None):
     # The light CS2 stored in the map holds only for the map's own sun and surfaces.
     from . import pov
     stored = pov.map_light(scene, settings["light"]["sun"] == "map" and settings["world"]["style"] == "game")
-    light(scene, settings["light"], settings["players"], stored)
+    from . import keep_look
+    light(scene, settings["light"], settings["players"], stored, keep_look.camera_yaw(shot))
     if saved:
-        from . import keep_look
         keep_look.apply(scene, saved, settings["light"])
     air(shot, settings["air"])
     from . import snow, storm       # they use this file's tools
@@ -157,8 +157,12 @@ def apply(shot, settings, saved=None):
     storm.apply(shot, settings["storm"], settings["camera"]["blur"])
     effects(shot, settings["effects"])
     camera(scene, shot, settings["camera"])
+    if settings["light"]["sky"] == "night":
+        from . import stars
+        stars.add(scene, shot.frames, STARS * settings["light"]["stars"], collection("Look"))
     finish(scene, shot, settings["finish"])
     quality(scene, shot, settings["quality"], stored, stormy=settings["storm"]["lightning"] > 0)
+    scene["sightline_steady"] = bool(settings["air"]["haze"] > 0 and settings["air"]["clean"])       # render.steady reads it
 
 
 # World
@@ -176,10 +180,12 @@ def world(scene, shot, s):
             lifelike.weather(scene, {
                 "wear": {"on": 1, "dirt": w, "streaks": 2.4 * w, "bump": w, "edges": w, "panels": w, "splash": w},
                 "wet": {"on": s["wet"] > 0, "amount": s["wet"], "seed": 0.0}})
+            if s["weathering_shade"]:
+                weather_shade(materials_of(things))
             paved = {m.name for m in materials_of(things) if any(
                 n.type == "GROUP" and n.node_tree.name.startswith("ground") for n in m.node_tree.nodes)}
         if s["wet"] > 0:    # weathered asphalt and concrete floors have their own puddles
-            wet_ground([m for m in materials_of(things) if m.name not in paved], s["wet"])
+            wet_ground([m for m in materials_of(things) if m.name not in paved], s["wet"], s["puddles"])
         return
     flat = part_of_map("Decals and overlays")
     if flat:
@@ -196,6 +202,16 @@ def world(scene, shot, s):
                 spare.use_nodes = True
                 paint(spare, surfaces(spare)[0])
             m.user_remap(spare)
+
+
+def weather_shade(materials):
+    """The light CS2 stored in the map shines on each surface's own colour, before the weathering. Give it the weathered one."""
+    for m in materials:
+        nodes = m.node_tree.nodes if m.node_tree else ()
+        worn = [n for n in nodes if n.type == "GROUP" and n.node_tree and n.node_tree.name.startswith(("weather", "ground"))]
+        for n in nodes:
+            if worn and n.type == "GROUP" and n.node_tree and "Diffuse colour" in n.inputs:
+                m.node_tree.links.new(worn[0].outputs["Color"], n.inputs["Diffuse colour"])
 
 
 def see_through(material):
@@ -298,8 +314,8 @@ def brick_paint():
     return paint
 
 
-def wet_ground(materials, amount):
-    """Darker and shinier where the surface faces up, with smooth puddles in a slow noise."""
+def wet_ground(materials, amount, puddles=0.0):
+    """Darker and shinier where the surface faces up, with smooth puddles in a slow noise. `puddles` makes them wider and as flat as water."""
     g = bpy.data.node_groups.new("Sightline wet", "ShaderNodeTree")
     for name, kind, way in (("Colour", "Color", "INPUT"), ("Roughness", "Float", "INPUT"),
                             ("Colour", "Color", "OUTPUT"), ("Roughness", "Float", "OUTPUT"), ("Puddle", "Float", "OUTPUT")):
@@ -313,6 +329,9 @@ def wet_ground(materials, amount):
     n.put(noise.inputs["Scale"], 0.35)
     n.put(noise.inputs["Detail"], 4.0)
     puddle = m("MULTIPLY", up, n.smooth(noise.outputs[0], 0.72 - 0.4 * amount, 0.80 - 0.4 * amount))
+    if puddles > 0:
+        edge = 0.60 - 0.15 * puddles
+        puddle = m("MULTIPLY", up, n.smooth(noise.outputs[0], edge, edge + 0.035))
     damp = m("MULTIPLY", m("ADD", 0.35, m("MULTIPLY", up, 0.65)), amount)
     n.put(out.inputs["Colour"], n.mix(given.outputs[0], (0, 0, 0), m("ADD", m("MULTIPLY", damp, 0.45),
                                                                     m("MULTIPLY", puddle, 0.15))))
@@ -328,6 +347,13 @@ def wet_ground(materials, amount):
             k.put(w.inputs[1], k.current(b.inputs["Roughness"]))
             k.put(b.inputs["Base Color"], w.outputs[0])
             k.put(b.inputs["Roughness"], w.outputs[1])
+            if puddles > 0:
+                still = k.new("ShaderNodeMix", data_type="VECTOR")
+                bumps = b.inputs["Normal"]
+                given = k.current(bumps) if bumps.is_linked else k.new("ShaderNodeNewGeometry").outputs["Normal"]
+                for socket, value in ((0, w.outputs[2]), (4, given), (5, k.new("ShaderNodeNewGeometry").outputs["True Normal"])):
+                    k.put(still.inputs[socket], value)
+                k.put(bumps, still.outputs[1])
 
 
 # Players
@@ -397,7 +423,12 @@ SKIES = {
              "strength": 1.0, "tint": (0.40, 0.70, 1.32)},
     "stars": {"picture": None, "dome": (0.0021, 0.0034, 0.007), "gain": 0.0, "warm": 0.0, "fill": 1.15, "stars": 1.0,
               "strength": 1.0},
+    # Dark to look at, with the stars of stars.py in front; `seen` is its brightness in the picture beside the light it gives.
+    "night": {"picture": None, "dome": (0.0021, 0.0034, 0.007), "gain": 0.0, "warm": 0.0, "fill": 1.15, "seen": 0.12, "strength": 1.0},
+    "breaking": {"picture": "sky_overcast", "dome": (0.50, 0.55, 0.62), "gain": 0.105, "warm": 0.15, "fill": 1.15, "gap": 3.0,
+                 "strength": 1.0},
 }
+STARS = 2.4
 LAMP = re.compile("light|lamp|bulb")
 WINDOW = re.compile("^(?!.*_trans).*(sheet_glass|glassblock|backdrop_window)")
 
@@ -456,7 +487,7 @@ def steam(share):
 
 # How much of a day's light each sky gives without a sun.
 DAY = {"map": 1.0, "real": 1.0, "clouds": 0.8, "overcast": 0.7, "golden": 0.6, "storm": 0.4, "dusk": 0.2, "blue": 0.12,
-       "stars": 0.02}
+       "stars": 0.02, "night": 0.02, "breaking": 0.7}
 
 
 def daylight(s):
@@ -484,7 +515,24 @@ def fog(share):
                 times_strength(m.node_tree, e.inputs["Strength"], share)
 
 
-def light(scene, s, players, stored=False):
+def sun_on_gun(sun, share):
+    """The player's own gun and hands get `share` of the sun. They are so near that a sun behind the camera bleaches them."""
+    gun = bpy.data.collections.get("Gun")
+    if not gun:
+        return
+    rest = bpy.data.collections.new("All but the gun")
+    rest.children.link(gun)
+    rest.collection_children[0].light_linking.link_state = "EXCLUDE"
+    sun.light_linking.receiver_collection = rest
+    if share > 0:
+        own = bpy.data.objects.new("Sun on the gun", sun.data.copy())
+        own.data.energy *= share
+        own.rotation_euler = sun.rotation_euler
+        collection("Look").objects.link(own)
+        own.light_linking.receiver_collection = gun
+
+
+def light(scene, s, players, stored=False, view=0.0):
     lamps(scene, s["lamps"])
     windows(s["windows"], s["windows_strength"], s["windows_colour"])
     if s["sun"] != "map" or s["sky"] != "map":
@@ -523,7 +571,7 @@ def light(scene, s, players, stored=False):
             aim = toward_sun(s["direction"], s["height"])
     else:
         if s["sun"] == "shot":
-            s = {**s, "direction": sun_finder.best(scene, s["height"], toward_sun)}
+            s = {**s, "direction": (sun_finder.best(scene, s["height"], toward_sun, s["sun_side"]) + s["sun_turn"] + 180) % 360 - 180}
         for o in suns:
             o.hide_render = o.hide_viewport = True
         aim = toward_sun(s["direction"], s["height"])
@@ -535,6 +583,8 @@ def light(scene, s, players, stored=False):
             sun.rotation_euler = aim.to_track_quat("Z", "Y").to_euler()
             collection("Look").objects.link(sun)
             own = sun
+            if players["gun_sun"] != 1.0:
+                sun_on_gun(sun, players["gun_sun"])
     if own and s["sun"] != "off":
         for o in [own, *(shine if s["sun"] == "map" else ())]:
             o.data.angle = math.radians(s["softness"])
@@ -569,7 +619,10 @@ def light(scene, s, players, stored=False):
         sky["strength"] *= s["sky_strength"]
         if sky.get("stars"):        # more light from the night sky, not bigger stars
             sky["stars"] /= max(1.0, s["sky_strength"])
-        lifelike.world(scene, {"toward": aim, "sky": sky})
+        # The clouds break where the camera looks, unless the sun already stands about there.
+        gap = toward_sun(view, 10)
+        flat = [Vector((v.x, v.y)).normalized() for v in (aim, gap)]
+        lifelike.world(scene, {"toward": gap if sky.get("gap") and flat[0].dot(flat[1]) < 0.5 else aim, "sky": sky})
         if "tint" in sky:
             k = Nodes(scene.world.node_tree)
             for b in [n for n in k.tree.nodes if n.type == "BACKGROUND"]:

@@ -1,5 +1,6 @@
 """Renders frames one by one, checks each, and makes the video. A frame without a valid record isn't done."""
 
+import math
 import os
 import platform
 import time
@@ -7,7 +8,9 @@ from pathlib import Path
 
 import bpy
 import numpy as np
+from mathutils import Matrix, Vector
 
+from .look import curves
 from .files import Stop, read_json, sha256, write_json
 
 
@@ -91,9 +94,53 @@ def order(frames, kills):
     return first + [f for f in frames if f not in set(first)]
 
 
+def steady(scene):
+    """Draw a sun as many weak ones in the same place: the same light, without speckles in haze.
+
+    A point in the haze asks one lamp, picked at random, for its light. In a player's view every lamp has the same chance (look.quality says why),
+    so a single sun among two hundred lamps is asked almost never, and where it is, that dot comes out two hundred times too bright.
+    A wide sun is cut into small ones side by side: whole copies on top of each other speckle again, where light scattered in the haze hits them.
+    """
+    if not scene.get("sightline_steady") or scene.render.engine != "CYCLES" or scene.cycles.use_light_tree:
+        return
+    lamps = [o for o in scene.objects if o.type == "LIGHT" and not o.hide_render]
+    many = min(200, len(lamps) // 2)
+    for sun in lamps if len(lamps) > 6 else ():
+        only = sun.light_linking.receiver_collection
+        if sun.data.type != "SUN" or sun.get("sightline_shared") or only and only.name != "All but the gun":
+            continue
+        moves = sun.data.animation_data
+        if moves and moves.drivers:
+            continue
+        sun.data = sun.data.copy()
+        sun.data.energy /= many
+        if sun.data.animation_data and sun.data.animation_data.action:
+            sun.data.animation_data.action = sun.data.animation_data.action.copy()
+            for curve in curves(sun.data):
+                if curve.data_path == "energy":
+                    for key in curve.keyframe_points:
+                        for at in (key.co, key.handle_left, key.handle_right):
+                            at.y /= many
+        sun["sightline_shared"] = many
+        wide = sun.data.angle
+        still = not sun.parent and not sun.animation_data and not sun.constraints
+        if still:
+            sun.data.angle = min(wide, 1.25 * wide / math.sqrt(many))
+        middle = sun.matrix_basis.copy()
+        for i in range(many):
+            one = sun.copy() if i else sun
+            if i:
+                scene.collection.objects.link(one)
+            if still:
+                turn = i * math.pi * (3 - math.sqrt(5))
+                one.matrix_basis = middle @ Matrix.Rotation(wide / 2 * math.sqrt((i + 0.5) / many), 4,
+                                                            Vector((math.cos(turn), math.sin(turn), 0.0)))
+
+
 def render(folder, frames, kills, recipe, job, device):
     """Render the frames that aren't done yet into `folder`. Returns every frame's record."""
     scene = bpy.context.scene
+    steady(scene)
     (folder / "frames").mkdir(exist_ok=True)
     (folder / "records").mkdir(exist_ok=True)
     r = scene.render

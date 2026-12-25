@@ -69,13 +69,30 @@
           "help": "After rain: ground darkens and shines, with puddles as it goes up. CS2's own style only."
         },
         {
+          "id": "puddles",
+          "kind": "mood",
+          "label": "Puddles",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "Wide, flat puddles that mirror the sky, on top of Wet ground. 0 leaves the small ones it has by itself."
+        },
+        {
           "id": "weathering",
           "label": "Weathering",
           "type": "number",
           "default": 0.0,
           "min": 0.0,
-          "max": 1.0,
+          "max": 2.0,
           "help": "Dirt, rain streaks, rough concrete and asphalt, and bare metal on worn edges. CS2's own style only. Slower to render."
+        },
+        {
+          "id": "weathering_shade",
+          "label": "Weathering in the shade",
+          "type": "bool",
+          "default": false,
+          "help": "Shows the dirt and wear in the light CS2 stored in the map too. Off, only the sun and lamps show it, and under the map's own sun that is almost nothing."
         },
         {
           "id": "backdrop",
@@ -117,6 +134,27 @@
           "help": "Where it suits this shot tries every direction at the height below, and takes one that lights what the camera sees. Placed by you uses the direction too."
         },
         {
+          "id": "sun_side",
+          "label": "Sun seen from the camera",
+          "type": "choice",
+          "default": "any",
+          "options": [
+            [
+              "any",
+              "Any side"
+            ],
+            [
+              "side",
+              "From the side"
+            ],
+            [
+              "ahead",
+              "Ahead"
+            ]
+          ],
+          "help": "Which place suits the shot best. From the side shows shapes; ahead gives a glowing sky and long shadows towards the camera. Only with Where it suits this shot."
+        },
+        {
           "id": "direction",
           "label": "Sun direction",
           "type": "number",
@@ -125,6 +163,16 @@
           "max": 180.0,
           "unit": "°",
           "help": "Where the sun stands, as a CS2 yaw angle: 0 is east on the map (+X), 90 is north (+Y)."
+        },
+        {
+          "id": "sun_turn",
+          "label": "Turn the sun",
+          "type": "number",
+          "default": 0.0,
+          "min": -180.0,
+          "max": 180.0,
+          "unit": "°",
+          "help": "Turns the sun this far from where the shot put it. Only with Where it suits this shot."
         },
         {
           "id": "height",
@@ -202,6 +250,10 @@
               "Grey clouds"
             ],
             [
+              "breaking",
+              "Rain clouds breaking up"
+            ],
+            [
               "storm",
               "Dark clouds"
             ],
@@ -218,6 +270,10 @@
               "Starry night"
             ],
             [
+              "night",
+              "Dark night, clear stars"
+            ],
+            [
               "colour",
               "Plain colour"
             ]
@@ -232,6 +288,15 @@
           "min": 0.0,
           "max": 5.0,
           "help": "How much light comes from the sky. It fills the shadows."
+        },
+        {
+          "id": "stars",
+          "label": "Stars",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 4.0,
+          "help": "How bright the stars are in the Dark night sky."
         },
         {
           "id": "sky_colour",
@@ -308,6 +373,13 @@
           "min": 0.0,
           "max": 1.0,
           "help": "Dust in the air: distance fades and sunbeams show. Slower to render."
+        },
+        {
+          "id": "clean",
+          "label": "Clean haze",
+          "type": "bool",
+          "default": false,
+          "help": "Draws a strong sun or lightning in haze without speckles. The haze gets a little brighter with it. Player views only; other shots don't speckle."
         },
         {
           "id": "haze_colour",
@@ -420,6 +492,16 @@
           "min": 0.0,
           "max": 2.0,
           "help": "An extra light that only reaches the player's own gun and hands, for dark looks. Player views only."
+        },
+        {
+          "id": "gun_sun",
+          "kind": "mood",
+          "label": "Sun on the gun",
+          "type": "number",
+          "default": 1.0,
+          "min": 0.0,
+          "max": 2.0,
+          "help": "How much of the sun reaches your own gun and hands. Less keeps their colours when a strong sun stands behind you. Not with the map's own sun."
         },
         {
           "id": "team_colours",

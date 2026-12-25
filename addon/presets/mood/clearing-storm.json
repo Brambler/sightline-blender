@@ -20,10 +20,12 @@
         0.93,
         0.965,
         1.0
-      ]
+      ],
+      "clean": true
     },
     "players": {
-      "light": 0.8
+      "light": 0.8,
+      "gun_sun": 0.12
     },
     "finish": {
       "bloom": 0.15

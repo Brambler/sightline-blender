@@ -1,6 +1,6 @@
 {
   "label": "Golden hour",
-  "about": "A low, warm sun under golden clouds, long shadows and light haze.",
+  "about": "A low, warm sun and a gold sky, with long shadows. It stands ahead of the camera where that lights the shot.",
   "order": 3,
   "settings": {
     "world": {
@@ -8,25 +8,39 @@
     },
     "light": {
       "sun": "shot",
-      "height": 13,
-      "sun_strength": 2.1,
+      "height": 14,
+      "sun_strength": 2.8,
       "warmth": 1.0,
       "softness": 0.9,
-      "sky": "golden"
-    },
-    "air": {
-      "haze": 0.3,
-      "haze_colour": [
+      "sky": "golden",
+      "sun_side": "ahead",
+      "sky_strength": 0.9,
+      "sun_colour": [
+        1,
         1.0,
-        0.82,
-        0.62
+        0.8
+      ],
+      "sky_tint": [
+        1,
+        0.81,
+        0.56
       ]
     },
+    "air": {
+      "haze": 0.12,
+      "haze_colour": [
+        1.0,
+        0.8,
+        0.45
+      ],
+      "clean": true
+    },
     "players": {
-      "light": 0.8
+      "light": 0.8,
+      "gun_sun": 0.4
     },
     "finish": {
-      "exposure": 0.35,
+      "exposure": 0.15,
       "bloom": 0.25
     }
   }

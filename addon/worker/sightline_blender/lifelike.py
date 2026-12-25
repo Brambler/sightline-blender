@@ -60,9 +60,13 @@ def world(main,S):
         az=g.m('ARCTAN2',q[1],q[0]); u=g.m('SUBTRACT',k['warm'],g.m('DIVIDE',g.m('SUBTRACT',az,math.atan2(D.y,D.x)),math.pi)); el=g.m('ARCSINE',q[2]); v=g.m('DIVIDE',el,math.pi/3); pic=g.v('SCALE',g.img(k['picture'],u,g.m('MINIMUM',g.m('MAXIMUM',v,.004),.996)),6.2*k['gain'])
         if phys: glow=g.m('POWER',g.m('MAXIMUM',g.v('DOT_PRODUCT',p,tuple(D)),0.),7.); pic=g.v('ADD',pic,g.v('SCALE',phys,g.m('MULTIPLY',glow,.8)))
         col=g.mix(g.ramp(v,.98,.7),col,pic)
+    if k.get('gap'):   # the clouds break open low over the horizon, towards the aim, with ragged edges
+        flat=math.hypot(D.x,D.y); near=g.v('DOT_PRODUCT',g.v('NORMALIZE',g.com(q[0],q[1],0.)),(D.x/flat,D.y/flat,0.)); rag=g.m('SUBTRACT',g.noise(g.v('MULTIPLY',p,(1.,1.,3.5)),3.2,6,.6,.5),.5); high=g.m('ADD',q[2],g.m('MULTIPLY',rag,.34)); hole=g.m('MULTIPLY',g.m('MULTIPLY',g.ramp(high,.03,.08),g.ramp(high,.36,.2)),g.ramp(g.m('ADD',near,g.m('MULTIPLY',rag,.5)),.35,.85)); col=g.mix(hole,col,tuple(k['gap']*x for x in(1.,.93,.80)))
     if k.get('stars'):   # one star in a few cells of a 3D grid cut by the sphere of directions; no bright Milky Way
         vo=g.n('ShaderNodeTexVoronoi',feature='F1'); g.put(vo.inputs['Vector'],p); vo.inputs['Scale'].default_value=230.; c=g.sep(vo.outputs['Color']); few=g.m('POWER',g.ramp(c[0],.80,1.),5.); dot=g.ramp(vo.outputs[0],.16,.06); up=g.ramp(q[2],.02,.35); a=g.m('MULTIPLY',g.m('MULTIPLY',g.m('MULTIPLY',few,dot),up),2.2*k['stars']); col=g.v('ADD',col,g.v('SCALE',g.mix(c[1],(1.,.80,.62),(.68,.82,1.)),a)); col=g.v('ADD',col,g.v('SCALE',(.5,.6,1.),g.m('MULTIPLY',g.ramp(g.noise(p,2.2,6,.6,.8),.5,.8),.006*k['stars'])))
-    lp=g.n('ShaderNodeLightPath'); b=g.n('ShaderNodeBackground'); g.put(b.inputs[0],col); g.put(b.inputs[1],g.m('MULTIPLY',k['strength'],g.fmix(lp.outputs['Is Diffuse Ray'],1.,k['fill']))); o=g.n('ShaderNodeOutputWorld'); t.links.new(b.outputs[0],o.inputs[0]); main.world=w
+    lp=g.n('ShaderNodeLightPath'); b=g.n('ShaderNodeBackground'); g.put(b.inputs[0],col); shown=g.fmix(lp.outputs['Is Diffuse Ray'],1.,k['fill'])
+    if k.get('seen'): shown=g.fmix(lp.outputs['Is Camera Ray'],shown,k['seen'])   # how bright it looks, apart from the light it gives
+    g.put(b.inputs[1],g.m('MULTIPLY',k['strength'],shown)); o=g.n('ShaderNodeOutputWorld'); t.links.new(b.outputs[0],o.inputs[0]); main.world=w
 
 
 def players(main,S):

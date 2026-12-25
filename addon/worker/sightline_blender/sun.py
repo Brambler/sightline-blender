@@ -5,6 +5,7 @@ moments of the shot, then from what they hit towards the sun in each direction.
 """
 
 import math
+from contextlib import contextmanager
 
 import bpy
 from mathutils import Vector
@@ -12,6 +13,7 @@ from mathutils import Vector
 DIRECTIONS = 24
 MOMENTS, ACROSS, DOWN = 6, 9, 6
 SMALL = 2.0     # metres
+ENOUGH = 0.1    # of what the camera sees, in the sun
 SKY = ("blocker", "cloud", "sunglow", "sky_card", "skybox")
 
 
@@ -22,6 +24,10 @@ def hit(scene, graph, start, way):
             return (at, normal) if found else None
         start = at + way * 0.01
     return None
+
+
+# A shot through a player's eyes has its own gun, hands, flashes and flames in front of everything. The sun is for what is behind them.
+NEAR = ("Gun", "Effects", "Players", "Weapons", "First-person preview")
 
 
 def seen(scene):
@@ -50,14 +56,38 @@ def seen(scene):
     return points
 
 
-def best(scene, height, toward):
-    """The direction in degrees. `toward(direction, height)` gives the unit vector to the sun."""
+@contextmanager
+def only_the_map():
+    """Take what NEAR names out of the scene for a moment. Hiding objects isn't enough: the flashes and flames are shown again every frame."""
+    def all_of(layer):
+        for child in layer.children:
+            yield child
+            yield from all_of(child)
+    layers = [(c, c.exclude) for c in all_of(bpy.context.view_layer.layer_collection)]
+    for c, _ in layers:
+        if c.collection.name in NEAR:
+            c.exclude = True
+    try:
+        yield
+    finally:
+        for c, was in layers:       # parents first: each sets its children too
+            c.exclude = was
+
+
+def best(scene, height, toward, side="any"):
+    """The direction in degrees. `toward(direction, height)` gives the unit vector to the sun.
+
+    `side`: "any" is the first way of choosing, which also counts the player's own gun and the flames as part of the view, and stays as it was for
+    looks made with it. "side" and "ahead" count only the map, and want the sun beside the camera's view or in front of it."""
     # Litter and pipes throw no shadow that matters here, and there are thousands to test for every ray.
     small = [o for o in scene.objects if o.type == "MESH" and not o.hide_viewport and max(o.dimensions) < SMALL]
     for o in small:
         o.hide_viewport = True
     try:
-        return choose(scene, height, toward)
+        if side == "any":
+            return choose(scene, height, toward)
+        with only_the_map():
+            return place(scene, height, toward, side)
     finally:
         for o in small:
             o.hide_viewport = False
@@ -86,4 +116,32 @@ def choose(scene, height, toward):
     mark, direction, lit = max(marks)
     print("sun:", " ".join(f"{d:.0f}:{100 * share:.0f}%" for _, d, share in marks))
     print(f"The sun stands at {direction:.0f} degrees and lights {100 * lit:.0f}% of what the camera sees")
+    return direction
+
+
+def place(scene, height, toward, side):
+    points = seen(scene)
+    if not points:
+        return 60.0
+    graph = bpy.context.evaluated_depsgraph_get()
+    floor = [p for p in points if p[1].z > 0.7]
+    walls = [p for p in points if abs(p[1].z) <= 0.7]
+    looks = sum((p[2] for p in points), Vector())
+    view = Vector((looks.x, looks.y)).normalized() if looks.x or looks.y else Vector((1, 0))
+    marks = []
+    for i in range(DIRECTIONS):
+        direction = i * 360.0 / DIRECTIONS - 180.0
+        sun = toward(direction, height)
+        share = [sum(n.dot(sun) > 0.05 and not hit(scene, graph, at, sun) for at, n, _ in some) / max(1, len(some))
+                 for some in (floor, walls)]
+        ahead = Vector((sun.x, sun.y)).normalized().dot(view)
+        # Best at 45 degrees off the view for a sun ahead, at 90 for one from the side.
+        stand = max(0.0, 1 - abs(math.degrees(math.acos(max(-1.0, min(1.0, ahead)))) - (45 if side == "ahead" else 90)) / 60)
+        marks.append((min(share[0], 0.6) / 0.6 + 0.6 * min(share[1], 0.4) / 0.4 + stand, direction, share, stand))
+    # In a closed yard the sun asked for may light nothing. Then one that does, wherever it stands, is better than a dark picture.
+    fine = [m for m in marks if m[3] and sum(m[2]) / 2 >= ENOUGH] or marks
+    mark, direction, share, _ = max(fine)
+    print("sun:", " ".join(f"{d:.0f}:{m:.2f}:{100 * a:.0f}/{100 * b:.0f}%" for m, d, (a, b), _ in marks))
+    print(f"The sun stands at {direction:.0f} degrees and lights {100 * share[0]:.0f}% of the ground and {100 * share[1]:.0f}% of the walls "
+          f"the camera sees")
     return direction

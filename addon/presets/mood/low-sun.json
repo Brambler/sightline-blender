@@ -12,7 +12,8 @@
       "sun_strength": 3.8,
       "warmth": 0.5,
       "softness": 0.7,
-      "sky": "clouds"
+      "sky": "clouds",
+      "sun_side": "side"
     },
     "air": {
       "haze": 0.16,
@@ -20,10 +21,12 @@
         0.93,
         0.965,
         1.0
-      ]
+      ],
+      "clean": true
     },
     "players": {
-      "light": 1.0
+      "light": 1.0,
+      "gun_sun": 0.08
     },
     "finish": {
       "exposure": 0.12,
