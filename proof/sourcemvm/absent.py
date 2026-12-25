@@ -25,4 +25,4 @@ def apply(cli,vpk,folder,place):
     name=os.path.splitext(os.path.basename(vpk))[0]; e=f'maps/{name}/entities/default_ents.vents'; f=os.path.join(folder,e)
     if not os.path.exists(f) or os.path.getmtime(f)<os.path.getmtime(vpk): os.makedirs(folder,exist_ok=True); subprocess.run([cli,'-i',vpk,'-o',folder,'-d','-f',e+'_c'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=600)
     if not os.path.exists(f): print('ONE WARNING the map\'s list of parts could not be read: parts of other game modes may show'); return
-    parts=disabled(open(f,encoding='utf8',errors='replace').read()); found=take_out(parts,place); print('ONE parts of other game modes taken out:',len(found),'of',len(parts),'(the rest aren't in the scene)',sorted({parts[i][0] for i in found}))
+    parts=disabled(open(f,encoding='utf8',errors='replace').read()); found=take_out(parts,place); print('ONE parts of other game modes taken out:',len(found),'of',len(parts),"(the rest aren't in the scene)",sorted({parts[i][0] for i in found}))
