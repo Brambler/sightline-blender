@@ -326,6 +326,49 @@
       ]
     },
     {
+      "id": "storm",
+      "kind": "mood",
+      "label": "Storm",
+      "settings": [
+        {
+          "id": "rain",
+          "label": "Rain",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 3.0,
+          "help": "How hard it rains. 1 is steady rain, 2 a downpour. None falls indoors. For wet ground, turn up Wet ground too."
+        },
+        {
+          "id": "lightning",
+          "label": "Lightning",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 2.0,
+          "help": "How bright the lightning is. It lights the whole map from outside, and the bolt shows where the sky does. 0 is none."
+        },
+        {
+          "id": "lightning_every",
+          "label": "Seconds between strikes",
+          "type": "number",
+          "default": 3.0,
+          "min": 1.4,
+          "max": 20.0,
+          "help": "On average. Strikes vary a little and are the same in every render."
+        },
+        {
+          "id": "muzzle_light",
+          "label": "Muzzle flash on the surroundings",
+          "type": "number",
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "help": "How much the player's own shots light up the walls and ground. Player views only. 1 is the limit, or quick shots would strobe."
+        }
+      ]
+    },
+    {
       "id": "players",
       "label": "Players",
       "settings": [

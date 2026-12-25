@@ -19,6 +19,7 @@ import argparse
 import faulthandler
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -205,6 +206,19 @@ def main(argv):
         return 1
 
 
+def tidy(log):
+    """The render folder may be handed to somebody else, so its log says ~ for this user's own folder."""
+    home = [re.escape(part) for part in re.split(r"[\\/]+", str(Path.home())) if part]
+    own = re.compile(("" if os.name == "nt" else "/") + r"[\\/]+".join(home), re.I)
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+        clean = own.sub("~", text)
+        if clean != text:
+            log.write_text(clean, encoding="utf-8")
+    except OSError:
+        pass
+
+
 def unmake(version):
     """A version that never got as far as a scene leaves nothing behind."""
     if version and sorted(p.name for p in version.iterdir()) == ["settings.json", "version.json"]:
@@ -220,6 +234,8 @@ def finish_check(job, found):
 
 
 if __name__ == "__main__":
-    code = main(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+    asked = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    code = main(asked)
     sys.stdout.flush()
+    tidy(arguments(asked).folder.resolve() / "log.txt")
     os._exit(code)

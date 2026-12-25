@@ -1,0 +1,40 @@
+{
+  "label": "Thunderstorm",
+  "about": "Heavy rain at dusk, wet ground and lightning.",
+  "order": 11,
+  "settings": {
+    "world": {
+      "wet": 1.0
+    },
+    "light": {
+      "sun": "off",
+      "height": 4,
+      "sky": "blue",
+      "sky_strength": 0.8,
+      "lamps": 8,
+      "windows": 0.25,
+      "windows_strength": 1.6
+    },
+    "air": {
+      "haze": 0.4,
+      "haze_colour": [
+        0.78,
+        0.87,
+        1.0
+      ]
+    },
+    "storm": {
+      "rain": 2.0,
+      "lightning": 1.0,
+      "lightning_every": 2.4,
+      "muzzle_light": 1.0
+    },
+    "players": {
+      "light": 0.5
+    },
+    "finish": {
+      "exposure": 1.6,
+      "bloom": 0.35
+    }
+  }
+}

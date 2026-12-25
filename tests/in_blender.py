@@ -313,8 +313,34 @@ def recorded_ticks():
     assert clock.measure(d / "frames.csv", d / "camera.csv")[0] == 0
 
 
+def storm():
+    """Lightning can't strobe, and the gun's flash on the walls leaves the gun itself alone."""
+    from types import SimpleNamespace
+    from sightline_blender import storm
+    for every in (0.0, 1.4, 6.0):
+        hits = storm.strikes(SimpleNamespace(frames=6000, fps=60), every)
+        assert len(hits) > 10 and min(b - a for a, b in zip(hits, hits[1:])) > 1.4 - 1e-9, every
+        assert max(storm.brightness(t / 60, hits) for t in range(6000)) <= 1.25
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    guns = bpy.data.collections.new("Gun")
+    bpy.context.scene.collection.children.link(guns)
+    lamp = bpy.data.objects.new("Flash light 1", bpy.data.lights.new("Flash light 1", "POINT"))
+    bpy.context.scene.collection.objects.link(lamp)
+    for f, v in ((1, 0.0), (2, 90.0)):
+        lamp.data.energy = v
+        lamp.data.keyframe_insert("energy", frame=f)
+    lamp.light_linking.receiver_collection = guns
+    storm.surroundings(0.5)
+    twin = bpy.data.objects["Flash light on the walls 1"]
+    bpy.context.scene.frame_set(2)
+    rest = twin.light_linking.receiver_collection
+    assert abs(twin.data.energy - storm.MUZZLE / 2) < 0.01 and lamp.data.energy == 90 and max(twin.data.color) == 1.0
+    assert rest.collection_children[0].light_linking.link_state == "EXCLUDE" and lamp.light_linking.receiver_collection == guns
+
+
 def main():
     recorded_ticks()
+    storm()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     files_of_every_kind()
     alike_materials()

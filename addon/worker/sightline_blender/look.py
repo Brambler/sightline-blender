@@ -136,12 +136,13 @@ def apply(shot, settings):
     stored = pov.map_light(scene, settings["light"]["sun"] == "map" and settings["world"]["style"] == "game")
     light(scene, settings["light"], settings["players"], stored)
     air(shot, settings["air"])
-    from . import snow      # it uses this file's tools
+    from . import snow, storm       # they use this file's tools
     snow.apply(shot, settings["snow"], settings["finish"]["exposure"])
+    storm.apply(shot, settings["storm"], settings["camera"]["blur"])
     effects(shot, settings["effects"])
     camera(scene, shot, settings["camera"])
     finish(scene, shot, settings["finish"])
-    quality(scene, shot, settings["quality"], stored)
+    quality(scene, shot, settings["quality"], stored, stormy=settings["storm"]["lightning"] > 0)
 
 
 # World
@@ -424,9 +425,20 @@ def windows(share, strength=1.0, tone=(1.0, 0.66, 0.36)):
         m.cycles.emission_sampling = "NONE"     # they are seen, and hardly light anything
 
 
+def steam(share):
+    """A recording's steam shines by itself, as bright as it is by day."""
+    for m in bpy.data.materials:
+        if m.name.startswith("steam") and m.node_tree:
+            n = Nodes(m.node_tree)
+            for e in [e for e in m.node_tree.nodes if e.type == "EMISSION"]:
+                n.put(e.inputs["Strength"], n.math("MULTIPLY", n.current(e.inputs["Strength"]), share))
+
+
 def light(scene, s, players, stored=False):
     lamps(scene, s["lamps"])
     windows(s["windows"], s["windows_strength"], s["windows_colour"])
+    if s["sun"] == "off":
+        steam(0.12)
     suns = [o for o in scene.objects if o.type == "LIGHT" and o.data.type == "SUN"]
     # A second sun only adds the first one's shine to walls lit by the map's stored light.
     shine = [o for o in suns if o.name.startswith("Sun shine")]
@@ -807,7 +819,7 @@ def grey(n, value):
     return c.outputs[0]
 
 
-def quality(scene, shot, s, stored=False):
+def quality(scene, shot, s, stored=False, stormy=False):
     r = scene.render
     r.engine = "CYCLES" if s["engine"] == "cycles" else "BLENDER_EEVEE"
     # Video needs even sides.
@@ -829,7 +841,7 @@ def quality(scene, shot, s, stored=False):
     c.volume_bounces = 0
     # Even haze in 9.6 s a frame instead of 17.4, and it looks the same. Thick smoke turns flat and brighter with it, so that keeps the slow way.
     smoky = shot.doc["kind"] == "pov" or any(e["kind"] == "smoke" for e in shot.doc["effects"])
-    c.volume_biased = not smoky
+    c.volume_biased = not (smoky or stormy)     # and lightning in haze comes out wrong
     c.use_adaptive_sampling, c.adaptive_threshold = True, 0.02
     c.use_denoising, c.denoiser = s["denoise"], "OPENIMAGEDENOISE"
     c.denoising_use_gpu = True      # on the processor it takes longer than drawing the frame

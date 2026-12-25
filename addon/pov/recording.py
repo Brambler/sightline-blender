@@ -114,9 +114,12 @@ def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_si
     tell and tell('Steadying the gun and hands'); keep=sys.argv; sys.argv=['fix',os.path.join(str(take),'scene.jsonl'),os.path.join(fixed,'scene.jsonl')]
     try: runpy.run_path(os.path.join(h,'fix_viewmodel2.py'),run_name='__main__')
     finally: sys.argv=keep
+    ahead=0
     if poses:
         import clock; ahead,deg,units=clock.measure(os.path.join(fixed,'frames.csv'),str(poses)); clock.rename(fixed,ahead); print('CLOCK the recording names its frames %d ticks ahead; the view then differs by %.2f degrees and %.1f units'%(ahead,deg,units))
     import private; names=private.blank(fixed)   # no name or SteamID ever gets into the scene
+    if extras and q['tracer']['others']:   # which way the other players' bullets went, as far as CS2's own picture shows it
+        import streaks; tell and tell("Looking for the other players' bullets"); x=json.load(open(extras,encoding='utf-8')); seen=streaks.find(str(take),x['bullets'],ahead); extras=os.path.join(str(scratch),'extras.json'); json.dump(x,open(extras,'w',encoding='utf-8')); print('ONE streaks of other players found',seen)
     shot_file=os.path.join(str(scratch),'shots.json'); shots_of(fixed,in_tick,out_tick,shot_file)
     import blender_take as mvm; said=mvm.export_progress
     if q['smoke']['shape']['on']: import blender_take_smoke,smoke_shape; smoke_shape.install(blender_take_smoke,q['smoke']['shape'])

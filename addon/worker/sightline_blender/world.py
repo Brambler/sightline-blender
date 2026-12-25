@@ -13,7 +13,7 @@ from pathlib import Path
 import bpy
 import zstandard
 
-from . import doubles, families, pov, take
+from . import absent, doubles, families, pov, take
 from .files import Stop, file_of, open_scene, sha256, write_json
 
 ZSTD = b"\x28\xb5\x2f\xfd"
@@ -114,6 +114,7 @@ def build(render_dir, local, job, base):
     scratch.mkdir()
     try:
         facts = imported(render_dir, local, job, base, shot, scratch)
+        absent.leave_out(shot, local)
         job.step("textures", "Copying the textures into the render's folder")
         staged = scratch / "base"
         (staged / "textures").mkdir(parents=True)

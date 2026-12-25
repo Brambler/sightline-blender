@@ -31,17 +31,21 @@ PLANT = re.compile("foliage|leaf|leaves|branch|grass|tree|bush|ivy|weed")
 def apply(shot, s, exposure):
     if s["ground"] <= 0 and s["falling"] <= 0:
         return
-    scene = bpy.context.scene
-    path = to_blender(shot.camera)
-    ahead = scene.camera.matrix_world.to_3x3() @ Vector((0, 0, -1))
-    middle = (path.min(0) + path.max(0)) / 2 + np.array((ahead.x, ahead.y, 0.0)) * AHEAD
-    reach = float((path.max(0) - path.min(0))[:2].max()) / 2 + MARGIN
+    path, middle, reach = area(shot)
     sky = open_sky(roofs(middle, reach), middle, reach)
     if s["ground"] > 0:
         lie(sky, s["ground"])
     if s["falling"] > 0:
         # The flakes' own light keeps them even with few samples. It is meant for the finished picture, whatever its exposure.
         fall(shot, path, sky, s["falling"], min(0.8, 0.55 * 2.0 ** -exposure))
+
+
+def area(shot):
+    """The camera's path in metres, and the middle and half the width of the ground its weather covers."""
+    path = to_blender(shot.camera)
+    ahead = bpy.context.scene.camera.matrix_world.to_3x3() @ Vector((0, 0, -1))
+    middle = (path.min(0) + path.max(0)) / 2 + np.array((ahead.x, ahead.y, 0.0)) * AHEAD
+    return path, middle, float((path.max(0) - path.min(0))[:2].max()) / 2 + MARGIN
 
 
 def roofs(middle, reach):
