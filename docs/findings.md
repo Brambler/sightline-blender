@@ -344,3 +344,13 @@ Totality began as a version's own script: a black sun in red dust, wet ground, c
 
 - **The dust turns with the sun.** It was painted for one direction, and the sun of a look stands beside the camera (`sun_from_camera`).
 - **`world.dry_inside` is on**, as in every other wet mood.
+
+## Five more recorded views in one start of CS2 (25 December)
+
+A fire at a wall, smoke with a flash and a grenade indoors, faces at arm's length, a flash indoors, and the AK headshot again to test the recording hook without network code. One start of CS2, about four minutes for all five.
+
+- **Whose shots are they?** A teammate beside the camera with the same gun was taken for the player themselves: "only 1 of 5 shots has a bullet". `recording.whose` now picks the player whose bullets in the demo start at the camera's own eye, and goes by the gun's name only when the demo holds no bullets. On four recordings the shots now match CS2's own film.
+- **Flames take long to build.** 32 patches of fire over 231 frames: about 150 seconds to simulate and 2 seconds a frame to draw into volumes, 10 minutes in all. It isn't stuck; it says "Building the flames, frame N of M" now. Leaving out patches the camera can't see saved nothing.
+- **Doors.** The demo holds four swinging doors on Nuke. A door that is shot to pieces is hidden from that moment on (the importer's list of things that break). Doors that swing open aren't moved yet.
+- **The hook without network code records the same.** Same picture, models and shots as the old one; the camera is a median 0.003 units and 0.005 degrees away.
+

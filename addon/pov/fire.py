@@ -95,7 +95,7 @@ def spots(P):
             t=k*math.tau/6+i; x=[p[0]+34*math.cos(t),p[1]+34*math.sin(t),p[2]]
             if all(math.dist(x,q)>40 for j,(q,_,_) in enumerate(P) if j!=i): edge.append((x,[math.cos(t),math.sin(t),0.],math.dist(x,mid),0,a,b))
     return core,fill,edge,mid
-def add(scene,file,files,Q,E,extras=None):
+def add(scene,file,files,Q,E,extras=None,tell=None):
     """file: the recording's smoke-journal.json. extras: JSON from the demo that says which fires an incendiary grenade made. Q: settings impacts, E: settings fire. Returns the number of fires."""
     from blender_take import source_position,SOURCE_TO_BLENDER
     N=scene.frame_end; dt=1/scene.render.fps; K=json.load(open(extras)).get('fires',[]) if extras and os.path.exists(extras) else []
@@ -130,6 +130,7 @@ def add(scene,file,files,Q,E,extras=None):
         return s
     ground=impacts.Solid(scene,[source_position(p) for _,cells in P.values() for p,_,_ in cells]) if E['soft'] else None
     for f in range(1,N+1):
+        if tell and f%10==1: tell('Building the flames, frame %d of %d'%(f,N))   # ten minutes for a big fire up close
         while i<len(born) and born[i][0]<=f:
             t,k,x,out,d,size,age,end=born[i]; z=Flame(doc[k],x,out,R,age,size,d); z.name=k; live.append((t,end,z)); i+=1; back=(f-t)*dt
             if f==1:

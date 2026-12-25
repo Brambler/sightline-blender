@@ -1,14 +1,28 @@
 """From a SourceMVM recording to a finished Blender scene, in one step.
 import_recording() runs SourceMVM's importer into the open file; finish() then puts back the map layers it leaves out, hangs the gun in the
 map's scene and adds flash, casings, tracers and blood. Nothing is saved here. Settings: settings.py."""
-import bpy,sys,os,json,collections
+import bpy,sys,os,json,collections,csv,math
 h=os.path.dirname(os.path.abspath(__file__)); h in sys.path or sys.path.insert(0,h)
 import one_scene,steady_light,settings
 QUIET=('knife','bayonet','grenade','flashbang','molotov','decoy','c4','taser','healthshot')
-def shots_of(take,first,last,out):
+def whose(shots,eyes,bullets,near=16.,turned=14.):
+    """Who is being watched? The one whose shots have bullets that start at the camera's eye: a teammate beside it often fires the same gun. shots:
+    (demo tick, user); eyes: demo tick -> (place, (down, left) in degrees); bullets: (tick, place, angles) from the demo. None: nobody's fit."""
+    best=None
+    for u in sorted({u for _,u in shots}):
+        T=[t for t,x in shots if x==u]
+        for off in range(-12,31):
+            left=list(bullets); n=0; far=0.
+            for t in T:
+                if t not in eyes: continue
+                at,look=eyes[t]; fit=[(math.dist(b[1],at),b) for b in left if abs(t-b[0]-off)<=1 and math.dist(b[1],at)<near and math.hypot(b[2][0]-look[0],((b[2][1]-look[1]+180)%360-180)*math.cos(math.radians(look[0])))<turned]
+                if fit: d,b=min(fit); left.remove(b); n+=1; far+=d
+            if n>=.5*len(T) and n and (best is None or (n/len(T)+min(n,5),-far/n)>best[0]): best=((n/len(T)+min(n,5),-far/n),u)
+    return best and best[1]
+def shots_of(take,first,last,out,extras=None):
     """The watched player's shots and hits, and the muzzle per frame, written to `out` without any IDs. Events carry another number than
-    the camera does, so the watched player is the one whose shots fit the gun in view."""
-    S=[]; M=[]; H=[]; P={}; fit=collections.defaultdict(lambda:[0,0]); models={}
+    the camera does, so the demo's bullets tell who is watched; without them (`extras`) it is the one whose shots fit the gun in view."""
+    S=[]; M=[]; H=[]; P={}; fit=collections.defaultdict(lambda:[0,0]); models={}; T=[]
     for l in open(os.path.join(str(take),'scene.jsonl'),encoding='utf8'):
         r=json.loads(l)
         for a in r.get('assets',[]):
@@ -17,9 +31,14 @@ def shots_of(take,first,last,out):
         g=next((e for e in r['entities'] if e['role']=='viewWeapon'),None); M.append(g and g.get('muzzle')); f=len(M); name=models.get(g['asset'],'') if g else ''
         for e in r.get('events',[]):
             if e['kind']=='weapon_fire' and not any(k in e['weapon'] for k in QUIET):
-                w=e['weapon'].replace('weapon_',''); k=w.split('_')[0]; S.append((f,w,e['userid'])); fit[e['userid']][k.rstrip('0123456789') in name if len(k)>3 else k in name]+=1
+                w=e['weapon'].replace('weapon_',''); k=w.split('_')[0]; S.append((f,w,e['userid'])); T.append((r['tick'],e['userid'])); fit[e['userid']][k.rstrip('0123456789') in name if len(k)>3 else k in name]+=1
             if e['kind']=='player_hurt' and e['weapon'] not in('inferno','hegrenade'): H.append((f,e['attacker'])); P[f]=[x['world'][:3] for x in r['entities'] if x['role']=='player']
-    best=max(fit,key=lambda u:(fit[u][1]/sum(fit[u]),fit[u][1]),default=None); me=best if best is not None and fit[best][1]/sum(fit[best])>.8 else None
+    B=[(b['packet_tick'],b['origin'],b['angles']) for b in json.load(open(str(extras),encoding='utf8')).get('bullets',[])] if extras and os.path.exists(str(extras)) else []
+    if B and S:
+        eyes={}
+        for r in csv.DictReader(open(os.path.join(str(take),'frames.csv'),encoding='utf8')): eyes.setdefault(int(r['demo_tick']),(tuple(float(r[k]) for k in('camera_x','camera_y','camera_z')),(float(r['pitch']),float(r['yaw']))))
+        me=whose(T,eyes,B); print('ONE shots of',len(fit),'players; the watched one fired',sum(s[2]==me for s in S))
+    else: best=max(fit,key=lambda u:(fit[u][1]/sum(fit[u]),fit[u][1]),default=None); me=best if best is not None and fit[best][1]/sum(fit[best])>.8 else None
     S=[s[:2] for s in S if me is not None and s[2]==me]; F={s[0] for s in S}; H=[dict(frame=f,players=P[f]) for f,u in H if u==me and f in F]; json.dump(dict(shots=S,hits=H,muzzle=M),open(str(out),'w')); return S,H
 KINDS=dict(Casings=(),Smoke=('recorded smoke','explosion_child_smoke'),Fire=('recorded fire','explosions'),Impacts=('bullet impacts','scorch marks','tracers and blood'))
 def arrange(main):
@@ -35,7 +54,7 @@ def arrange(main):
         if k: E.children.unlink(c); K[k].children.link(c)
     for o in [o for o in (g.objects if g else []) if o.name.lower().startswith('casing')]: g.objects.unlink(o); K['Casings'].objects.link(o)
     return {c.name:len(c.all_objects) for c in ([g] if g else [])+list(K.values())}
-def finish(q,shot_file,local,extras=None,journal=None):
+def finish(q,shot_file,local,extras=None,journal=None,tell=None):
     """`local`: game (.../game/csgo), cache, source2viewer. `extras`: the demo's bullets and grenades (JSON). Returns what was built."""
     main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); FP=bpy.data.scenes['First-person models']
     if any(q['map'][k] for k in('tint_masks','second_layer','steam','metal','overlay_tint','no_tint','self_lit')):
@@ -54,10 +73,10 @@ def finish(q,shot_file,local,extras=None,journal=None):
         if not probe_light.steady(q['light']['smooth'],q['light']['gun']): steady_light.fix(q['light']['smooth'],q['light']['gun'])
         one_scene.join(q['gun']['shrink'])
         if shot_file:
-            import shots; SH=shots.add(shot_file,bpy.data.objects['Gun space'],q['flash'],q['flash_light'],q['casing'],local,q['impacts'])
+            tell and tell('Adding shots, hits and marks'); import shots; SH=shots.add(shot_file,bpy.data.objects['Gun space'],q['flash'],q['flash_light'],q['casing'],local,q['impacts'])
             import hits,impacts; landed=impacts.add(shot_file,q['impacts'],q['scorch'],local,extras,q['blood'],q['explosion']); hits.add(shot_file,bpy.data.objects['Gun space'],q['tracer'],q['blood'],landed,extras)
     if journal and os.path.exists(journal) and q['fire']['on'] and q['fire']['cs2']:
-        import fire,impacts; fire.add(main,journal,impacts.Files(os.path.join(str(local['cache']),'impacts'),local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'),q['impacts'],q['fire'],extras)
+        import fire,impacts; fire.add(main,journal,impacts.Files(os.path.join(str(local['cache']),'impacts'),local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'),q['impacts'],q['fire'],extras,tell)
     E_=main.collection.children.get('Effects')
     for c in (E_.children_recursive if E_ else []):
         print('ONE effects',c.name,len(c.all_objects)); n=c.name.lower()
@@ -121,12 +140,12 @@ def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_si
     import private; names=private.blank(fixed)   # no name or SteamID ever gets into the scene
     if extras and q['tracer']['others']:   # which way the other players' bullets went, as far as CS2's own picture shows it
         import streaks; tell and tell("Looking for the other players' bullets"); x=json.load(open(extras,encoding='utf-8')); seen=streaks.find(str(take),x['bullets'],ahead); extras=os.path.join(str(scratch),'extras.json'); json.dump(x,open(extras,'w',encoding='utf-8')); print('ONE streaks of other players found',seen)
-    shot_file=os.path.join(str(scratch),'shots.json'); shots_of(fixed,in_tick,out_tick,shot_file)
+    shot_file=os.path.join(str(scratch),'shots.json'); shots_of(fixed,in_tick,out_tick,shot_file,extras)
     import blender_take as mvm; said=mvm.export_progress
     if q['smoke']['shape']['on']: import blender_take_smoke,smoke_shape; smoke_shape.install(blender_take_smoke,q['smoke']['shape'])
     if tell: mvm.export_progress=lambda m:(said(m),tell(m))
     try: mvm.main([str(a) for a in('--take',fixed,'--output',os.path.join(str(scratch),'scene.blend'),'--gameinfo',os.path.join(str(local['game']),'gameinfo.gi'),'--vrf',local['source2viewer'],'--cache',local['cache'],'--in-tick',in_tick,'--out-tick',out_tick,'--engine','cycles','--max-texture',texture_size,*(('--map',map_file) if map_file else ()),*(('--full-map',) if str(map_file).endswith('.blend') else ('--map-data-tool',local['map_data_tool'],'--baked-lighting','--keep-map-fragments','--visible-area')))])
     finally: mvm.export_progress=said
-    r=finish(q,shot_file,local,extras,os.path.join(fixed,'smoke-journal.json')); left=private.check(names)
+    r=finish(q,shot_file,local,extras,os.path.join(fixed,'smoke-journal.json'),tell); left=private.check(names)
     if left: raise RuntimeError(f'a player name or ID is still in the scene: {left}')
     v=os.path.join(str(scratch),'scene-volumes'); r['folders']=[v] if os.path.isdir(v) else []; return r

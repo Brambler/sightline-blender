@@ -17,6 +17,12 @@ got,o,w=line_up([(t+1,p,a) for t,p,a in still[5:9]],still); assert w and got==[N
 # the wrong demo, and most shots without a bullet
 got,o,w=line_up([(t,(900.,0.,0.),a) for t,p,a in B],B); assert w and got==[None]*17; got,o,w=line_up(S,B[:5]); assert w and got==[None]*17,(got,w)
 assert line_up([],[])==([],1,None)
+# who is watched: the one whose bullets start at the eye, also beside a teammate who fires more often with the same gun
+r=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','addon','pov','recording.py'),encoding='utf8').read()
+exec(compile(ast.Module([n for n in ast.parse(r).body if isinstance(n,ast.FunctionDef) and n.name=='whose'],[]),'recording','exec'),g); whose=g['whose']
+eyes={t:((t*.5,0.,0.),(0.,90.)) for t in range(900,1200)}; own=[(t,(t*.5,1.,0.),(1.,92.)) for t in (1057,1064)]; mate=[(t,(t*.5+300,240.,0.),(1.,60.)) for t in (1026,1032,1039,1045,1051)]
+shots=[(t+1,8) for t,_,_ in mate]+[(t+1,7) for t,_,_ in own]
+assert whose(shots,eyes,mate+own)==7 and whose([x for x in shots if x[1]==8],eyes,mate+own) is None and whose(shots,eyes,mate) is None and whose([],eyes,own) is None
 # real recordings, if they are here: every shot its own bullet. LINE_UP_DATA: folder with <name>.json = [shots, bullets, first bullet's number]
 for f in glob.glob(os.path.join(os.environ.get('LINE_UP_DATA','-'),'*.json')):
     S,B,first=json.load(open(f)); got,o,w=line_up(S,B); assert w is None and None not in got and len(set(got))==len(got) and got[0]==first,(f,got,w); print(os.path.basename(f),len(got),'of',len(S),'shots,',o,'ticks')
