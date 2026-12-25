@@ -1,0 +1,1020 @@
+diff --git a/AfxHookSource2/CMakeLists.txt b/AfxHookSource2/CMakeLists.txt
+index 3a2be5d..abf255e 100644
+--- a/AfxHookSource2/CMakeLists.txt
++++ b/AfxHookSource2/CMakeLists.txt
+@@ -539,6 +539,9 @@ target_sources(${PROJECT_NAME} PRIVATE
+     ReShadeAdvancedfx.cpp
+     ReShadeAdvancedfx.h
+ 
++	RecordingFolder.cpp
++	RecordingFolder.h
++
+ 	SchemaSystem.cpp
+ 	SchemaSystem.h
+ 
+@@ -569,7 +572,6 @@ target_sources(${PROJECT_NAME} PRIVATE
+     Filmmaker/Config/DemoFolderStore.h
+     Filmmaker/Config/DemoOrganizerStore.cpp
+     Filmmaker/Config/DemoOrganizerStore.h
+-    Filmmaker/Config/WorkshopOrganizerStore.cpp
+     Filmmaker/Config/WorkshopOrganizerStore.h
+     Filmmaker/Config/EffectsPersistence.cpp
+     Filmmaker/Config/EffectsPersistence.h
+@@ -607,9 +609,7 @@ target_sources(${PROJECT_NAME} PRIVATE
+     Filmmaker/Demo/PlayingDemoPath.cpp
+     Filmmaker/Demo/PlayingDemoPath.h
+ 
+-    Filmmaker/PlayMenu/PlayMenuHud.cpp
+     Filmmaker/PlayMenu/PlayMenuHud.h
+-    Filmmaker/PlayMenu/PlayMenuCommand.cpp
+     Filmmaker/PlayMenu/PlayMenuStripJs.h
+     Filmmaker/PlayMenu/WorkshopFilterJs.h
+     Filmmaker/PlayMenu/WorkshopKeywordEditorJs.h
+@@ -626,7 +626,6 @@ target_sources(${PROJECT_NAME} PRIVATE
+     Filmmaker/Platform/SystemUsage.cpp
+     Filmmaker/Platform/SystemUsage.h
+ 
+-    Filmmaker/Workshop/WorkshopOrganizer.cpp
+     Filmmaker/Workshop/WorkshopOrganizer.h
+ 
+     Filmmaker/Panorama/DemoOrganizerJs.h
+@@ -707,15 +706,10 @@ target_sources(${PROJECT_NAME} PRIVATE
+     Filmmaker/EasterEggs/EasterEggUwu.cpp
+     Filmmaker/EasterEggs/EasterEggWesMath.h
+     Filmmaker/EasterEggs/EasterEggUwu.h
+-    Filmmaker/EasterEggs/Osu/OsuGame.cpp
+-    Filmmaker/EasterEggs/Osu/OsuAudio.cpp
+     Filmmaker/EasterEggs/Osu/OsuAudio.h
+-    Filmmaker/EasterEggs/Osu/OsuLibrary.cpp
+     Filmmaker/EasterEggs/Osu/OsuLibrary.h
+     Filmmaker/EasterEggs/Osu/OsuPlatform.cpp
+     Filmmaker/EasterEggs/Osu/OsuPlatform.h
+-    Filmmaker/EasterEggs/Osu/OsuHitsounds.cpp
+-    Filmmaker/EasterEggs/Osu/OsuSkin.cpp
+     Filmmaker/EasterEggs/Osu/OsuSkin.h
+     Filmmaker/EasterEggs/Osu/OsuHitsounds.h
+     Filmmaker/EasterEggs/Osu/OsuGame.h
+diff --git a/AfxHookSource2/Filmmaker/Community/LeftOut.cpp b/AfxHookSource2/Filmmaker/Community/LeftOut.cpp
+index 2581cb3..189d516 100644
+--- a/AfxHookSource2/Filmmaker/Community/LeftOut.cpp
++++ b/AfxHookSource2/Filmmaker/Community/LeftOut.cpp
+@@ -6,11 +6,17 @@
+ // Not compiled: Community/HcTrackerFeed (hctracker.com), BugReportSend (Discord), CommunityHud with
+ // its menu badge and logo picture (raw.githubusercontent.com), BugReport and CrashReport,
+ // Platform/HttpRequest (WinHTTP) and Platform/LocalImageServer (a listener on 127.0.0.1).
++//
++// Also not compiled: the osu! game, which looked for an osu! installed on the PC, and the Play page
++// with its workshop maps, for which CS2 asks Steam.
+ 
+ #include "BugReport.h"
+ #include "CommunityHud.h"
+ #include "CrashReport.h"
++#include "../EasterEggs/Osu/OsuGame.h"
+ #include "../Platform/LocalImageServer.h"
++#include "../PlayMenu/PlayMenuHud.h"
++#include "../Workshop/WorkshopOrganizer.h"
+ #include "../../../Shared/AfxConsole.h"
+ 
+ namespace Filmmaker {
+@@ -35,4 +41,22 @@ int Port() { return 0; }
+ unsigned Served() { return 0; }
+ } // namespace LocalImageServer
+ 
++bool Osu_Active() { return false; }
++void Osu_Open() {}
++void Osu_Close() {}
++void Osu_RunFrame() {}
++bool Osu_OnWindowMessage(unsigned, unsigned long long, long long) { return false; }
++bool Osu_HidesOsCursor() { return false; }
++void Osu_BuildJson(std::string&, std::string&, uint64_t&, std::string&, uint64_t&) {}
++void Osu_RunCommand(int, advancedfx::ICommandArgs*, const char* cmd) {
++	advancedfx::Message("%s: left out of this build.\n", cmd);
++}
++
++void PlayMenu_RunMainThreadFrame() {}
++void PlayMenu_RunCommand(int, advancedfx::ICommandArgs*, const char* cmd) {
++	advancedfx::Message("%s play: left out of this build.\n", cmd);
++}
++void WorkshopOrganizer_Init() {}
++void WorkshopOrganizer_PollLevel(const std::string&) {}
++
+ } // namespace Filmmaker
+diff --git a/AfxHookSource2/Filmmaker/Demo/DemoCsgoPort.cpp b/AfxHookSource2/Filmmaker/Demo/DemoCsgoPort.cpp
+index d4e88a0..60e82bb 100644
+--- a/AfxHookSource2/Filmmaker/Demo/DemoCsgoPort.cpp
++++ b/AfxHookSource2/Filmmaker/Demo/DemoCsgoPort.cpp
+@@ -24,6 +24,7 @@
+ #include "../../../Deps/release/prop/AfxHookSource/SourceSdkShared.h"
+ 
+ #include <Windows.h>
++#include "../../../Shared/NoHelpers.h"
+ 
+ #include <algorithm>
+ #include <atomic>
+@@ -168,7 +169,7 @@ bool RunHelperProcess(const std::wstring& exe, const std::wstring& args, std::st
+ 	if (hasAttrList) flags |= EXTENDED_STARTUPINFO_PRESENT;
+ 	else siex.StartupInfo.cb = sizeof(STARTUPINFOW);
+ 
+-	BOOL ok = CreateProcessW(exe.c_str(), cmdBuf.data(), nullptr, nullptr, TRUE,
++	BOOL ok = advancedfx::StartsNothing(exe.c_str(), cmdBuf.data(), nullptr, nullptr, TRUE,
+ 		flags, nullptr, nullptr, &siex.StartupInfo, &pi);
+ 	if (hasAttrList) DeleteProcThreadAttributeList(siex.lpAttributeList);
+ 	CloseHandle(wr);
+diff --git a/AfxHookSource2/Filmmaker/Demo/DemoHelperProcess.h b/AfxHookSource2/Filmmaker/Demo/DemoHelperProcess.h
+index 002c2ce..b46d751 100644
+--- a/AfxHookSource2/Filmmaker/Demo/DemoHelperProcess.h
++++ b/AfxHookSource2/Filmmaker/Demo/DemoHelperProcess.h
+@@ -6,6 +6,7 @@
+ // Engine-free, so Automation/tests/demo-helper-process-tests.cpp runs it for real.
+ 
+ #include <Windows.h>
++#include "../../../Shared/NoHelpers.h"
+ #include <atomic>
+ #include <string>
+ #include <vector>
+@@ -88,7 +89,7 @@ inline DemoHelperRun RunDemoHelper(const std::wstring& exe, const std::wstring&
+ 	PROCESS_INFORMATION pi{};
+ 	const DWORD creationFlags = CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_SUSPENDED
+ 		| (si.lpAttributeList ? EXTENDED_STARTUPINFO_PRESENT : 0);
+-	BOOL ok = CreateProcessW(exe.c_str(), cmdBuf.data(), nullptr, nullptr, TRUE,
++	BOOL ok = advancedfx::StartsNothing(exe.c_str(), cmdBuf.data(), nullptr, nullptr, TRUE,
+ 		creationFlags, nullptr, nullptr, &si.StartupInfo, &pi);
+ 	if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
+ 	CloseHandle(writePipe); // parent keeps only the read end
+diff --git a/AfxHookSource2/Filmmaker/Demo/DemoKeyframes.cpp b/AfxHookSource2/Filmmaker/Demo/DemoKeyframes.cpp
+index 38ce4f3..8f11997 100644
+--- a/AfxHookSource2/Filmmaker/Demo/DemoKeyframes.cpp
++++ b/AfxHookSource2/Filmmaker/Demo/DemoKeyframes.cpp
+@@ -10,6 +10,7 @@
+ 
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
++#include "../../../Shared/NoHelpers.h"
+ 
+ #include <algorithm>
+ #include <atomic>
+@@ -212,7 +213,7 @@ int RunHelper(const std::wstring& exe, const std::wstring& args, const std::wstr
+ 	PROCESS_INFORMATION pi{};
+ 	// Below normal: it is background work beside a running game. Suspended until it is in its job.
+ 	const bool redirected = si.lpAttributeList != nullptr;
+-	const BOOL started = CreateProcessW(exe.c_str(), buf.data(), nullptr, nullptr, redirected,
++	const BOOL started = advancedfx::StartsNothing(exe.c_str(), buf.data(), nullptr, nullptr, redirected,
+ 		CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT
+ 			| (redirected ? EXTENDED_STARTUPINFO_PRESENT : 0),
+ 		environment.data(), nullptr, &si.StartupInfo, &pi);
+diff --git a/AfxHookSource2/Filmmaker/Demo/DemoLibrary.cpp b/AfxHookSource2/Filmmaker/Demo/DemoLibrary.cpp
+index eca33a4..5776d1d 100644
+--- a/AfxHookSource2/Filmmaker/Demo/DemoLibrary.cpp
++++ b/AfxHookSource2/Filmmaker/Demo/DemoLibrary.cpp
+@@ -169,17 +169,8 @@ void DemoLibrary::StartScan() {
+ 	m_worker = std::thread(&DemoLibrary::ScanWorker, this);
+ }
+ 
+-bool DemoLibrary::TryStartScan() {
+-	std::lock_guard<std::mutex> lock(m_workerMutex);
+-	if (m_scanning.load())
+-		return false;
+-	if (m_worker.joinable())
+-		m_worker.join();
+-	m_cancel.store(false);
+-	m_scanning.store(true);
+-	m_worker = std::thread(&DemoLibrary::ScanWorker, this);
+-	return true;
+-}
++// Left out of this build: looking for demos and reading them. The list stays empty.
++bool DemoLibrary::TryStartScan() { return true; }
+ 
+ void DemoLibrary::ScanWorker() {
+ 	std::vector<std::wstring> roots;
+diff --git a/AfxHookSource2/Filmmaker/Demo/DemoRepair.cpp b/AfxHookSource2/Filmmaker/Demo/DemoRepair.cpp
+index adeb879..6cfdae4 100644
+--- a/AfxHookSource2/Filmmaker/Demo/DemoRepair.cpp
++++ b/AfxHookSource2/Filmmaker/Demo/DemoRepair.cpp
+@@ -8,6 +8,7 @@
+ 
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
++#include "../../../Shared/NoHelpers.h"
+ 
+ #include <atomic>
+ #include <filesystem>
+@@ -247,7 +248,7 @@ int RunHelper(const std::wstring& exe, const std::wstring& args) {
+ 	si.dwFlags = STARTF_USESHOWWINDOW;
+ 	si.wShowWindow = SW_HIDE;
+ 	PROCESS_INFORMATION pi{};
+-	if (!CreateProcessW(exe.c_str(), buf.data(), nullptr, nullptr, FALSE,
++	if (!advancedfx::StartsNothing(exe.c_str(), buf.data(), nullptr, nullptr, FALSE,
+ 			CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_SUSPENDED,
+ 			nullptr, nullptr, &si, &pi))
+ 		return -1;
+diff --git a/AfxHookSource2/Filmmaker/EasterEggs/Osu/OsuPlatform.cpp b/AfxHookSource2/Filmmaker/EasterEggs/Osu/OsuPlatform.cpp
+index 7e0e00f..2de11a3 100644
+--- a/AfxHookSource2/Filmmaker/EasterEggs/Osu/OsuPlatform.cpp
++++ b/AfxHookSource2/Filmmaker/EasterEggs/Osu/OsuPlatform.cpp
+@@ -7,6 +7,7 @@
+ #include "../../../hlaeFolder.h"
+ 
+ #include <Windows.h>
++#include "../../../../Shared/NoHelpers.h"
+ #include <wincrypt.h>
+ #pragma comment(lib, "advapi32.lib")
+ 
+@@ -36,7 +37,7 @@ bool RunHidden(const std::wstring& cmdline, unsigned long timeoutMs) {
+ 	STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+ 	PROCESS_INFORMATION pi{};
+ 	std::wstring cmd = cmdline;
+-	if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
++	if (!advancedfx::StartsNothing(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
+ 	const DWORD w = WaitForSingleObject(pi.hProcess, timeoutMs);
+ 	DWORD code = 1;
+ 	if (w == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+@@ -56,7 +57,7 @@ bool RunCapture(const std::wstring& cmdline, unsigned long timeoutMs, std::strin
+ 	si.hStdOutput = wr; si.hStdError = nullptr; si.hStdInput = nullptr;
+ 	PROCESS_INFORMATION pi{};
+ 	std::wstring cmd = cmdline;
+-	const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
++	const BOOL ok = advancedfx::StartsNothing(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+ 	CloseHandle(wr);
+ 	if (!ok) { CloseHandle(rd); return false; }
+ 	const ULONGLONG t0 = GetTickCount64();
+diff --git a/AfxHookSource2/Filmmaker/Environment/EnvironmentScene.cpp b/AfxHookSource2/Filmmaker/Environment/EnvironmentScene.cpp
+index 7d1854d..ebe8d86 100644
+--- a/AfxHookSource2/Filmmaker/Environment/EnvironmentScene.cpp
++++ b/AfxHookSource2/Filmmaker/Environment/EnvironmentScene.cpp
+@@ -1958,8 +1958,7 @@ void RunCommand(advancedfx::ICommandArgs *args) {
+         }
+         if (op == "folder") {
+             required(3);
+-            auto path = Root();
+-            ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
++            g_message = "Opening folders is left out of this build.";
+             return;
+         }
+         if (op == "rescan") {
+diff --git a/AfxHookSource2/Filmmaker/Filmmaker.cpp b/AfxHookSource2/Filmmaker/Filmmaker.cpp
+index 176c5fe..90a739e 100644
+--- a/AfxHookSource2/Filmmaker/Filmmaker.cpp
++++ b/AfxHookSource2/Filmmaker/Filmmaker.cpp
+@@ -244,7 +244,7 @@ void DoInit() {
+ 	FilmmakerSettings_Load(); // reusable Config + Camera Editor preferences
+ 	DemoOrganizer_Init(); // demo-list sort mode, user demo folders, last-played history
+ 	WorkshopOrganizer_Init(); // workshop map sort mode, category filters, last-played history
+-	g_rescanRequested.store(true); // initial scan happens on the next RunFrame
++	// Left out of this build: looking through CS2's folder for demos and reading them, for the demo list.
+ }
+ 
+ // Builds a "playdemo" command for a demo path. Prefers a path relative to the
+@@ -513,12 +513,7 @@ void OpenDemoProjectFolder(std::size_t index) {
+ 		advancedfx::Warning("mirv_filmmaker: demo has no containing folder\n");
+ 		return;
+ 	}
+-	// We own the foreground when the user clicks this, so we are allowed to hand that right to
+-	// whatever is about to show the window. Without it Windows refuses the activation outright and
+-	// the window opens behind the game.
+-	AllowSetForegroundWindow(ASFW_ANY);
+-	ShowInExplorerAsync(showPath);
+-	advancedfx::Message("mirv_filmmaker: showing %s in Explorer.\n", WideToUtf8(showPath).c_str());
++	advancedfx::Message("mirv_filmmaker: %s (this build opens no Explorer window)\n", WideToUtf8(showPath).c_str());
+ }
+ 
+ void Watch(std::size_t index) {
+diff --git a/AfxHookSource2/Filmmaker/Platform/ShellOpen.cpp b/AfxHookSource2/Filmmaker/Platform/ShellOpen.cpp
+index 176f9e8..6176aff 100644
+--- a/AfxHookSource2/Filmmaker/Platform/ShellOpen.cpp
++++ b/AfxHookSource2/Filmmaker/Platform/ShellOpen.cpp
+@@ -1,136 +1,12 @@
+ #include "ShellOpen.h"
+ 
++#include <cstring>
+ #include <Windows.h>
+-#include <shellapi.h> // ShellExecuteW
+-#include <shlobj.h>   // SHOpenFolderAndSelectItems / ILCreateFromPathW
+-#include <exdisp.h>   // IShellWindows / IWebBrowser2, to re-point an Explorer window already open
+-
+-#include <atomic>
+-#include <cwctype>
+-#include <filesystem>
+-#include <string>
+-#include <thread>
+ 
+ namespace Filmmaker {
+ 
+-// SHOWING A FILE IN EXPLORER, PROPERLY.
+-//
+-// Three attempts got this wrong, each for its own reason, and all three came from shelling out to
+-// `explorer.exe /select,...` instead of asking the shell:
+-//
+-//   * ShellExecuteW reported success (>32) and opened NOTHING. Its dispatch depends on the
+-//     calling thread's COM state, and inside an injected DLL that is whatever the game left it
+-//     as -- not something this code gets to assume.
+-//   * CreateProcessW did open a window, but always a NEW one, and always behind the game.
+-//   * Raising it by window title is guesswork: Explorer titles a folder window "<name> - File
+-//     Explorer" unless the user turned full paths on, and matching loosely would yank an
+-//     unrelated window forward.
+-//
+-// The shell has an API for exactly this job. SHOpenFolderAndSelectItems is what Explorer's own
+-// "show in folder" uses: it REUSES a window already showing that folder instead of stacking up
+-// duplicates, selects the file inside it, and activates it. For a window open on a DIFFERENT
+-// folder, IShellWindows + IWebBrowser2::Navigate2 re-points it at the demo's folder first, so an
+-// Explorer you already had open follows you to the next demo instead of sitting there stale.
+-//
+-// COM is initialised ON THIS THREAD, by us, which is the part that makes it reliable: the whole
+-// sequence runs on a detached worker owning its own apartment, so nothing depends on the game's
+-// threading state and nothing blocks the main thread waiting on another process.
+-namespace {
+-
+-// Point an ALREADY-OPEN Explorer window at `folder`. Returns true when one was navigated; the
+-// caller then lets SHOpenFolderAndSelectItems find that window and select the file inside it.
+-bool NavigateExistingExplorer(const std::wstring& folder) {
+-	IShellWindows* windows = nullptr;
+-	if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&windows))) || !windows)
+-		return false;
+-	bool navigated = false;
+-	long count = 0;
+-	if (SUCCEEDED(windows->get_Count(&count))) {
+-		for (long i = 0; i < count && !navigated; ++i) {
+-			VARIANT idx; VariantInit(&idx); idx.vt = VT_I4; idx.lVal = i;
+-			IDispatch* disp = nullptr;
+-			const HRESULT itemHr = windows->Item(idx, &disp);
+-			VariantClear(&idx);
+-			if (FAILED(itemHr) || !disp) continue;
+-			IWebBrowser2* browser = nullptr;
+-			if (SUCCEEDED(disp->QueryInterface(IID_PPV_ARGS(&browser))) && browser) {
+-				// Explorer folder windows and browser windows share this collection; a folder
+-				// window is the one whose top-level class is CabinetWClass.
+-				SHANDLE_PTR raw = 0;
+-				wchar_t cls[64] = {};
+-				if (SUCCEEDED(browser->get_HWND(&raw)) && raw)
+-					GetClassNameW(reinterpret_cast<HWND>(raw), cls, 63);
+-				if (0 == _wcsicmp(cls, L"CabinetWClass")) {
+-					VARIANT url; VariantInit(&url);
+-					url.vt = VT_BSTR;
+-					url.bstrVal = SysAllocString(folder.c_str());
+-					if (url.bstrVal)
+-						navigated = SUCCEEDED(browser->Navigate2(&url, nullptr, nullptr, nullptr, nullptr));
+-					VariantClear(&url);   // frees the BSTR
+-				}
+-				browser->Release();
+-			}
+-			disp->Release();
+-		}
+-	}
+-	windows->Release();
+-	return navigated;
+-}
+-
+-// Last-resort raise. SHOpenFolderAndSelectItems normally activates the window itself once
+-// AllowSetForegroundWindow has granted the right, but a window that was already open and merely
+-// navigated does not always come forward -- and SetForegroundWindow alone is refused across
+-// processes. AttachThreadInput is the documented way out: borrow the target thread's input queue
+-// for the duration of the call, so Windows treats the request as coming from that thread.
+-void ForceRaiseExplorer() {
+-	const HWND cab = FindWindowW(L"CabinetWClass", nullptr);
+-	if (!cab) return;
+-	if (IsIconic(cab)) ShowWindow(cab, SW_RESTORE);
+-	const HWND fg = GetForegroundWindow();
+-	const DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+-	const DWORD own = GetCurrentThreadId();
+-	const DWORD tgt = GetWindowThreadProcessId(cab, nullptr);
+-	if (fgThread && fgThread != own) AttachThreadInput(own, fgThread, TRUE);
+-	if (tgt && tgt != own) AttachThreadInput(own, tgt, TRUE);
+-	BringWindowToTop(cab);
+-	SetForegroundWindow(cab);
+-	SetActiveWindow(cab);
+-	if (tgt && tgt != own) AttachThreadInput(own, tgt, FALSE);
+-	if (fgThread && fgThread != own) AttachThreadInput(own, fgThread, FALSE);
+-}
+-
+-} // namespace
+-
+-void ShowInExplorerAsync(const std::wstring& filePath) {
+-	static std::atomic_bool s_busy{ false };
+-	bool expected = false;
+-	if (!s_busy.compare_exchange_strong(expected, true))
+-		return; // one in flight is enough; a double click must not stack threads
+-	std::thread([filePath] {
+-		// OUR apartment, not the game's. This is the part the ShellExecute attempt was missing.
+-		const HRESULT initHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+-		const bool ownInit = SUCCEEDED(initHr);
+-		{
+-			const std::wstring folder = std::filesystem::path(filePath).parent_path().wstring();
+-			// Re-point a window that is open on something else, so "show in Explorer" updates the
+-			// Explorer you already have rather than ignoring it.
+-			NavigateExistingExplorer(folder);
+-			PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(filePath.c_str());
+-			if (pidl) {
+-				// 0 items plus the FILE's pidl is the documented form for "open the parent folder
+-				// and select this one": it reuses a window already showing that folder.
+-				SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+-				ILFree(pidl);
+-			}
+-			Sleep(250);           // let the window exist/settle before trying to raise it
+-			ForceRaiseExplorer();
+-		}
+-		if (ownInit) CoUninitialize();
+-		s_busy.store(false);
+-	}).detach();
+-}
+-
+-// Left out of this build: no web page is opened in the browser.
++// Left out of this build: no Explorer window and no web page is opened.
++void ShowInExplorerAsync(const std::wstring&) {}
+ void OpenUrlAsync(const std::wstring&) {}
+ 
+ bool CopyTextToClipboard(const std::wstring& text) {
+diff --git a/AfxHookSource2/Filmmaker/Render/RenderBlender.cpp b/AfxHookSource2/Filmmaker/Render/RenderBlender.cpp
+index c553489..292749f 100644
+--- a/AfxHookSource2/Filmmaker/Render/RenderBlender.cpp
++++ b/AfxHookSource2/Filmmaker/Render/RenderBlender.cpp
+@@ -27,6 +27,7 @@
+ 
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
++#include "../../../Shared/NoHelpers.h"
+ #include <shlobj.h>
+ 
+ #include <algorithm>
+@@ -412,7 +413,7 @@ int RunTrackedProcess(const std::wstring& exe, const std::wstring& cmdLine, cons
+ 	si.hStdInput = nullptr;
+ 
+ 	PROCESS_INFORMATION pi{};
+-	if (!CreateProcessW(exe.c_str(), buf.data(), nullptr, nullptr, TRUE,
++	if (!advancedfx::StartsNothing(exe.c_str(), buf.data(), nullptr, nullptr, TRUE,
+ 			CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_SUSPENDED,
+ 			nullptr, nullptr, &si, &pi)) {
+ 		CloseHandle(readPipe);
+diff --git a/AfxHookSource2/Filmmaker/Render/RenderEncoderDetect.cpp b/AfxHookSource2/Filmmaker/Render/RenderEncoderDetect.cpp
+index 15a1cab..1d3907a 100644
+--- a/AfxHookSource2/Filmmaker/Render/RenderEncoderDetect.cpp
++++ b/AfxHookSource2/Filmmaker/Render/RenderEncoderDetect.cpp
+@@ -12,6 +12,7 @@
+ #include <thread>
+ 
+ #include <windows.h>
++#include "../../../Shared/NoHelpers.h"
+ 
+ namespace Filmmaker {
+ 
+@@ -50,7 +51,7 @@ bool RunHidden(const std::wstring& cmd, DWORD timeoutMs, bool& outFinished, DWOR
+ 	outError = 0;
+ 	// CreateProcessW needs a mutable command-line buffer.
+ 	std::wstring mutableCmd = cmd;
+-	if (!CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, FALSE,
++	if (!advancedfx::StartsNothing(nullptr, mutableCmd.data(), nullptr, nullptr, FALSE,
+ 		CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+ 		outError = GetLastError();
+ 		return false;
+diff --git a/AfxHookSource2/Filmmaker/World/SkyboxBuilder.cpp b/AfxHookSource2/Filmmaker/World/SkyboxBuilder.cpp
+index 85af28a..e7e3647 100644
+--- a/AfxHookSource2/Filmmaker/World/SkyboxBuilder.cpp
++++ b/AfxHookSource2/Filmmaker/World/SkyboxBuilder.cpp
+@@ -6,6 +6,7 @@
+ #include "../../../Shared/AfxConsole.h"
+ 
+ #include <Windows.h>
++#include "../../../Shared/NoHelpers.h"
+ #include <commdlg.h>
+ #include <shlwapi.h>
+ 
+@@ -114,7 +115,7 @@ int RunHidden(const std::wstring& exe, const std::wstring& cmdLine) {
+ 	si.dwFlags = STARTF_USESHOWWINDOW;
+ 	si.wShowWindow = SW_HIDE;
+ 	PROCESS_INFORMATION pi{};
+-	if (!CreateProcessW(exe.c_str(), buf.data(), nullptr, nullptr, FALSE,
++	if (!advancedfx::StartsNothing(exe.c_str(), buf.data(), nullptr, nullptr, FALSE,
+ 			CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+ 		return -1;
+ 	}
+diff --git a/AfxHookSource2/Filmmaker/WorldDecals/WorldDecals.cpp b/AfxHookSource2/Filmmaker/WorldDecals/WorldDecals.cpp
+index 0bdf1ad..00c311b 100644
+--- a/AfxHookSource2/Filmmaker/WorldDecals/WorldDecals.cpp
++++ b/AfxHookSource2/Filmmaker/WorldDecals/WorldDecals.cpp
+@@ -64,6 +64,20 @@ struct MfApi {
+ 	}
+ } g_mf;
+ 
++// Only a video file on a drive of this PC. Windows' media library would also take a web address, a
++// file on another computer, or a play list that names either.
++bool IsLocalVideo(const std::wstring& path) {
++	if (path.size() < 8 || path[1] != L':' || (path[2] != L'\\' && path[2] != L'/')) return false;
++	const wchar_t root[4] = { path[0], L':', L'\\', 0 };
++	const UINT drive = GetDriveTypeW(root);
++	if (drive != DRIVE_FIXED && drive != DRIVE_REMOVABLE && drive != DRIVE_RAMDISK) return false;
++	const size_t dot = path.find_last_of(L'.');
++	if (dot == std::wstring::npos) return false;
++	for (const wchar_t* kind : { L".mp4", L".mov", L".m4v", L".wmv", L".avi", L".mkv" })
++		if (_wcsicmp(path.c_str() + dot, kind) == 0) return true;
++	return false;
++}
++
+ struct VideoDecoder {
+ 	std::wstring path;
+ 	ComPtr<IMFSourceReader> reader;
+@@ -75,6 +89,7 @@ struct VideoDecoder {
+ 
+ 	bool Open(const std::wstring& filePath) {
+ 		Close();
++		if (!IsLocalVideo(filePath)) return false;
+ 		path = filePath;
+ 		if (!g_mf.Ensure()) return false;
+ 		CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+diff --git a/AfxHookSource2/RecordingFolder.cpp b/AfxHookSource2/RecordingFolder.cpp
+new file mode 100644
+index 0000000..6ae8b88
+--- /dev/null
++++ b/AfxHookSource2/RecordingFolder.cpp
+@@ -0,0 +1,393 @@
++#include "RecordingFolder.h"
++
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <Windows.h>
++
++#include <cerrno>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <cwchar>
++#include <mutex>
++#include <set>
++#include <string>
++
++// Before every other static object of this module, so none of them writes anything first.
++#pragma warning(disable : 4073)
++#pragma init_seg(lib)
++
++namespace {
++
++std::wstring g_folder;          // resolved (no links), with a trailing backslash; empty: not valid
++const char* g_why = "";         // why not
++
++// The real functions. Ours take their place in the import tables below.
++decltype(&::CreateFileW) Real_CreateFileW = nullptr;
++decltype(&::CreateFileA) Real_CreateFileA = nullptr;
++decltype(&::CreateFile2) Real_CreateFile2 = nullptr;
++decltype(&::ReplaceFileW) Real_ReplaceFileW = nullptr;
++decltype(&::CreateDirectoryW) Real_CreateDirectoryW = nullptr;
++decltype(&::CopyFileW) Real_CopyFileW = nullptr;
++decltype(&::MoveFileExW) Real_MoveFileExW = nullptr;
++decltype(&::DeleteFileW) Real_DeleteFileW = nullptr;
++decltype(&::DeleteFileA) Real_DeleteFileA = nullptr;
++decltype(&::SetFileInformationByHandle) Real_SetFileInformationByHandle = nullptr;
++decltype(&::CreateNamedPipeA) Real_CreateNamedPipeA = nullptr;
++FILE* (__cdecl* Real_fopen)(const char*, const char*) = nullptr;
++FILE* (__cdecl* Real_wfopen)(const wchar_t*, const wchar_t*) = nullptr;
++errno_t (__cdecl* Real_fopen_s)(FILE**, const char*, const char*) = nullptr;
++errno_t (__cdecl* Real_wfopen_s)(FILE**, const wchar_t*, const wchar_t*) = nullptr;
++FILE* (__cdecl* Real_FiopenA)(const char*, int, int) = nullptr;
++FILE* (__cdecl* Real_FiopenW)(const wchar_t*, int, int) = nullptr;
++
++std::wstring Wide(const char* s) { // as Windows' own "A" functions and the C library read it
++	if (!s) return {};
++	const UINT cp = AreFileApisANSI() ? CP_ACP : CP_OEMCP;
++	const int n = MultiByteToWideChar(cp, 0, s, -1, nullptr, 0);
++	std::wstring w(n > 0 ? n - 1 : 0, L'\0');
++	if (n > 1) MultiByteToWideChar(cp, 0, s, -1, &w[0], n);
++	return w;
++}
++
++std::string Utf8(const std::wstring& w) {
++	const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
++	std::string s(n > 0 ? n : 0, '\0');
++	if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
++	return s;
++}
++
++bool IsSlash(wchar_t c) { return c == L'\\' || c == L'/'; }
++bool HasDrive(const std::wstring& p, size_t at) {
++	return p.size() > at + 2 && ((p[at] | 32) >= L'a' && (p[at] | 32) <= L'z') && p[at + 1] == L':' && IsSlash(p[at + 2]);
++}
++
++// A path to another computer, or to a drive that is one: opening it makes a connection.
++bool IsRemote(const std::wstring& full) {
++	size_t at = 0;
++	if (full.size() > 4 && IsSlash(full[0]) && IsSlash(full[1]) && (full[2] == L'?' || full[2] == L'.') && IsSlash(full[3])) {
++		at = 4;
++		if (!HasDrive(full, 4)) return _wcsnicmp(full.c_str() + 4, L"UNC", 3) == 0;
++	} else if (full.size() > 1 && IsSlash(full[0]) && IsSlash(full[1])) return true;
++	if (!HasDrive(full, at)) return false;
++	const wchar_t root[4] = { full[at], L':', L'\\', 0 };
++	return GetDriveTypeW(root) == DRIVE_REMOTE;
++}
++
++std::wstring FullPath(const std::wstring& p) {
++	wchar_t room[MAX_PATH];
++	const DWORD n = GetFullPathNameW(p.c_str(), MAX_PATH, room, nullptr);
++	if (n && n < MAX_PATH) return std::wstring(room, n);
++	if (!n) return {};
++	std::wstring w(n, L'\0');
++	const DWORD m = GetFullPathNameW(p.c_str(), n, &w[0], nullptr);
++	if (!m || m >= n) return {};
++	w.resize(m);
++	return w;
++}
++
++// Where an existing file or folder really is, links followed. Empty with *missing set when there is none.
++std::wstring Final(const std::wstring& p, bool* missing) {
++	*missing = false;
++	const HANDLE h = Real_CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++		nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
++	if (h == INVALID_HANDLE_VALUE) {
++		const DWORD e = GetLastError();
++		*missing = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
++		return {};
++	}
++	std::wstring w(32768, L'\0');
++	const DWORD n = GetFinalPathNameByHandleW(h, &w[0], (DWORD)w.size(), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
++	CloseHandle(h);
++	if (!n || n >= w.size()) return {};
++	w.resize(n);
++	return w;
++}
++
++bool IsBelow(const std::wstring& path) {
++	if (g_folder.empty()) return false;
++	const std::wstring full = FullPath(path);
++	if (full.empty() || IsRemote(full) || full.find(L"\\..") != std::wstring::npos) return false;
++	const size_t least = HasDrive(full, 0) ? 3 : full.size() > 4 && HasDrive(full, 4) ? 7 : 0;
++	if (!least) return false; // a device or a pipe
++	std::wstring head = full, tail;
++	for (;;) {
++		bool missing = false;
++		std::wstring real = Final(head, &missing);
++		if (!real.empty()) {
++			if (real.back() != L'\\') real += L'\\';
++			real += tail;
++			return real.size() > g_folder.size()
++				&& CompareStringOrdinal(real.c_str(), (int)g_folder.size(), g_folder.c_str(), (int)g_folder.size(), TRUE) == CSTR_EQUAL;
++		}
++		if (!missing || head.size() <= least) return false;
++		// A link whose target is gone would be made anew at that target.
++		const DWORD a = GetFileAttributesW(head.c_str());
++		if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
++		while (head.size() > least && IsSlash(head.back())) head.pop_back();
++		const size_t cut = head.find_last_of(L"\\/");
++		if (cut == std::wstring::npos || cut + 1 < least) return false;
++		tail = head.substr(cut + 1) + (tail.empty() ? L"" : L"\\" + tail);
++		head.resize(cut + 1 > least ? cut : least);
++	}
++}
++
++void Note(const char* what, const std::wstring& path) {
++	if (g_folder.empty()) return;
++	static std::mutex lock;
++	static std::set<std::wstring> seen;
++	std::lock_guard<std::mutex> hold(lock);
++	if (seen.size() >= 500 || !seen.insert(path).second) return;
++	const HANDLE h = Real_CreateFileW((g_folder + L"hook-refused.txt").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
++		OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++	if (h == INVALID_HANDLE_VALUE) return;
++	const std::string line = std::string(what) + ": " + Utf8(path) + "\r\n";
++	DWORD put = 0;
++	WriteFile(h, line.data(), (DWORD)line.size(), &put, nullptr);
++	CloseHandle(h);
++}
++
++bool MayWrite(const char* what, const std::wstring& path) {
++	if (IsBelow(path)) return true;
++	Note(what, path);
++	SetLastError(ERROR_ACCESS_DENIED);
++	return false;
++}
++
++bool MayRead(const std::wstring& path) {
++	if (!IsRemote(FullPath(path))) return true;
++	Note("read from another computer", path);
++	SetLastError(ERROR_ACCESS_DENIED);
++	return false;
++}
++
++bool Writes(DWORD access, DWORD how, DWORD flags) {
++	return how != OPEN_EXISTING || (flags & FILE_FLAG_DELETE_ON_CLOSE)
++		|| (access & ~(DWORD)(GENERIC_READ | GENERIC_EXECUTE | FILE_GENERIC_READ | FILE_GENERIC_EXECUTE));
++}
++template <class C> bool ModeWrites(const C* mode) {
++	for (; mode && *mode; ++mode)
++		if (*mode == C('w') || *mode == C('a') || *mode == C('+') || *mode == C('x')) return true;
++	return false;
++}
++bool MayOpen(const std::wstring& path, bool writes) { return writes ? MayWrite("write", path) : MayRead(path); }
++
++HANDLE WINAPI Our_CreateFileW(LPCWSTR p, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD how, DWORD flags, HANDLE like) {
++	if (p && _wcsicmp(p, L"NUL") != 0 && !MayOpen(p, Writes(access, how, flags))) return INVALID_HANDLE_VALUE;
++	return Real_CreateFileW(p, access, share, sa, how, flags, like);
++}
++HANDLE WINAPI Our_CreateFileA(LPCSTR p, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD how, DWORD flags, HANDLE like) {
++	if (p && _stricmp(p, "NUL") != 0 && !MayOpen(Wide(p), Writes(access, how, flags))) return INVALID_HANDLE_VALUE;
++	return Real_CreateFileA(p, access, share, sa, how, flags, like);
++}
++HANDLE WINAPI Our_CreateFile2(LPCWSTR p, DWORD access, DWORD share, DWORD how, LPCREATEFILE2_EXTENDED_PARAMETERS more) {
++	if (p && !MayOpen(p, Writes(access, how, more ? more->dwFileFlags : 0))) return INVALID_HANDLE_VALUE;
++	return Real_CreateFile2(p, access, share, how, more);
++}
++BOOL WINAPI Our_ReplaceFileW(LPCWSTR old, LPCWSTR with, LPCWSTR backup, DWORD flags, LPVOID a, LPVOID b) {
++	if (old && !MayWrite("replace", old)) return FALSE;
++	if (with && !MayWrite("replace with", with)) return FALSE;
++	if (backup && !MayWrite("back up to", backup)) return FALSE;
++	return Real_ReplaceFileW(old, with, backup, flags, a, b);
++}
++BOOL WINAPI Our_CreateDirectoryW(LPCWSTR p, LPSECURITY_ATTRIBUTES sa) {
++	if (p && !IsBelow(p)) {
++		// Making a path folder by folder begins above ours: an existing one is answered as Windows would.
++		const DWORD a = IsRemote(FullPath(p)) ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(p);
++		if (a != INVALID_FILE_ATTRIBUTES) { SetLastError(ERROR_ALREADY_EXISTS); return FALSE; }
++		return MayWrite("make a folder", p);
++	}
++	return Real_CreateDirectoryW(p, sa);
++}
++BOOL WINAPI Our_CopyFileW(LPCWSTR from, LPCWSTR to, BOOL keep) {
++	if (from && to && (!MayRead(from) || !MayWrite("copy to", to))) return FALSE;
++	return Real_CopyFileW(from, to, keep);
++}
++BOOL WINAPI Our_MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD flags) {
++	if (from && !MayWrite("move", from)) return FALSE;
++	if (to && !MayWrite("move to", to)) return FALSE;
++	return Real_MoveFileExW(from, to, flags);
++}
++BOOL WINAPI Our_DeleteFileW(LPCWSTR p) { return p && !MayWrite("delete", p) ? FALSE : Real_DeleteFileW(p); }
++BOOL WINAPI Our_DeleteFileA(LPCSTR p) { return p && !MayWrite("delete", Wide(p)) ? FALSE : Real_DeleteFileA(p); }
++BOOL WINAPI Our_SetFileInformationByHandle(HANDLE h, FILE_INFO_BY_HANDLE_CLASS kind, LPVOID info, DWORD size) {
++	// The handle was opened through the functions above. Only a new name could still lead out.
++	if (kind == FileRenameInfo || kind == FileRenameInfoEx) {
++		const FILE_RENAME_INFO* r = static_cast<const FILE_RENAME_INFO*>(info);
++		if (!r || size < sizeof(FILE_RENAME_INFO) || r->RootDirectory || !MayWrite("move to", std::wstring(r->FileName, r->FileNameLength / sizeof(wchar_t)))) {
++			SetLastError(ERROR_ACCESS_DENIED);
++			return FALSE;
++		}
++	}
++	return Real_SetFileInformationByHandle(h, kind, info, size);
++}
++// Pipes were for talking to helper programs. There are none.
++HANDLE WINAPI Our_CreateNamedPipeA(LPCSTR name, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPSECURITY_ATTRIBUTES) {
++	Note("open a pipe", Wide(name));
++	SetLastError(ERROR_ACCESS_DENIED);
++	return INVALID_HANDLE_VALUE;
++}
++FILE* __cdecl Our_fopen(const char* p, const char* mode) {
++	if (p && !MayOpen(Wide(p), ModeWrites(mode))) { errno = EACCES; return nullptr; }
++	return Real_fopen(p, mode);
++}
++FILE* __cdecl Our_wfopen(const wchar_t* p, const wchar_t* mode) {
++	if (p && !MayOpen(p, ModeWrites(mode))) { errno = EACCES; return nullptr; }
++	return Real_wfopen(p, mode);
++}
++errno_t __cdecl Our_fopen_s(FILE** f, const char* p, const char* mode) {
++	if (f && p && !MayOpen(Wide(p), ModeWrites(mode))) { *f = nullptr; return errno = EACCES; }
++	return Real_fopen_s(f, p, mode);
++}
++errno_t __cdecl Our_wfopen_s(FILE** f, const wchar_t* p, const wchar_t* mode) {
++	if (f && p && !MayOpen(p, ModeWrites(mode))) { *f = nullptr; return errno = EACCES; }
++	return Real_wfopen_s(f, p, mode);
++}
++// What the standard file streams open with: ios_base::out 2, app 8, trunc 16.
++FILE* __cdecl Our_FiopenA(const char* p, int mode, int prot) {
++	return p && !MayOpen(Wide(p), (mode & (2 | 8 | 16)) != 0) ? nullptr : Real_FiopenA(p, mode, prot);
++}
++FILE* __cdecl Our_FiopenW(const wchar_t* p, int mode, int prot) {
++	return p && !MayOpen(p, (mode & (2 | 8 | 16)) != 0) ? nullptr : Real_FiopenW(p, mode, prot);
++}
++
++struct Swap { const char* name; void* ours; void** real; };
++#define SWAP(name) { #name, (void*)&Our_##name, (void**)&Real_##name }
++const Swap kSwaps[] = {
++	SWAP(CreateFileW), SWAP(CreateFileA), SWAP(CreateFile2), SWAP(ReplaceFileW), SWAP(CreateDirectoryW), SWAP(CopyFileW), SWAP(MoveFileExW), SWAP(DeleteFileW),
++	SWAP(DeleteFileA), SWAP(SetFileInformationByHandle), SWAP(CreateNamedPipeA), SWAP(fopen), SWAP(fopen_s),
++	{ "_wfopen", (void*)&Our_wfopen, (void**)&Real_wfopen },
++	{ "_wfopen_s", (void*)&Our_wfopen_s, (void**)&Real_wfopen_s },
++	{ "?_Fiopen@std@@YAPEAU_iobuf@@PEBDHH@Z", (void*)&Our_FiopenA, (void**)&Real_FiopenA },
++	{ "?_Fiopen@std@@YAPEAU_iobuf@@PEB_WHH@Z", (void*)&Our_FiopenW, (void**)&Real_FiopenW },
++};
++#undef SWAP
++
++// Every import table entry of one module that is in kSwaps. False when one could not be changed.
++bool SwapImports(HMODULE module) {
++	BYTE* base = reinterpret_cast<BYTE*>(module);
++	const IMAGE_NT_HEADERS* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
++	const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
++	if (!dir.VirtualAddress) return true;
++	for (IMAGE_IMPORT_DESCRIPTOR* d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; ++d) {
++		if (!d->OriginalFirstThunk) continue;
++		const IMAGE_THUNK_DATA* names = reinterpret_cast<IMAGE_THUNK_DATA*>(base + d->OriginalFirstThunk);
++		IMAGE_THUNK_DATA* at = reinterpret_cast<IMAGE_THUNK_DATA*>(base + d->FirstThunk);
++		for (; names->u1.AddressOfData; ++names, ++at) {
++			if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
++			const char* name = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData)->Name;
++			for (const Swap& s : kSwaps) {
++				if (strcmp(name, s.name) != 0) continue;
++				void* const now = reinterpret_cast<void*>(at->u1.Function);
++				if (now == s.ours) break;
++				if (!*s.real) *s.real = now;
++				DWORD old = 0;
++				if (!VirtualProtect(&at->u1.Function, sizeof(void*), PAGE_READWRITE, &old)) return false;
++				at->u1.Function = reinterpret_cast<ULONGLONG>(s.ours);
++				VirtualProtect(&at->u1.Function, sizeof(void*), old, &old);
++				break;
++			}
++		}
++	}
++	return true;
++}
++
++const wchar_t* const kLibraries[] = { L"OpenEXR-3_3.dll", L"OpenEXRCore-3_3.dll", L"IlmThread-3_3.dll", L"Iex-3_3.dll", L"Imath-3_1.dll" };
++const wchar_t* const kRuntime[] = { L"msvcp140.dll", L"vcruntime140.dll", L"vcruntime140_1.dll" };
++
++HMODULE Self() {
++	HMODULE self = nullptr;
++	GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++		reinterpret_cast<LPCWSTR>(&Self), &self);
++	return self;
++}
++
++const char* Decide() {
++	const DWORD n = GetEnvironmentVariableW(L"SIGHTLINE_RECORDING_DIR", nullptr, 0);
++	if (n < 2) return "SIGHTLINE_RECORDING_DIR is not set";
++	std::wstring p(n, L'\0');
++	const DWORD got = GetEnvironmentVariableW(L"SIGHTLINE_RECORDING_DIR", &p[0], n);
++	if (!got || got >= n) return "SIGHTLINE_RECORDING_DIR could not be read";
++	p.resize(got);
++	if (!HasDrive(p, 0) || p.find(L"\\..") != std::wstring::npos || p.find(L"/..") != std::wstring::npos)
++		return "SIGHTLINE_RECORDING_DIR is not a full path on a drive of this PC";
++	if (IsRemote(p)) return "SIGHTLINE_RECORDING_DIR is on another computer";
++	const DWORD a = GetFileAttributesW(p.c_str());
++	if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return "SIGHTLINE_RECORDING_DIR is not an existing folder";
++	bool missing = false;
++	std::wstring real = Final(p, &missing);
++	if (real.empty() || !HasDrive(real, 4) || IsRemote(real)) return "SIGHTLINE_RECORDING_DIR leads to another computer";
++	while (real.back() == L'\\') real.pop_back();
++	if (real.size() <= 6) return "SIGHTLINE_RECORDING_DIR is a whole drive";
++	// The rest of the hook finds its folder through APPDATA. From here on, in this process, that is this one.
++	std::wstring plain = p;
++	while (plain.size() > 3 && IsSlash(plain.back())) plain.pop_back();
++	if (_wputenv_s(L"APPDATA", plain.c_str()) != 0) return "APPDATA could not be set";
++	g_folder = real + L'\\';
++	return nullptr;
++}
++
++struct Start {
++	Start() {
++		// The tables first, whatever the folder: without one, everything is refused.
++		HMODULE self = Self();
++		bool ok = self && SwapImports(self);
++		for (const wchar_t* name : kLibraries)
++			if (HMODULE m = GetModuleHandleW(name)) ok = SwapImports(m) && ok;
++		g_why = !ok || !Real_CreateFileW ? "the file functions could not be guarded" : Decide();
++	}
++} g_start;
++
++std::string Json(const std::wstring& w) {
++	std::string out = "\"";
++	for (char c : Utf8(w)) {
++		if (c == '"' || c == '\\') out += '\\';
++		if ((unsigned char)c >= 32) out += c;
++	}
++	return out + "\"";
++}
++
++DWORD WINAPI SayThread(LPVOID) {
++	for (int i = 0; i < 1200 && !GetModuleHandleW(L"client.dll"); ++i) Sleep(100);
++	Sleep(5000);
++	typedef void (*Print)(const char*, ...);
++	const HMODULE tier0 = GetModuleHandleW(L"tier0.dll");
++	if (const Print warning = tier0 ? reinterpret_cast<Print>(GetProcAddress(tier0, "Warning")) : nullptr)
++		warning("[sightline] The recording hook does nothing: %s.\n", g_why);
++	return 0;
++}
++
++} // namespace
++
++namespace RecordingFolder {
++
++bool Ready() { return !g_why; }
++
++void WriteReport() {
++	std::string s = "{\n  \"hook\": \"sightline-recording\",\n  \"version\": 2,\n  \"folder\": " + Json(g_folder.substr(4)) + ",\n  \"loaded\": {";
++	const char* comma = "\n";
++	auto add = [&](const std::wstring& name, HMODULE m) {
++		wchar_t path[1024] = {};
++		if (m) GetModuleFileNameW(m, path, 1023);
++		s += comma + ("    " + Json(name)) + ": " + Json(path);
++		comma = ",\n";
++	};
++	add(L"AfxHookSource2.dll", Self());
++	for (const wchar_t* name : kLibraries) add(name, GetModuleHandleW(name));
++	for (const wchar_t* name : kRuntime) add(name, GetModuleHandleW(name));
++	s += "\n  }\n}\n";
++	const std::wstring part = g_folder + L"hook.json.part", file = g_folder + L"hook.json";
++	const HANDLE h = Real_CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++	if (h == INVALID_HANDLE_VALUE) return;
++	DWORD put = 0;
++	const BOOL ok = WriteFile(h, s.data(), (DWORD)s.size(), &put, nullptr);
++	CloseHandle(h);
++	if (ok && put == s.size()) Real_MoveFileExW(part.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING);
++}
++
++void SayWhyNot() {
++	if (const HANDLE t = CreateThread(nullptr, 0, SayThread, nullptr, 0, nullptr)) CloseHandle(t);
++}
++
++} // namespace RecordingFolder
+diff --git a/AfxHookSource2/RecordingFolder.h b/AfxHookSource2/RecordingFolder.h
+new file mode 100644
+index 0000000..32549c9
+--- /dev/null
++++ b/AfxHookSource2/RecordingFolder.h
+@@ -0,0 +1,19 @@
++#pragma once
++
++// The recording's folder: the SIGHTLINE_RECORDING_DIR variable, a full path to an existing folder on
++// a drive of this PC. Every file this module and its OpenEXR libraries write goes below it. Anything
++// else is refused and noted in <folder>\hook-refused.txt. Without a valid folder the hook does nothing.
++
++namespace RecordingFolder {
++
++// Decided once, before any other object of the module exists.
++bool Ready();
++
++// <folder>\hook.json: which version this is, the folder in use, and where Windows loaded the
++// libraries from. Whoever started CS2 knows from it, within seconds, that the hook is in.
++void WriteReport();
++
++// Without a valid folder: says why in CS2's console, once there is one.
++void SayWhyNot();
++
++} // namespace RecordingFolder
+diff --git a/AfxHookSource2/main.cpp b/AfxHookSource2/main.cpp
+index 8ff2596..808e75f 100644
+--- a/AfxHookSource2/main.cpp
++++ b/AfxHookSource2/main.cpp
+@@ -5,6 +5,7 @@
+ #include "ClientEntitySystem.h"
+ #include "GameEvents.h"
+ #include "hlaeFolder.h"
++#include "RecordingFolder.h"
+ #include "RenderServiceHooks.h"
+ #include "RenderSystemDX11Hooks.h"
+ #include "WrpConsole.h"
+@@ -2972,6 +2973,13 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
+ 				while (true);
+ 			}
+ 
++			// Without the recording's folder nothing below happens: no hook, no command, no file.
++			if (!RecordingFolder::Ready()) {
++				RecordingFolder::SayWhyNot();
++				break;
++			}
++			RecordingFolder::WriteReport();
++
+ #if _DEBUG
+ 			MessageBox(0,"DLL_PROCESS_ATTACH","MDT_DEBUG",MB_OK);
+ #endif
+@@ -3010,6 +3018,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
+ 		}
+ 		case DLL_PROCESS_DETACH:
+ 		{
++			if (!RecordingFolder::Ready()) break; // nothing was started
+ 			// actually this gets called now.
+ 			// A clean exit (quit): not something to report next launch.
+ 			Filmmaker::CrashReport_CleanExit();
+diff --git a/Shared/AfxOutStreams.cpp b/Shared/AfxOutStreams.cpp
+index aa213e9..7a40b22 100644
+--- a/Shared/AfxOutStreams.cpp
++++ b/Shared/AfxOutStreams.cpp
+@@ -1,6 +1,7 @@
+ #include "stdafx.h"
+ 
+ #include "AfxOutStreams.h"
++#include "NoHelpers.h"
+ #include "AfxConsole.h"
+ 
+ #include "RawOutput.h"
+@@ -418,7 +419,7 @@ COutFFMPEGVideoStreamImpl::COutFFMPEGVideoStreamImpl(const CImageFormat& imageFo
+ 			startupInfo.hStdError = m_hChildStd_ERR_Wr;
+ 			startupInfo.hStdOutput = m_hChildStd_OUT_Wr;
+ 
+-			m_Okay = CreateProcessW(
++			m_Okay = advancedfx::StartsNothing(
+ 				ffmpegExe.c_str(),
+ 				&(commandLine[0]),
+ 				NULL,
+diff --git a/Shared/NoHelpers.h b/Shared/NoHelpers.h
+new file mode 100644
+index 0000000..7310681
+--- /dev/null
++++ b/Shared/NoHelpers.h
+@@ -0,0 +1,15 @@
++#pragma once
++
++// The recording hook starts no other program. Where SOURCE:MVM did, this stands in its place and
++// answers as Windows does when a program can't be started.
++
++#include <Windows.h>
++
++namespace advancedfx {
++
++template <class... Any> inline BOOL StartsNothing(Any&&...) {
++	SetLastError(ERROR_NOT_SUPPORTED);
++	return FALSE;
++}
++
++} // namespace advancedfx

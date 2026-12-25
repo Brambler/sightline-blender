@@ -1,7 +1,7 @@
 # The recording hook without network code
 
 SOURCE:MVM's CS2 hook (https://github.com/Wockstajit/SourceMVM, a fork of HLAE), built from commit
-`75cbf8dd0c519b483f5dd1b5613e18252c687a5e` with the three small patches here. It records a player's
+`75cbf8dd0c519b483f5dd1b5613e18252c687a5e` with the four small patches here. It records a player's
 view for the Blender add-on. CS2 must always run with `-insecure`; the hook refuses to work without.
 
 | Patch | What it does |
@@ -9,25 +9,30 @@ view for the Blender add-on. CS2 must always run with `-insecure`; the hook refu
 | `01-no-network.patch` | Takes every part that opens a connection out of the build |
 | `02-files.patch` | Every folder the hook picks itself follows the `APPDATA` variable |
 | `03-build.patch` | Finds Visual Studio's Build Tools; weather shaders and script snippets not built; no build date in the file, so builds can be compared |
+| `04-recorder.patch` | Version 2: writes only below `SIGHTLINE_RECORDING_DIR`, starts no program, opens only local videos, and leaves out the osu! game, the Play page and the search for demos |
 
-The built files are not in this repository, and publishing them hasn't been approved.
+## Tested in CS2
 
-**Tried in CS2** on 25 December 2026, five player views in one launch, with `APPDATA` pointing at the
-recording's folder. Compared with the unchanged hook: the same picture, models and shots; the camera's
-median difference is 0.003 units and 0.005 degrees. No TCP connection beyond this PC was seen (looked
-every 0.7 s; UDP and very short connections weren't watched). The real `%APPDATA%\HLAE` didn't change.
-Three files in CS2's folder got a new time; that looks like CS2's own doing, but wasn't compared with a
-start without the hook.
+Version 2, 25 December 2026: three starts in a row, without the hook, with it, and without it again.
 
-**Built twice** on one PC, in two folders. The five smaller files are the same byte for byte.
-`AfxHookSource2.dll` has the same size, and 11,268 of its 26.6 million bytes differ: the compiler makes
-some names from the source folder's path and orders functions by them. The compiled parts hold the same
-functions and data, compared one by one. Built in the same folder path, that cause is gone; version 2's
-script always uses one path. The tested file's SHA-256 is
-`f1bd58b564dd4acb7a19a27c856a4a638aae8f194a09feaa89d08ba458cd8ae4`.
+- **Files, connections, open ports (UDP too), programs:** no difference between the starts. Which names were
+  looked up isn't known; Windows shows that only to an administrator. The starts without the hook had no HLAE
+  either.
+- **`hook.json`** came and named the recording's folder and the hook's own five libraries. Nothing was refused.
+- `%APPDATA%\HLAE`, CS2's settings and the demo were unchanged.
+- **Against version 1, four views:** the same view. The camera is 0.07 to 1.5 units apart on average, because
+  two starts catch a different part of a tick.
+- **Several views in one start:** a second, short start recorded three of three. In the first test one view of
+  five was lost. The likely reason, not seen itself: the manifest says "completed" before the demo is back
+  where it was, and `render start` is refused while the demo is seeking. So whoever drives the hook has to
+  ask again until the recording begins.
 
-**Known:** at every start the hook looks through CS2's folder for demos and reads them for its demo list.
-Version 2 leaves that out.
+The tested file's SHA-256 is `66249ab788064c7d1fa01cc40aaa32d72465f1e25ebdb419f56875a1e7f18da1`. Two clean
+builds in different folders gave this same file, and the same five libraries.
+
+**Known:** a recording can list bones a model doesn't have. `DefineAsset` in `Render/RenderSceneCapture.cpp`
+reads names until one looks wrong, without the model's own count, so it can read past the end. What it finds
+there differs from start to start. A reader has to pass over bones it doesn't know.
 
 ## Connections: what was there
 
@@ -46,31 +51,53 @@ Version 2 leaves that out.
 No update check was found: the "What's new" window reads a file on this PC. `AfxHookSource2/Deadlock`
 has a listener too, but it belongs to another program and isn't in this build.
 
-Not the hook's own, so still there: CS2 itself connects to Steam and listens on port 29000; the hook's
-Play page asks CS2 for its list of workshop maps. A video decal is opened through Windows' media
-library by the path the user types, which would also take a web address.
+Not the hook's own, so still there: CS2 itself connects to Steam and listens on port 29000. The Play
+page, for whose workshop maps CS2 asks Steam, isn't compiled. A video decal takes only a video file on a
+drive of this PC. The guard below refuses to open files on other computers. Two things pass it by, both
+only with a path somebody gives by hand: a picture for a lens or a material (Windows' picture reader opens
+it), and asking whether a file exists. Sightline's recording uses neither.
 
 With the reports gone, the hook no longer catches crashes; CS2 writes its own crash file.
 
 `Community/LeftOut.cpp` holds the few empty functions the rest of the hook still calls.
 
-## Files
+## The recording's folder
 
-Start CS2 with `APPDATA` pointing at the recording's folder: settings, logs and caches go to
-`<that folder>\HLAE`. Without the variable the hook uses the real `%APPDATA%\HLAE`. A new folder starts
-with the hook's default settings.
+Whoever starts CS2 sets `SIGHTLINE_RECORDING_DIR` to a full path to an existing folder on a drive of this
+PC (not a whole drive). Without a valid one the hook does nothing at all (no commands, no files) and
+says why in CS2's console: `[sightline] The recording hook does nothing: ...`.
 
-- Asked Windows, now read `APPDATA` first: `hlaeFolder.cpp`, `World/SkyboxLibrary.cpp` (two places).
-- `SchemaSystem.cpp` wrote `%TEMP%\hlae_schema_econ.txt` at every start: removed.
-- `RenderHdrCapture.cpp`: a picture without a path went to `%TEMP%`; now beside the other files.
-- `RenderBlender.cpp`: its cache and output went to `%LOCALAPPDATA%` and Documents; now beside the other
-  files. Used only by its own Blender command.
-- `BugReport.cpp`: used the user's folder name only to blank it out. Not compiled now.
+- **`hook.json`** appears in the folder within seconds of CS2's start: the hook's version, the folder it
+  uses, and where Windows loaded the OpenEXR libraries and the Visual C++ runtime from. No file means
+  the hook didn't accept the folder, or isn't in.
+- **Everything the hook writes goes below the folder.** `AfxHookSource2/RecordingFolder.cpp` stands in
+  front of every function by which this module and its OpenEXR libraries make, change, move or delete a
+  file. It follows links, so a junction doesn't lead out. A refused file is listed in `hook-refused.txt`.
+  `check.py` lists any such function in the finished files that isn't guarded; there has to be none.
+  `imports.py` lists everything else a file or setting could be written with: in these files only calls on
+  files that are already open, and nothing that writes the registry.
+- Settings, logs and caches go to `<folder>\HLAE`. The hook finds them through `APPDATA`, which it sets to
+  the folder for CS2's process. A new folder starts with the hook's default settings.
+- `guard-test` tries the guard on its own, with good and bad folders (`build.bat`, `run.sh`), and loads the
+  finished hook in a small program (`load.bat`, `load.sh <folder with the six files>`).
 
-Left as it is, because only a command or a click does it: files saved where the user says, and the
-tools that make a changed copy of a demo (they need helper programs that aren't shipped). The osu game
-looks for an installed osu!. HLAE.exe, which starts CS2, is a separate program with its own settings
-in the real `%APPDATA%\HLAE`.
+Not the hook's: CS2 writes its own files, crash files included. HLAE.exe, which starts CS2, is a separate
+program with its own settings in the real `%APPDATA%\HLAE`.
+
+**Reads:** the demo CS2 plays, CS2's own files, the hook's own folder and the recording's folder. Steam's
+folder and the processor's name come from the registry. Version 1 also looked through CS2's folder for
+demos at every start and read them for its demo list; that is out. Reading isn't guarded, except for
+files on other computers (see above).
+
+**Programs:** none is started, and no Explorer or browser window is opened. What needed one (making a
+changed copy of a demo, FFmpeg videos, Blender, building a sky) answers that it can't be started.
+
+## To close before anything is published
+
+- **Pictures from another computer.** `LoadMaterialImage` (`Environment/EnvironmentMaterialImage.cpp`; lens dirt,
+  iris and material pictures) opens the path it is given through Windows' picture reader, past the guard. It has
+  to refuse a path to another computer, as video decals do, and so have the questions whether a file exists.
+- **Bones a model doesn't have** (see "Tested in CS2"): read the model's own bone count.
 
 ## Build
 
@@ -83,10 +110,14 @@ git clone --recurse-submodules https://github.com/Wockstajit/SourceMVM.git src
 git -C src checkout 75cbf8dd0c519b483f5dd1b5613e18252c687a5e
 git -C src submodule update --init --recursive
 for p in patches/*.patch; do git -C src apply "../$p"; done
-bash build.sh src configure
-bash build.sh src build
+bash build.sh . configure
+bash build.sh . build
 python check.py src/build/hook/AfxHookSource2/Release/AfxHookSource2.dll
 ```
+
+`build.sh` takes the folder that holds `src`. While it builds, that folder is also drive `R:`, because the
+compiler makes some names from the source's path and orders functions by them: the same path gives the
+same file. It has to be free; `LETTER=X` uses another letter, but then the file differs.
 
 `build.sh` downloads nothing. On a computer that has never built it, get the parts first: run
 `cargo fetch --locked` in `src`, and put Corrosion, Imath, OpenEXR, libdeflate and HLAE's injector in
@@ -100,5 +131,6 @@ with another build.
 ## Licences
 
 SOURCE:MVM and HLAE are MIT. The texts for everything compiled in are in `licences`; the Rust parts are
-listed in `licences/rust-crates.txt`, their texts are in `licences/rust-licences.txt`. As in HLAE's own hook, files from Valve's Source SDK are compiled in
+listed in `licences/rust-crates.txt`, their texts are in `licences/rust-licences.txt` (`rust-licences.py`
+writes both). As in HLAE's own hook, files from Valve's Source SDK are compiled in
 (`src/Deps/release/prop`); those aren't covered by the MIT licence.

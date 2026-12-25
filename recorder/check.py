@@ -32,6 +32,16 @@ b, imp, exp = pe(sys.argv[1])
 print('sha256', hashlib.sha256(b).hexdigest(), len(b), 'bytes')
 print('network libraries imported:', [k for k in imp if NET.search(k)] or 'none')
 print('imports:', ' '.join(sorted(imp)))
+names = {x for v in imp.values() for x in v}
+START = re.compile(r'^(CreateProcess|ShellExecute|WinExec|_w?system$|_w?popen|_w?spawn|_w?exec[lv]|SHOpenFolder|SHCreateProcess)')
+print('starts programs or Explorer:', sorted(x for x in names if START.match(x)) or 'none')
+# Every way to make, change, move or delete a file. AfxHookSource2/RecordingFolder.cpp guards the first group.
+GUARDED = {'CreateFileW', 'CreateFileA', 'CreateFile2', 'ReplaceFileW', 'CreateDirectoryW', 'CopyFileW', 'MoveFileExW', 'DeleteFileW', 'DeleteFileA', 'SetFileInformationByHandle',
+    'CreateNamedPipeA', 'fopen', 'fopen_s', '_wfopen', '_wfopen_s', '?_Fiopen@std@@YAPEAU_iobuf@@PEBDHH@Z', '?_Fiopen@std@@YAPEAU_iobuf@@PEB_WHH@Z'}
+WRITE = re.compile(r'^(CreateFile(?!Mapping)|CreateDirectory|RemoveDirectory|CopyFile|MoveFile|ReplaceFile|DeleteFile|CreateHardLink|CreateSymbolicLink|SetFileInformation'
+    r'|SetFileAttributes|WritePrivateProfile|WriteProfile|CreateNamedPipe|CallNamedPipe|SHFileOperation|SHCreateDirectory|SHCreateStream|OpenFile$|LZOpen|MiniDumpWrite|NtCreate|NtOpen|ZwCreate'
+    r'|Reg(Set|Create|Delete)|SHSet|GdipSave|_?w?f(re)?open|_w?s?open|_w?creat|_wfsopen|_fsopen|_w?mkdir|_w?rmdir|_w?rename|rename|remove$|_w?remove|_w?unlink|_w?tmpfile|tmpfile|D3D\w*WriteBlob|\?_Fiopen)')
+print('writes files, guarded:', sorted(names & GUARDED)); print('writes files or settings, NOT guarded:', sorted(x for x in names - GUARDED if WRITE.match(x)) or 'none')
 print('shell32/ole32:', imp.get('shell32.dll'), imp.get('ole32.dll'))
 text = [m.group().decode('latin1') for m in re.finditer(rb'[\x20-\x7e]{5,}', b)]
 text += ['(wide) ' + m.group().decode('utf-16le') for m in re.finditer(rb'(?:[\x20-\x7e]\0){5,}', b)]
