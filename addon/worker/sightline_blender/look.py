@@ -1053,7 +1053,11 @@ def grey(n, value):
     return c.outputs[0]
 
 
-def quality(scene, shot, s, stored=False, stormy=False):
+def quality(scene, shot, s, stored=False, stormy=False, again=False):
+    """`again`: the look is already on. The scene then says itself whether the map's stored light is used and how haze is drawn, and both stay."""
+    was = scene.cycles.diffuse_bounces, scene.cycles.volume_biased
+    if again:
+        stored = was[0] == 0
     r = scene.render
     r.engine = "CYCLES" if s["engine"] == "cycles" else "BLENDER_EEVEE"
     # Video needs even sides.
@@ -1075,7 +1079,7 @@ def quality(scene, shot, s, stored=False, stormy=False):
     c.volume_bounces = 0
     # Even haze in 9.6 s a frame instead of 17.4, and it looks the same. Thick smoke turns flat and brighter with it, so that keeps the slow way.
     smoky = shot.doc["kind"] == "pov" or any(e["kind"] == "smoke" for e in shot.doc["effects"])
-    c.volume_biased = not (smoky or stormy)     # and lightning in haze comes out wrong
+    c.volume_biased = was[1] if again else not (smoky or stormy)     # and lightning in haze comes out wrong
     # Among a map's two hundred lamps the light tree all but misses the muzzle flash's lamp on the gun and hands.
     c.use_light_tree = shot.doc["kind"] != "pov"
     c.use_adaptive_sampling, c.adaptive_threshold = True, 0.02

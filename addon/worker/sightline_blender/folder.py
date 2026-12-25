@@ -368,7 +368,7 @@ class Folder:
             write_text(folder / "change.py", script if script is not None else CHANGE)
         write_json(folder / "version.json", {
             "format": "sightline-render-version", "version": 1, "number": last + 1, "name": label, "made": now(),
-            "by": by, "from": source.name if source else None, "presets": looks, "quality": quality, "note": note,
+            "by": by, "from": source.name if source else None, "presets": looks, "quality": quality, "note": note, "keeps_light": True,
             "changed": differences(self.schema, before, values) if source else []})
         return folder
 
@@ -463,7 +463,8 @@ class Folder:
         if script.is_file():
             job.step("change", "Running change.py (what it prints is in log.txt)")
             self.run_change(script, shot)
-            look.quality(bpy.context.scene, shot, values["quality"])
+            # Versions made before this was kept are drawn as they always were: up to 7% brighter indoors with the map's own light.
+            look.quality(bpy.context.scene, shot, values["quality"], again=read_json(folder / "version.json").get("keeps_light", False))
         job.step("save", "Saving this version's scene")
         part = folder / f".scene-{os.getpid()}.blend"
         world.save(part)
@@ -560,7 +561,7 @@ class Folder:
         out.mkdir()
         quick = dict(values["quality"], samples=min(16, values["quality"]["samples"]),
                      scale=max(10, values["quality"]["scale"] // 2))
-        look.quality(scene, shot, quick)
+        look.quality(scene, shot, quick, again=True)
         picks = frames or pick(shot.frames, kills, 4)
         records = render.render(out, picks, kills, state["frames_id"] + "-preview", job, device)
         pictures = [out / "frames" / f"{f:06}.png" for f in picks]
@@ -569,7 +570,7 @@ class Folder:
         made = {"frames": picks, "size": [scene.render.resolution_x, scene.render.resolution_y], "sheet": "preview/sheet.png", "seconds_per_frame": round(each, 2)}
         # Most of a frame's time is getting the scene ready, whatever its size. A tiny frame costs that and nothing
         # else; only the rest grows with the picture's area and the samples.
-        look.quality(scene, shot, dict(quick, samples=1, scale=10))
+        look.quality(scene, shot, dict(quick, samples=1, scale=10), again=True)
         scene.frame_set(picks[0] if len(picks) > 1 else picks[0] % shot.frames + 1)     # another moment, set up anew
         started = time.monotonic()
         bpy.ops.render.render()

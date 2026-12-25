@@ -13,6 +13,7 @@ from .coords import yaw_matrix
 BLEND_SECONDS = 0.18
 SPINE = ("spine_1", "spine_2", "spine_3")
 MAX_TWIST = 70.0
+HAND, HELD = "hand_R", "wpn"
 
 
 def turn_about(axis, degrees):
@@ -75,9 +76,26 @@ def move(model, track, clips, fps):
         place[:, bones] = np.einsum("fij,fbj->fbi", share, place[:, bones] - pivot) + pivot
         turn[:, bones] = share[:, None] @ turn[:, bones]
 
+    if HAND in slot and HELD in slot:
+        hold(model, nodes, slot, clips, clip, seconds, place, turn)
+
     body = np.stack([yaw_matrix(a) for a in yaw])
     place = np.einsum("fij,fbj->fbi", body, place) + np.array(track["pos"], float)[:, None]
     return names, place, body[:, None] @ turn
+
+
+def hold(model, nodes, slot, clips, clip, seconds, place, turn):
+    """Keep what is held in the right hand. Its bone hangs from the root, not from the arm: where the back is bent or one clip fades
+    into another, the hand goes one way and the gun stays behind. It takes the place in the hand that the frame's own clip gives it."""
+    hand, held = slot[HAND], slot[HELD]
+    along = [k for k, i in enumerate(nodes) if below(model, i, nodes[held])]
+    for c in np.unique(clip):
+        rows = np.flatnonzero(clip == c)
+        p, r = pose(model, nodes, *model.sample(clips[c], seconds[rows], nodes))
+        back = np.swapaxes(r[:, hand], -1, -2)
+        place[np.ix_(rows, along)] = place[rows, hand][:, None] + np.einsum(
+            "fij,fjk,fbk->fbi", turn[rows, hand], back, p[:, along] - p[:, hand][:, None])
+        turn[np.ix_(rows, along)] = np.einsum("fij,fjk,fbkl->fbil", turn[rows, hand], back, r[:, along])
 
 
 def below(model, i, top):

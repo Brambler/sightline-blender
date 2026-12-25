@@ -284,9 +284,9 @@ Both clips are the AK shot, 161 frames at 64 a second and 1280 wide, looked at i
 - **Golden hour** has no flicker in the haze and the sun stays where it is.
 - **Thunderstorm's dark specks**, eleven frames in a row: a few pixels each, a handful a frame, in other places every frame. Hard to see even in stills. The cause is still unknown.
 
-### Quality set twice (looked at, left as it is)
+### Quality set twice (put right for new versions)
 
-With a change.py in the version, `folder.scene` sets the quality a second time and forgets two things `look.apply` knew: that the map's stored light is used (no diffuse bounces then) and that there is lightning (haze the slow way then). A preview does the same for every version. Versions made by Sightline's button have no change.py, so their finished frames are set once.
+With a change.py in the version, `folder.scene` set the quality a second time and forgot two things `look.apply` knew: that the map's stored light is used (no diffuse bounces then) and that there is lightning (haze the slow way then). A preview did the same for every version. Versions made by Sightline's button have no change.py, so their finished frames are set once.
 
 One frame each, drawn as it is, again as a control, and without the second pass (1920x1080, of 255):
 
@@ -296,7 +296,9 @@ One frame each, drawn as it is, again as a control, and without the second pass 
 | AK shot, Totality | mean 0.03, max 2 | mean 0.02, max 2 | the same: it has its own sun and no lightning |
 | AK shot, As played | mean 0.02, max 2 | mean 1.5; about 1% darker, most on shaded parts of the gun (59 to 51) | nothing to see side by side |
 
-Indoors it is more. Nuke's hall, As in CS2, is 5% brighter with the second pass in draft quality and 7% in Good (94.1 to 100.6 of 255 on average, max 55), evenly over the picture: the bounces that come back light a room that already has its stored light. Two draws of either differ by 0.02. So a preview, or a version with a change.py, is that much brighter indoors than what Sightline's button finishes, in looks that use the map's stored light. Putting it right would darken versions already saved when they are drawn again, so it would have to be for new versions only.
+Indoors it is more. Nuke's hall, As in CS2, is 5% brighter with the second pass in draft quality and 7% in Good (94.1 to 100.6 of 255 on average, max 55), evenly over the picture: the bounces that come back light a room that already has its stored light. Two draws of either differ by 0.02. So a preview, or a version with a change.py, was that much brighter indoors than what Sightline's button finishes, in looks that use the map's stored light.
+
+The second pass now leaves both as the scene has them (`look.quality(…, again=True)`). A preview always does, so it shows what the finished frames will be. A version with a change.py does if its `version.json` says `keeps_light`, which every version made from now on does. One without it is drawn as before, so nothing already saved changes. In the hall a preview was 6.2% brighter than the finished frame; now it is within 0.1%. `moods_test.py` and `in_blender.py` check it.
 
 ## Moods in a room, and in a second place outdoors (25 December)
 
@@ -317,6 +319,8 @@ All four settings are off by default, so a version made before draws as it did; 
 - **A player standing still lay flat on their back.** Sightline's player models hold 81 clips, and three names twice: `idle_rifle`, `idle_pistol` and `idle_knife`, once under `world/` for the body and once under `viewmodel/` for the hands in first person. `clips.py` kept the last, which is the hands'. It now prefers `world/`. Only shots on a camera path or over a shoulder were affected, not recorded player views; a finished import keeps its players, so such a shot needs importing again. `clips_test.py` checks it.
 - **A moved import cache lost its pictures.** The prepared map is a scene that names its textures by full path, so in a copied or moved cache folder they pointed at the old one, and the import stopped at the very end with "missing file textures". `blender_take.images_beside` points them at the files next to it. `moved_cache_test.py` checks it.
 - **Black patches on walls that use the map's stored light** (As played, As in CS2, Film, Lifelike): a row of dark wedges on Cache's concrete fence. Where two triangles share their corners (the front and the back of a wall), the importer tells their light charts apart by the mesh's own UV layer, but it only looked at the second one. Where a material blends two textures the chart is in the third, so nothing matched and the triangle got no stored light. `LightmapLayout.match` now tries every layer but the first. That mended two thirds of them; the other wedges were a second fault: triangles are looked up by corners rounded to 1 cm, and a corner at -76.83499 m is rounded one way in the map and the other way in its light data. `match_by_place` looks for what the keys missed (373 triangles on this map, one second). In new imports only. `stored_light_test.py` checks it.
+
+- **Guns floated beside the hand.** On a camera path or over a shoulder, a player's gun could be up to 35 cm from the right hand that should hold it, most when they looked aside, up or down, or changed weapon. In Sightline's player models the weapon's bone hangs from the root, not from the arm. Bending the back to where the player looks, and fading one clip into the next, moves the hand and left the gun where it was. `bodies.hold` gives it the place in the hand that the frame's own clip has. Measured over all 16 players of both places, every frame: 34.7 cm off at worst before, 0.0 after. In new imports only. `held_test.py` checks it. Recorded player views were never affected: CS2 places the gun there.
 
 ### Left as it is
 

@@ -312,6 +312,15 @@ data = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
 data.data.energy, data.rotation_euler = 4.5, Vector((1, 0, 1)).to_track_quat("Z", "Y").to_euler()
 s.collection.objects.link(data)
 assert (rooms.sunlight(s) - Vector((1, 0, 1)).normalized()).length < 1e-5, "a sun only just made"
+# The quality set again leaves alone that the map's stored light is used and that there is lightning; set anew it forgets both.
+from types import SimpleNamespace       # noqa: E402
+s, calm = empty(), SimpleNamespace(size=(1920, 1080), fps=30, frames=10, doc={"kind": "path", "effects": []})
+how = dict(engine="cycles", card="auto", samples=8, bounces=4, denoise=True, scale=50)
+seen_so = []
+for more in (dict(stored=True, stormy=True), dict(again=True), {}, dict(again=True)):
+    look.quality(s, calm, how, **more)
+    seen_so.append((s.cycles.diffuse_bounces, s.cycles.volume_biased))
+assert seen_so == [(0, False), (0, False), (4, True), (4, True)], seen_so
 for hazy in (False, True):     # low sun reaching in under a roof's edge, also through the haze that stands around everything as a box
     s = empty()
     for size, x, z in ((200, 0, 0), (60, 35, 4)):

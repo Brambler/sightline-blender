@@ -358,6 +358,31 @@ def change(scene, shot, tools):
 """
 
 
+def same_light(folder, job):
+    """The quality is set again after a change.py and for a preview. It must leave alone what the look knew: that the map's stored light is used
+    (no diffuse bounces on top) and that there is lightning (haze the slow way). Versions from before that was kept stay as they were."""
+    from sightline_blender import pov
+    real = pov.map_light
+    pov.map_light = lambda scene, on: on        # the made-up map has no stored light
+    try:
+        for script, marked, want in ((False, True, (0, False)), (True, True, (0, False)), (True, False, (3, False))):      # its smoke has the haze drawn the slow way in any case
+            v = folder.new(changes=[{"storm": {"lightning": 1.0}, "quality": {"bounces": 3, "samples": 2, "scale": 20}}], by="test")
+            about = read_json(v / "version.json")
+            assert about["keeps_light"]
+            if not marked:
+                del about["keeps_light"]
+                (v / "version.json").write_text(json.dumps(about), encoding="utf-8")
+            if not script:
+                (v / "change.py").unlink()
+            folder.scene(v, HERE_LOCAL, job)
+            light = lambda: (bpy.context.scene.cycles.diffuse_bounces, bpy.context.scene.cycles.volume_biased)
+            assert light() == want, ("finished", script, marked, light())
+            folder.make(v, HERE_LOCAL, job, preview=True, frames=[1])
+            assert light() == want, ("preview", script, marked, light())
+    finally:
+        pov.map_light = real
+
+
 def saved_look(folder, addon, job):
     """A look goes from one version to a mood and back into another shot's version: sky and sun, not its lamps."""
     from sightline_blender import keep_look
@@ -620,6 +645,7 @@ def main():
     for path in ("inputs/../a", "inputs/con.png", "inputs/a b", "inputs//a", "/inputs/a", "inputs/a.", "inputs/a\\b", "a.blend"):
         assert not parcel.good_path(path), path
 
+    same_light(folder, job)
     saved_look(folder, addon, job)
     folder.guide()
     guide = (OUT / "START_HERE.md").read_text(encoding="utf-8")
