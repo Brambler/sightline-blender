@@ -23,6 +23,14 @@ def heading(c,o,d):
     """The direction in the picture (degrees, up is positive) in which a line from o along d leaves o, and how near it passes the eye."""
     V=np.array(c['view']).reshape(4,4)[:3]; q=V@[*o,1]; e=V[:,:3]@d; P=np.array(c['projection']).reshape(4,4); sx,sy=640*P[0,0],360*P[1,1]
     p=(q[0]/-q[2],q[1]/-q[2]); z=(-16-q[2])/e[2] if e[2]>1e-6 else 1e4; n=q+e*z; m=(n[0]/-n[2],n[1]/-n[2]); return math.degrees(math.atan2((m[1]-p[1])*sy,(m[0]-p[0])*sx))%360,np.linalg.norm(q-e*(q@e))
+def usual(seen):
+    """One clip has one delay. A streak in front of something bright can be found a picture early or late, so all get the most common one."""
+    L=[b['late'] for b in seen]
+    if len(L)<3: return
+    k=max(sorted(set(L)),key=L.count)
+    if L.count(k)*2>len(L):
+        for b in seen:
+            if b['late']!=k: print('streak: bullet at',b['packet_tick'],'was found',b['late'],'ticks late, the clip\'s others',k); b['late']=k
 def find(take,bullets,ticks=(1,2,3),least=7.):
     """Give every bullet of another player whose streak the recording shows a 'miss': (radians off its aim, around it), so that its line runs the same
     way in the picture, and how many ticks 'late' it showed. 'miss' is None where the shooter was in view but no streak was. Returns how many."""
@@ -45,6 +53,6 @@ def find(take,bullets,ticks=(1,2,3),least=7.):
         t=min(T); 
         if t[1]>4 or t[2]>2*reach: continue
         b['miss']=[round(t[2],5),round(t[3],3)]; b['late']=F[k]['tick']-b['packet_tick']; n+=1; print('streak: bullet at',b['packet_tick'],'picture',k,'tick +%d'%(F[k]['tick']-b['packet_tick']),'angle',want,'score %.1f clear %.1f'%(best[0],best[3]),'miss %.2f of its spread, passes %.0f units away'%(t[2]/reach,t[4]))
-    return n
+    usual([b for b in bullets if b.get('late') is not None]); return n
 if __name__=='__main__':
     take,extras,out=sys.argv[1:4]; d=json.load(open(extras)); print(find(take,d['bullets']),'of',len(d['bullets']),'bullets seen'); json.dump(d,open(out,'w'))

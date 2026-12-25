@@ -23,9 +23,13 @@ def take_out(parts,place,near=.02):
             if same(m,o.name) and (o.matrix_world.translation-place(at)).length<near: found.add(i); gone.append(o); break
     for o in gone: bpy.data.objects.remove(o)
     return found
-def apply(cli,vpk,folder,place):
+def listing(cli,vpk,folder):
+    """The map's own list of its parts, as text; None if it can't be read. Made once and again when the game updates the map."""
     name=os.path.splitext(os.path.basename(vpk))[0]; e=f'maps/{name}/entities/default_ents.vents'; f=os.path.join(folder,e)
     if not os.path.exists(f) or os.path.getmtime(f)<os.path.getmtime(vpk): os.makedirs(folder,exist_ok=True); subprocess.run([cli,'-i',vpk,'-o',folder,'-d','-f',e+'_c'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=600)
-    if not os.path.exists(f): print('ONE WARNING the map\'s list of parts could not be read: parts of other game modes may show'); return
-    parts,stay=disabled(open(f,encoding='utf8',errors='replace').read()); found=take_out(parts,place); print('ONE parts of other game modes taken out:',len(found),'of',len(parts),"(the rest aren't in the scene)",sorted(f'{parts[i][2]}: {parts[i][0]}' for i in found))
+    return open(f,encoding='utf8',errors='replace').read() if os.path.exists(f) else None
+def apply(cli,vpk,folder,place):
+    text=listing(cli,vpk,folder)
+    if text is None: print('ONE WARNING the map\'s list of parts could not be read: parts of other game modes may show'); return
+    parts,stay=disabled(text); found=take_out(parts,place); print('ONE parts of other game modes taken out:',len(found),'of',len(parts),"(the rest aren't in the scene)",sorted(f'{parts[i][2]}: {parts[i][0]}' for i in found))
     if stay: print('ONE parts marked off but left in, as a normal match may show them:',len(stay),sorted({f'{n or "no name"}: {m}' for m,_,n in stay}))

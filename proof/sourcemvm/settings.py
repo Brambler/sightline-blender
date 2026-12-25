@@ -2,12 +2,13 @@
 {"flash": {"on": false}, "render": {"samples": 128}}"""
 import json,copy
 DEFAULTS=dict(
- map=dict(tint_masks=True,second_layer=True,steam=True,doubled_cards=True,absent_parts=True),  # map material layers the importer leaves out; doubled_cards: part fences and grass whose two sides lie in one place; absent_parts: take out what only other game modes show (false for a Wingman or Retakes recording)
+ map=dict(tint_masks=True,second_layer=True,steam=True,metal=True,overlay_tint=True,doubled_cards=True,absent_parts=True),  # map material layers the importer leaves out; doubled_cards: part fences and grass whose two sides lie in one place; absent_parts: take out what only other game modes show (false for a Wingman or Retakes recording)
  gun=dict(on=True,shrink=None,custom=None),                 # shrink: depth squeeze, None = from the two lenses
  # light. samples: the light CS2 stores through the map, for the gun, players and props; off = the ground below them. gun: its strength on the
  # gun. smooth: frames. bounces: 0, because the stored light already holds what the walls give back
+ # lamp_shine: how strongly metal, floors and the gun mirror the map's lamps, 0 for not at all; 1 is what the map's numbers give, .4 looks like CS2 (lamp_shine.py)
  # once: don't let walls lit by stored light light their neighbours again. sun_shine: the sun's shine on those walls (stored_light.py)
- light=dict(gun_apart=False,samples=True,gun=1.,smooth=9,bounces=0,once=True,sun_shine=True),
+ light=dict(gun_apart=False,samples=True,gun=1.,smooth=9,bounces=0,once=True,sun_shine=True,lamp_shine=.4),
  # shadows in the map's baked sunlight. reach: how far to look towards the sun, lift: gap above the surface, both in metres
  sun_shadows=dict(on=True,players=True,props=True,cables=True,world=True,cutouts=['chainlink','fence','grating','railing','wires'],through=4,edge=[.1,.45],reach=150.,lift=.01),
  # smoke. shape: how far it spreads from its middle through open space, in cells of 12 units (`reach`), how much harder up and down than sideways (`flat`), its soft rim (`pad`, `soft`); on false: the importer's round dome
