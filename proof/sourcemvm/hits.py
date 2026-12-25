@@ -36,7 +36,7 @@ def others(bullets,T,main,mesh,new,off,seed=9):
         return o+d*60
     for i,b in enumerate(bullets):
         f=b['packet_tick']+off-t0+1; a,y=[math.radians(x) for x in b['angles'][:2]]; m,w=R.random()*b.get('spread',.01),R.random()*math.tau
-        late=b.get('late',T['late'])
+        late=b['late']-off if 'late' in b else T['late']   # streaks.py counts from the demo's tick; f already has the clip's own offset
         if f<1 or f+late>main.frame_end or 'miss' in b and not b['miss']: continue   # miss None: CS2's picture shows no streak for it (streaks.py)
         main.frame_set(f); o=source_position(b['origin']); eye=main.camera.matrix_world.translation
         if (o-eye).length<40*U: continue   # the watched player's own

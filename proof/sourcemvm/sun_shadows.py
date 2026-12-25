@@ -83,9 +83,10 @@ def wire(tree,towards,reach,lift,pictures=(),through=3):
             for k,p in enumerate(pictures): z=N('ShaderNodeTexImage'); z.image=p; z.label='Cut-out for the sun'; E.append(z); L(r.outputs[WHERE],z.inputs['Vector']); t=two('ADD',t,two('MULTIPLY',two('COMPARE',a,2.+k,.25),z.outputs['Alpha']))
             a=t
         return two('MULTIPLY',r.outputs['Is Hit'],a),r
-    dark,r=ray(at.outputs[0])
-    for _ in range(through if pictures else 0):   # through a hole in the fence and on: what stands behind it, a pole or the next card, counts too
-        on=N('ShaderNodeVectorMath'); on.operation='MULTIPLY_ADD'; E.append(on); L(to.outputs[0],on.inputs[0]); on.inputs[1].default_value=(lift,)*3; L(r.outputs['Hit Position'],on.inputs[2]); hit=r.outputs['Is Hit']; more,r=ray(on.outputs[0]); dark=two('MAXIMUM',dark,two('MULTIPLY',hit,more))
+    dark,r=ray(at.outputs[0]); hit=None
+    for _ in range(through if pictures else 0):   # through a hole in the fence and on: what stands behind it, a pole or the next card, counts too. Only through
+        # fences: past the sky's own cards the ray would meet the far scenery, and everything would be in the shade
+        on=N('ShaderNodeVectorMath'); on.operation='MULTIPLY_ADD'; E.append(on); L(to.outputs[0],on.inputs[0]); on.inputs[1].default_value=(lift,)*3; L(r.outputs['Hit Position'],on.inputs[2]); hit=two('MULTIPLY',r.outputs['Is Hit'],two('GREATER_THAN',r.outputs[MARK],1.5)) if hit is None else two('MULTIPLY',hit,two('GREATER_THAN',r.outputs[MARK],1.5)); more,r=ray(on.outputs[0]); dark=two('MAXIMUM',dark,two('MULTIPLY',hit,more))
     i=N('ShaderNodeMath'); i.operation='SUBTRACT'; i.use_clamp=True; i.inputs[0].default_value=1; L(dark,i.inputs[1])
     m=N('ShaderNodeMath'); m.operation='MULTIPLY'; m.label='Sun past players and props'; L(was,m.inputs[0]); L(i.outputs[0],m.inputs[1]); L(m.outputs[0],d.inputs['Scale']); tree[MARK]=True
     for k,n in enumerate((g,up,at,to,i,m)): n.location=(x-1500+k*170,y-900)
