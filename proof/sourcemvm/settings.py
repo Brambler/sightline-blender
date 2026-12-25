@@ -2,7 +2,7 @@
 {"flash": {"on": false}, "render": {"samples": 128}}"""
 import json,copy
 DEFAULTS=dict(
- map=dict(tint_masks=True,second_layer=True,steam=True,doubled_cards=True),  # map material layers the importer leaves out; doubled_cards: part fences and grass whose two sides lie in one place
+ map=dict(tint_masks=True,second_layer=True,steam=True,doubled_cards=True,absent_parts=True),  # map material layers the importer leaves out; doubled_cards: part fences and grass whose two sides lie in one place; absent_parts: take out what only other game modes show (false for a Wingman or Retakes recording)
  gun=dict(on=True,shrink=None,custom=None),                 # shrink: depth squeeze, None = from the two lenses
  # light. samples: the light CS2 stores through the map, for the gun, players and props; off = the ground below them. gun: its strength on the
  # gun. smooth: frames. bounces: 0, because the stored light already holds what the walls give back

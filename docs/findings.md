@@ -127,6 +127,7 @@ The recording doesn't say where a bullet landed, but the demo does: every bullet
 - **Demo and picture are about one tick apart**, for bullets and grenades alike (three takes: 17 of 17 shots, 20 of 20 shots, and an HE blast). We first assumed 13 to 20 ticks. The shots of a burst come at an even beat, so that also seemed to fit, but each shot then used the bullet of two or three shots earlier, up to 10 degrees off, and the opponent's streaks came 18 frames late. `impacts.line_up` now tries every offset on the whole clip and takes the one whose bullets start nearest the eye. Line up a whole burst and its ends, never single shots. Where the shots can't be paired for certain (the player stands still in the middle of a burst, or most shots have no bullet) nothing is guessed: the import prints a warning and the shots go to the middle of the picture.
 - **`explosion.py`** draws an HE blast: dark smoke with fire in its cracks.
 - **`sun_shadows.py`**: the thin lines on Nuke's ground are **shadows of cables overhead**, not rails as first written here. The importer took sun shadows from the baked light only, which is too coarse for them. Now the map's own meshes block the sun, and the bake is only a rough guide. A fence is a flat card with a picture of the mesh, so for the materials named in `sun_shadows.cutouts` the ray looks up the spot it struck and, through a hole, goes on, up to four times (`through`). It may go on **only through a fence**: past the sky's own cards it met the far scenery, and every sunlit wall went dark, which the small test had not shown. Checked on the full map against CS2 (AK frames 1, 230 and 250): the fence's posts and mesh now show on the wall and the ground; the mesh is a little sharper than CS2's.
+- **`absent.py`**: a map file also holds the walls, doors and props of CS2's other modes (Wingman, Retakes), marked `StartDisabled`; a script switches them on. The importer drew them all. On Nuke that put the foot of a second roll-up door, a rough white strip, in the open garage, and a wall behind it that only its inner side shows. Of Nuke's 19 such parts with a model, seven were in the scene, and they are taken out now. For a Wingman or Retakes recording set `map.absent_parts` to false.
 
 Traps:
 
@@ -171,11 +172,10 @@ On the full map CS2 is within 1.0 to 1.2 times ours at the foot, middle and top 
 
 ### Not right yet
 
-- Garage floors reflect too much: 1.6 times CS2's brightness on frame 230 of the AK clip; cause unknown.
+- Garage floors are too bright: about 1.35 times CS2's picture value on the left of the floor in frame 230 of the AK clip (1.5 before the Wingman door was taken out); the right side matches. Cause of the rest unknown.
 - In the sun, blue walls are 8 to 9 % too dark, and the front of the red container is still 7 to 24 % too bright.
 - Smoke: our cloud rises to a point where CS2's has a flat top, and once it has spread out its middle is about 1.4 times too bright.
 - Leaves cast no mesh shadow: the sun's ray in `sun_shadows.py` stops at the card and lets the light through. Only fences and gratings have their picture read (`sun_shadows.cutouts`).
-- The garage door's foot on Nuke is a rough white strip where CS2 has a smooth cream one with a thin white edge. The part there is bare metal, so it is the reflected sky, not stored light; the sun's shine isn't it either.
 - The second shot of an AK burst throws its casing a little lower than CS2's. Casing paths after the first shot are measured for the AK only.
 - MP9: when it fires, the fingertips nearest the muzzle get about half of CS2's light; knuckles, sleeve and gun are close. Checked in the small test scene, not on the map yet.
 - Other players' guns: no muzzle flash is drawn on them.
