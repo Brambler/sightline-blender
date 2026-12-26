@@ -508,6 +508,7 @@ def main():
     back_to_back()
     world.import_shot = fake_import
     world.mapfix.apply = lambda scene, shot, local: None     # needs the real map
+    world.doors.apply = lambda shot, local: "The doors are drawn shut."      # the same
     made_up_shot.write(OUT / "shot")
     addon = HERE.parent / "addon"
     folder, job = Folder(OUT, addon), Job(OUT)
@@ -517,6 +518,7 @@ def main():
     one = folder.new(["golden-hour"], changes=[fast])
     receipt = folder.make(one, HERE_LOCAL, job)
     assert receipt["status"] == "done" and receipt["details"]["video"]["frames"] == 16 and receipt["clip"] == "clip.mp4", receipt
+    assert receipt["note"] == "The doors are drawn shut.", receipt
     assert not check(folder)["problems"], check(folder)
     # The folder's own tools must be enough to build a look: nothing they load may stay behind in the add-on.
     alone = OUT / "tools" / "worker" / "sightline_blender"

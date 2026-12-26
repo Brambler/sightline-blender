@@ -382,10 +382,12 @@ class Folder:
         about = read_json(folder / "version.json")
         labels = about.get("labels", {})
         have = {name: more.pop(name) for name in ("picture", "clip") if more.get(name)}
+        base = self.root / "base" / "info.json"
+        note = " ".join(filter(None, [about["note"], *(read_json(base).get("notes", []) if base.is_file() else [])]))
         doc = {"format": "sightline-render-receipt", "version": 2, "status": status,
                "producer": {"id": "blender", "version": self.about["version"]},
                "frames": {"done": done, "of": self.shot_doc["time"]["frames"]}, **have,
-               "name": about["name"][:60], "by": "" if about["by"] == "Sightline" else about["by"][:40], "note": about["note"][:300],
+               "name": about["name"][:60], "by": "" if about["by"] == "Sightline" else about["by"][:40], "note": note[:300],
                "look": {kind: {"id": i, "label": labels.get(i, i)} for kind, i in about["presets"].items()},
                "actions": ["edit", "save-look"] if (folder / "scene.blend").is_file() else ["save-look"],
                "made": now(), "details": more}

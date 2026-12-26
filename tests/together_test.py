@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory() as d:
         print(case + ": nothing goes on")
 
 sys.path.insert(0, str(ADDON / "worker"))
+from sightline_blender import files  # noqa: E402
 from sightline_blender.files import Stop, room  # noqa: E402
 room([(ADDON, 0), (ADDON, 0)])
 try:
@@ -56,4 +57,15 @@ except Stop as e:
     assert "about 100002 GB of free space on C:" in str(e) or os.name != "nt" or not str(ADDON).startswith("C:"), e
 else:
     raise AssertionError("a full disk was let through")
+real = files.free_disk
+for free, full in ((0, True), (.9e9, True), (1.1e9, False), (None, False)):
+    files.free_disk = lambda folder: free
+    assert files.nearly_full(ADDON) is full, free
+try:
+    room([(ADDON, 0)])
+except Stop as e:
+    assert "can't be read" in str(e)
+else:
+    raise AssertionError("an import was started on a disk nobody can read")
+files.free_disk = real
 print("together: all passed")

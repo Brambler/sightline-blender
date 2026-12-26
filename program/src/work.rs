@@ -34,9 +34,30 @@ struct Run {
 impl Drop for Run {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.notes);
+        clear_half_made(&self.folder);
         if let Some(cache) = cache::folder() {
             cache::tidy(&cache);
         }
+    }
+}
+
+/// Clear a half-made import. A worker that ends normally does that itself;
+/// one that was stopped for a full disk can't, and there it matters most.
+fn clear_half_made(folder: &Path) {
+    let left = || {
+        fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".work-"))
+            .map(|e| e.path())
+    };
+    // Windows lets go of a program's files a moment after it ends.
+    for _ in 0..20 {
+        if left().filter(|p| fs::remove_dir_all(p).is_err()).count() == 0 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -335,4 +356,37 @@ pub fn save_look(folder: &Path, version: &str, name: &str, id: &str, into: &Path
         ];
         run.blender(args.to_vec(), &json!({})).map(|_| DONE)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_half_made_import_goes_and_nothing_else() {
+        let dir =
+            std::env::temp_dir().join(format!("sightline-blender-work-{}", std::process::id()));
+        let elsewhere = dir.join("elsewhere");
+        for d in [".work-12/base", "versions/001", ".imported", "elsewhere"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        fs::write(dir.join(".work-12/base/scene.blend"), "x").unwrap();
+        fs::write(elsewhere.join("mine"), "x").unwrap();
+        #[cfg(windows)]
+        let linked = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([dir.join(".work-13"), elsewhere.clone()])
+            .output()
+            .unwrap()
+            .status
+            .success();
+        #[cfg(not(windows))]
+        let linked = std::os::unix::fs::symlink(&elsewhere, dir.join(".work-13")).is_ok();
+        assert!(linked);
+        clear_half_made(&dir);
+        let has = |n: &str| dir.join(n).symlink_metadata().is_ok();
+        assert!(!has(".work-12") && !has(".work-13"));
+        assert!(has("versions/001") && has(".imported") && has("elsewhere/mine"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

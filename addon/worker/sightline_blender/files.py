@@ -101,18 +101,31 @@ def peak_memory():
     return round(most * (1 if sys.platform == "darwin" else 1024) / 1e9, 2)
 
 
+def free_disk(folder):
+    """Free space on the folder's drive in bytes, or None where it can't be read. Every check asks here, so a test can answer."""
+    try:
+        return shutil.disk_usage(folder).free
+    except OSError:
+        return None
+
+
 def enough(folder, memory_gb, disk_gb):
     """Stops before a job this machine has no room for."""
     free = free_memory()
     if free is not None and free < memory_gb * 1e9:
         raise Stop(f"This needs about {memory_gb} GB of free memory, and {free / 1e9:.1f} GB is free. "
                    "Close other programs and try again.")
-    disk = shutil.disk_usage(folder).free
-    if disk < disk_gb * 1e9:
+    disk = free_disk(folder)
+    if disk is not None and disk < disk_gb * 1e9:
         raise Stop(f"This needs about {disk_gb} GB of free disk space, and {disk / 1e9:.1f} GB is free.")
 
 
 RESERVE_GB, FLOOR_GB = 2, 1       # free disk space to start a map's import with, beside what it needs; and while it runs
+
+
+def nearly_full(folder):
+    free = free_disk(folder)
+    return free is not None and free < FLOOR_GB * 1e9
 
 
 def room(needs):
@@ -122,7 +135,10 @@ def room(needs):
         name = Path(folder).resolve().anchor
         drives[name] = drives.get(name, 0) + gb
     for name, gb in drives.items():
-        free = shutil.disk_usage(name).free / 1e9
+        free = free_disk(name)
+        if free is None:
+            raise Stop(f"The free space on {name.rstrip(chr(92))} can't be read, so a map's import isn't started there.")
+        free /= 1e9
         if free < gb + RESERVE_GB:
             raise Stop(f"The first render of a map needs about {gb + RESERVE_GB} GB of free space on {name.rstrip(chr(92))}, and {free:.1f} GB is free. "
                        "Free some space and try again. Later renders of the same map need less.")
@@ -196,7 +212,7 @@ class Job:
             why = None
             if low and now - low > LOW_SECONDS:
                 why = "failed", "Stopped: this PC was almost out of memory. Close other programs and try again."
-            elif full := next((p for p in self.places if shutil.disk_usage(p).free < FLOOR_GB * 1e9), None):
+            elif full := next((p for p in self.places if nearly_full(p)), None):
                 why = "failed", f"Stopped: {Path(full).resolve().anchor.rstrip(chr(92))} is almost full. Free some space and try again."
             elif cancel and now - cancel > 5:
                 why = "cancelled", "Cancelled."

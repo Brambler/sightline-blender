@@ -13,7 +13,7 @@ from pathlib import Path
 import bpy
 import zstandard
 
-from . import absent, doubles, eyes, families, mapfix, pov, take
+from . import absent, doors, doubles, eyes, families, mapfix, pov, take
 from .files import Stop, file_of, open_scene, room, sha256, write_json
 
 ZSTD = b"\x28\xb5\x2f\xfd"
@@ -124,6 +124,7 @@ def build(render_dir, local, job, base, needs):
     try:
         facts = imported(render_dir, local, job, base, shot, scratch)
         absent.leave_out(shot, local)
+        told = doors.apply(shot, local)
         job.step("textures", "Repairing the map's surfaces and lamps")
         mapfix.apply(bpy.context.scene, shot, local)
         job.step("textures", "Copying the textures into the render's folder")
@@ -142,7 +143,7 @@ def build(render_dir, local, job, base, needs):
         info = {"format": "sightline-render-base", "version": 1, "blender": bpy.app.version_string,
                 "blender_build": bpy.app.build_hash.decode(), "map": shot["map"], "settings": base,
                 "scene": {"file": "scene.blend", "size": blend.stat().st_size, "sha256": sha256(blend)},
-                "materials": {"imported": materials[0], "kept": materials[1]}, "textures": images,
+                "materials": {"imported": materials[0], "kept": materials[1]}, "textures": images, "notes": [told] if told else [],
                 "shot": {f.name: sha256(f) for f in sorted((render_dir / "shot").iterdir()) if f.is_file()}, **facts}
         write_json(staged / "info.json", info)
         # Blender keeps the file it saved open under its old name; it is opened again from its real place.
