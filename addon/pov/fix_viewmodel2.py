@@ -68,11 +68,14 @@ def real_bones(O):
     n=0
     for i,a in A.items(): n+=len(a['bones'])-len(keep[i]); a['bones']=[a['bones'][k] for k in keep[i]]
     return n
+def unseen(role,model):
+    """In the recording, not in CS2's picture: the weapons put away, and the plain hand that only keeps a sleeve's cloth off some gloves. Drawn, it is a white glove over the real one."""
+    return role=='viewAttachment' and ('/weapon' in model or '/glove_cloth_collision' in model)
 if __name__=='__main__':
     R=[json.loads(l) for l in open(sys.argv[1],encoding='utf8')]; O=[o for o in R if 'entities' in o]; real_bones(O); A={}; S=[]; n=len(O)
     for o in O:
         for a in o['assets']: A[a['id']]=a
-        o['entities']=[e for e in o['entities'] if not(e['role']=='viewAttachment' and '/weapon' in A[e['asset']]['model'])]
+        o['entities']=[e for e in o['entities'] if not unseen(e['role'],A[e['asset']]['model'])]
         S.append([next((e for e in o['entities'] if e['role']==r),None) for r in('viewArms','viewWeapon')])
     # CS2 can show no gun, or no hands, for a moment: just after a jump in the demo, or while a gun is changed. Such a frame borrows them from the nearest whole one, for what follows only: they are never written.
     whole=[i for i in range(n) if all(S[i])]; lent=[i for i in range(n) if not all(S[i])]

@@ -35,6 +35,14 @@ import json as J_,base64 as B_,pathlib,tempfile
 RAW=B_.b64encode(raw).decode(); F=pathlib.Path(tempfile.mkdtemp())/'j.json'; F.write_text(J_.dumps(dict(version=1,frames=[dict(tick=100,clouds=[dict(id='old',raw=RAW)]),dict(tick=132,clouds=[dict(id='old',raw=RAW),dict(id='new',raw=RAW)]),dict(tick=195,clouds=[dict(id='late',raw=RAW)])])))
 T=list(range(100,200)); z=I.journal_tracks(F,T); assert sorted(z)==['new','old'] and all(c['density']==b'full' for c in z['old'].values()) and len(z['old'])==100
 n=[I.render_density(z['new'][f]['density']).sum() for f in sorted(z['new'])]; assert min(z['new'])==T.index(132+32)+2 and all(0<b-a<330 for a,b in zip(n,n[1:])) and 0<n[0]<n[-1]/8,(min(z['new']),[round(float(x)) for x in n])
+# the journal's first row is its first cloud's. Only the recording's own event tells whether that one is new; 'old' above has none, so it was there already
+E_=F.with_name('scene.jsonl'); event=lambda t,k='smokegrenade_detonate',e='old': E_.write_text(J_.dumps(dict(tick=t,events=[dict(kind=k,eventTick=t,entityid=e)]))+'\n')
+event(100); z=I.journal_tracks(F,T); assert min(z['old'])==T.index(100+32)+2 and I.render_density(z['old'][min(z['old'])]['density']).sum()<n[-1]/8
+event(60); z=I.journal_tracks(F,T); assert min(z['old'])==1 and I.render_density(z['old'][1]['density']).sum()<n[-1]/2,'it went off a moment before the first picture: still small there'
+# CS2 gives the number to another grenade later on: that one says nothing about the first cloud. An event without its number or its tick says nothing at all
+E_.write_text(''.join(J_.dumps(dict(tick=t,events=[e]))+'\n' for t,e in((100,dict(kind='smokegrenade_detonate',eventTick=100,entityid='old')),(190,dict(kind='smokegrenade_detonate',eventTick=190,entityid='old')),(191,dict(kind='smokegrenade_detonate',eventTick=101)),(192,dict(kind='smokegrenade_detonate',entityid='old'))))); z=I.journal_tracks(F,T); assert min(z['old'])==T.index(132)+2
+event(190); assert len(I.journal_tracks(F,T)['old'])==100 and all(c['density']==b'full' for c in I.journal_tracks(F,T)['old'].values())
+for e in(('100','hegrenade_detonate'),('100','smokegrenade_detonate','other')): event(int(e[0]),*e[1:]); assert all(c['density']==b'full' for c in I.journal_tracks(F,T)['old'].values())
 assert S.opening(2.2,Q)==S.math.inf and S.opening(.5,Q) is None and S.size(99,Q)==(16.,1.7) and S.size(3,Q)==(3,1.) and abs(S.opening(1.1999,Q)-7.2)<.05
 Q_=dict(team=.8,daylight=[.428,.562,.704])   # two clouds in one CS2 film, measured there: sandy in one room, bluish in the other
 for team,near,film in(((.7,.56,.35),(.78,.54,.31),(1,.78,.4)),((.45,.61,.7),(.54,.38,.27),(.82,1,.99))):

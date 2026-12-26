@@ -4,6 +4,7 @@ and one round the edge; how many, how big, how fast and what colour comes from t
 in the files too. The light on the ground, the gun and the players is a lamp of our own: CS2 lays a glow on the ground that isn't in the recording."""
 import bpy,json,math,os,random
 import impacts,fx_sim as F
+from clock import starts
 from smoke_shape import lamplit
 from mathutils import Vector
 U=.0254; FX='particles/inferno_fx/'; PATCH=('child_flame01a','child_flame03a'); BETWEEN=('groundfire_main_center','groundfire_main_fancy'); EDGE=('groundfire_outline',); NOT=('incendiary_groundfire_main_fancy',)   # in the game's folder, but its fire doesn't use it
@@ -11,15 +12,6 @@ SKIP=('debris.','_light','decal','distort'); LASTS={'molotov_':7.,'incendiary_':
 FILL,EDGE_,SPREAD=71,70,60.
 LIFT,EDGE_LIFT,EDGE_IN=4.,2.,(-15.,-5.)   # from the files the flames hang on (groundfire_filltest, groundfire_outlineset): how far over the ground a flame starts, and how fast the edge's leave, inwards. The first file also throws its points up at 100, but puts them on the ground after that: beside CS2's picture its flames don't rise
 SHARE,OLD,STRENGTH=27,2.,16   # attribute 27: how far the fire is through its life
-def starts(file):
-    """{entity: tick its bottle broke in the picture}, from the recording's own events. The journal can be most of a second ahead of the picture."""
-    out={}
-    if os.path.exists(file):
-        for l in open(file,encoding='utf-8'):
-            if 'inferno_startburn' in l:
-                for e in json.loads(l).get('events',()):
-                    if e.get('kind')=='inferno_startburn': out[str(e['entityid'])]=e['eventTick']
-    return out
 def patches(file,first,last,dt):
     """{fire: (first frame, [(place in units, first frame, last frame)])}. Frame 1 is tick `first`; frames before it are below 1. A row stands until the next one."""
     rows=json.load(open(file,encoding='utf-8-sig')).get('frames',[]); live={}; done=[]; born=starts(os.path.join(os.path.dirname(file),'scene.jsonl')); early=rows[0]['tick']-first+1 if rows else 1

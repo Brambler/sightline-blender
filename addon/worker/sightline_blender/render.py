@@ -172,6 +172,7 @@ def render(folder, frames, kills, recipe, job, device, told=None):
     passes = Passes(folder, job.folder, keep)
     job.step("render", f"Rendering {len(todo)} frames" if len(todo) == len(frames) else
              f"Rendering the {len(todo)} frames still missing of {len(frames)}", done=len(done), total=len(frames))
+    job.pace = None     # from here on the frames are counted
     for f in todo if not passes.nodes else passes.around(todo):
         job.check()
         start = time.time()

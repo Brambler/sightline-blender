@@ -224,6 +224,10 @@ for good in ("agents/models/a.glb", "a.glb"):
 for bad in ("//pc/share/a.glb", r"agents\a.glb", r"\\pc\share\a.glb", "C:/a.glb", "C:a.glb", "../a.glb", "a/../../b.glb", "/a.glb", "", "a.glb:x"):
     assert not files.plain_name(bad), bad
 
+# Measured on de_cache at noon with CUDA, full size: 11.8 s with 4 samples, 27.1 s with 16, 67.1 s with 48.
+assert 60 < folder.whole_frame((4, 11.8), (16, 27.1), 48) < 74
+assert folder.whole_frame((1, 7.5), (8, 7.0), 48) == 7.0 and folder.whole_frame((1, 2.0), (1, 2.0), 1) == 2.0    # noise never makes a frame cheaper than it was
+
 for gone, there, said in ((0, 10, ""), (10, 0, "None of the players is in"), (1, 9, "1 of 10 players is not in"), (3, 7, "3 of 10 players are not in")):
     note = take.missing({"players": there, "players_without_a_model": list(range(gone))})
     assert note.startswith(said) and bool(note) == bool(gone), note

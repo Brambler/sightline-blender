@@ -459,6 +459,14 @@ def test_failed_run(t):
         run.unmake(two, out)
         assert (one / "scene.blend").is_file() and two.exists() is changed
         assert not changed or (two / "settings.json").read_bytes() == had and files.own(out).kept == [f"versions/{two.name}"]
+    folder, out, one = shot(t)
+    two = folder.new(["night"], by="Sightline")
+    had = sorted(p.name for p in two.iterdir())
+    with open(two / "settings.json", "rb"):     # Windows keeps an open file: then all of it stays, not that file alone
+        run.unmake(two, out)
+    assert sorted(p.name for p in two.iterdir()) == had and files.own(out).kept == [f"versions/{two.name}"]
+    run.unmake(two, out)
+    assert not two.exists() and not list(out.glob(".work-gone-*"))
 
 
 def test_held_list(t):

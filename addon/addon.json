@@ -5,7 +5,7 @@
   "name": "Render in Blender",
   "publisher": "Brambler",
   "version": "0.3.0",
-  "about": "Renders your camera paths and follow shots in Blender, with other light, weather, lenses and materials.",
+  "about": "Renders your camera paths, follow shots and players' views in Blender, with other light, weather, lenses and materials.",
   "program": "sightline-blender.exe",
   "uses": {
     "setup": 1,

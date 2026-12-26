@@ -54,6 +54,28 @@ def cameras(take):
         for a in(right,up,tuple(-v for v in ahead)): V+=[*a,-sum(i*j for i,j in zip(a,e))]
         out.append(dict(tick=int(r['demo_tick']),origin=e,view=V+[0,0,0,1],projection=[high/wide,0,0,0,0,high,0,0,0,0,-1,-1,0,0,-1,0]))
     return out
+HELD,LEAP=4,12.   # ticks; units: how far the eye goes in one tick when CS2's camera leaves a dead player (24 measured). Running is 4
+def hold(take,last):
+    """A shot up to a player's death: at the tick the demo still has them alive, CS2's camera can be outside already, looking at their back. From there on
+    a working copy keeps the picture before. Only at the shot's end, and only where somebody dies as the camera leaps. Returns the ticks held."""
+    R=rows(take); p=os.path.join(take,'scene.jsonl'); head,*L=[l for l in open(p,encoding='utf-8') if l.strip()]; L=[json.loads(l) for l in L]; eye=lambda r:[float(r['camera_'+a]) for a in 'xyz']
+    if len(R)!=len(L): return 0
+    for i in range(1,len(L)):
+        if last-HELD<L[i]['tick']<=last and any(e.get('kind')=='player_death' for e in L[i].get('events',())) and math.dist(eye(R[i]),eye(R[i-1]))>LEAP: break
+    else: return 0
+    for k in range(i,len(L)):
+        R[k]={**R[i-1],**{a:R[k][a] for a in('frame_index','demo_tick','demo_time') if a in R[k]}}; L[k]={**L[i-1],**{a:L[k][a] for a in('frame','tick','assets','events') if a in L[k]}}
+    open(p,'w',encoding='utf-8',newline='\n').write('\n'.join([head.rstrip(),*(json.dumps(l,separators=(',',':')) for l in L)])+'\n'); write(take,R); return last-L[i]['tick']+1
+def starts(file,kind='inferno_startburn',by=math.inf):
+    """{entity: tick its bottle broke, or its smoke went off, in the picture}, from the recording's own events. The journal can be most of a second ahead of the picture.
+    The last one up to the tick `by`: CS2 gives a number that is free again to something else."""
+    out={}
+    if os.path.exists(file):
+        for l in open(file,encoding='utf-8'):
+            if kind in l:
+                for e in json.loads(l).get('events',()):
+                    if e.get('kind')==kind and 'entityid' in e and 'eventTick' in e and e['eventTick']<=by: out[str(e['entityid'])]=e['eventTick']
+    return out
 def rename(take,ahead):
     """Take `ahead` off every tick in a working copy of a recording: scene.jsonl and frames.csv."""
     if not ahead: return

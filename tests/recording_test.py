@@ -91,4 +91,27 @@ with tempfile.TemporaryDirectory() as t:
         pass
     else:
         raise AssertionError("made a scene from nothing")
+# At a shot's end CS2's camera is behind a dead player a tick too early: the view before that stays. Anywhere else nothing changes.
+def dying(d, at, leap=30.0, kind="player_death"):
+    recording(d, "failed", 40, 40, ahead=0)
+    R, L = clock.rows(d), [json.loads(x) for x in open(d / "scene.jsonl", encoding="utf-8")]
+    for i, (r, l) in enumerate(zip(R, L[1:])):
+        l.update(entities=[i], events=[{"kind": kind, "eventTick": 100 + i}] if i == at else [], assets=[])
+        if i >= at:
+            r["camera_x"] = float(r["camera_x"]) + leap
+    clock.write(d, R)
+    (d / "scene.jsonl").write_text("".join(json.dumps(x) + "\n" for x in L), encoding="utf-8")
+    held = clock.hold(d, 130)
+    return held, [float(r["camera_x"]) for r in clock.rows(d)], [json.loads(x) for x in open(d / "scene.jsonl", encoding="utf-8")][1:]
+
+
+with tempfile.TemporaryDirectory() as t:
+    t = Path(t)
+    held, x, L = dying(t / "a", 30)
+    assert held == 1 and x[:30] == list(range(30)) and set(x[30:]) == {29}, (held, x)
+    assert [l["entities"][0] for l in L] == [*range(30), *[29] * 10] and [l["tick"] for l in L] == list(range(100, 140))
+    assert L[30]["events"][0]["kind"] == "player_death", "what happened stays"
+    assert [int(r["demo_tick"]) for r in clock.rows(t / "a")] == list(range(100, 140))
+    assert dying(t / "b", 27)[0] == 4 and [dying(t / n, *a)[0] for n, a in {
+        "far from the end": (20,), "after it": (31,), "someone else": (30, 3.0), "no death": (30, 30.0, "player_hurt")}.items()] == [0] * 4
 print("recording: all passed")

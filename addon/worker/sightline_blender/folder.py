@@ -14,7 +14,7 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from . import files, lifelike, look, parcel, pov, render, world
+from . import files, lifelike, look, pace, parcel, pov, render, world
 from .files import NoRecording, Stop, enough, from_sightline, open_scene, peak_memory, read_json, sha256, write_json, write_text
 from .settings import BadSetting, Schema, differences, load_presets
 
@@ -210,6 +210,13 @@ def pictures_id(scene):
     counts, because which of them can change a picture is easy to get wrong, and a clip drawn again costs less than a mixed one."""
     code = [(p.name, p.read_bytes().replace(b"\r\n", b"\n")) for p in sorted(Path(__file__).resolve().parent.glob("*.py"))]
     return world.digest(scene, bpy.app.version_string, *(part for name, text in code for part in (name, text)))
+
+
+def whole_frame(small, large, samples):
+    """Seconds a finished frame of this many samples takes, from two tries, each (its samples, counted at full size, its seconds)."""
+    more = large[0] - small[0]
+    each = max(0.0, large[1] - small[1]) / more if more > 0 else 0.0
+    return large[1] + each * max(0, samples - large[0])
 
 
 class Folder:
@@ -688,7 +695,10 @@ class Folder:
         started = time.time()
         if (self.root / "base" / "info.json").is_file():
             enough(self.root, self.about["needs"]["render_gb"], 2)
+        job.pace = timing = self.pace(folder, local, preview, frames)
         state, values = self.scene(folder, local, job)
+        if timing:
+            timing.keep()
         if lost := world.lost_textures(self.root):
             raise Stop(f"{len(lost)} textures of this scene are missing from the render's folder, among them {lost[0]}. Make a new version on the PC "
                        "that has the game: that brings back the map's own.")
@@ -718,6 +728,7 @@ class Folder:
             self.receipt(folder, len(have), picture=f"frames/{latest:06}.png" if latest else None)
 
         try:
+            there = {f for f in wanted if (folder / "frames" / f"{f:06}.png").is_file()}       # by now, or on another computer
             records = render.render(folder, wanted, kills, state["frames_id"], job, device, told)
         except BaseException:       # a cancel too: what is finished is kept, and counted
             keep()
@@ -742,7 +753,26 @@ class Folder:
             (folder / "scene.blend").chmod(0o444)
             self.guide()
         assert len(records) == len(wanted)
+        if timing and len(drawn := [r["seconds"] for r in records if r["frame"] not in there]) > 1:
+            timing.keep(statistics.median(drawn))
         return receipt
+
+    def pace(self, folder, local, preview, frames):
+        """The time this run takes, as far as it can be known before it starts; None for a player view that still needs its scene."""
+        base = world.info_of(self.root / "base")
+        has_base = bool(base) and self.fits(base) and (self.root / "base" / "scene.blend").is_file()
+        if pov.wanted(self.shot_doc) and not has_base:
+            return None
+        q = self.schema.merge(self.schema.defaults(), read_json(folder / "settings.json"))["quality"]
+        wanted = frames or range(1, self.shot_doc["time"]["frames"] + 1)
+        count, scale, samples = sum(not (folder / "frames" / f"{f:06}.png").is_file() for f in wanted), q["scale"], q["samples"]
+        if preview:     # and three more, to work out the time for the whole shot
+            count, scale, samples = (len(frames) if frames else 4) + 3, max(10, scale // 2), min(16, samples)
+        w, h = self.shot_doc["size"]
+        cache, name = Path(local["cache"]) if local and local.get("cache") else None, self.shot_doc["map"]
+        had = bool(cache) and any(d.is_dir() for d in cache.glob(f"{name}-*"))
+        begins = "Saving this version" if (folder / "scene.blend").is_file() else "Opening the scene" if has_base else pace.NAMES[0]
+        return pace.Pace(cache / "pace.json" if cache else None, name, had, count, w * h * (scale / 100) ** 2 * samples, begins)
 
     def preview(self, folder, values, shot, kills, frames, state, device, job):
         """Half-size, few samples, a handful of frames: to judge a look before the wait."""
@@ -759,17 +789,22 @@ class Folder:
         times = [r["seconds"] for r in records]
         each = statistics.median(sorted(times)[:-1] or times)       # the slowest, the first one, also loads the textures
         made = {"frames": picks, "size": [scene.render.resolution_x, scene.render.resolution_y], "sheet": "preview/sheet.png", "seconds_per_frame": round(each, 2)}
-        # Most of a frame's time is getting the scene ready, whatever its size. A tiny frame costs that and nothing
-        # else; only the rest grows with the picture's area and the samples.
-        look.quality(scene, shot, dict(quick, samples=1, scale=10), again=True)
-        scene.frame_set(picks[0] if len(picks) > 1 else picks[0] % shot.frames + 1)     # another moment, set up anew
-        started = time.monotonic()
-        bpy.ops.render.render()
-        ready = min(time.monotonic() - started, each)
+        # How long a finished frame takes. These frames can't tell: an NVIDIA card draws them with OptiX, which can be twice as
+        # fast as the CUDA a finished frame uses. So two more by the finished frames' own means: a small one with few samples and one
+        # at full size. Their difference is what drawing costs, the rest is getting the scene ready, which any frame needs once.
+        # Before them the small one once untimed: the first frame after the change of means also loads the scene onto the card.
         q = values["quality"]
-        grown = (q["scale"] / quick["scale"]) ** 2 * (q["samples"] / quick["samples"])
-        made["seconds_for_all"] = round(shot.frames * (ready + (each - ready) * grown))
         render.sheet(pictures[:12], out / "sheet.png", files.own(self.root), columns=2)
+        job.step("render", "Working out the time for the whole shot", latest=(out / "sheet.png").relative_to(job.folder).as_posix())   # to look at meanwhile
+        render.use_gpu()
+        tries, small = [], (quick["scale"], min(4, q["samples"]))
+        for i, (scale, samples) in enumerate((small, small, (q["scale"], min(8, q["samples"])))):
+            look.quality(scene, shot, dict(q, samples=samples, scale=scale), again=True)
+            scene.frame_set((picks[0] + i) % shot.frames + 1)       # another moment, set up anew
+            started = time.monotonic()
+            bpy.ops.render.render()
+            tries.append((samples * (scale / q["scale"]) ** 2, time.monotonic() - started))
+        made["seconds_for_all"] = round(shot.frames * whole_frame(*tries[1:], q["samples"]))
         run = picks[-1] - picks[0] + 1 == len(picks)
         if run and len(picks) >= 8:
             job.step("video", "Making the preview clip")

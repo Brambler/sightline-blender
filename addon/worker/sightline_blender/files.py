@@ -432,6 +432,7 @@ class Job:
         self.state = {"format": "sightline-blender-progress", "version": 1, "pid": os.getpid(), "run": self.run,
                       "status": "working", "step": "Starting", "message": "Starting Blender", "started": time.time()}
         self.places = [folder]      # whose drives must not fill up
+        self.pace = None            # pace.Pace, until the frames tell the time left themselves
         self.lock = threading.Lock()
         self.tell()
         threading.Thread(target=self.guard, daemon=True).start()
@@ -448,6 +449,9 @@ class Job:
         for old in ("done", "total", "seconds_left"):
             if old not in more:
                 self.state.pop(old, None)
+        if self.pace:
+            self.pace.step(message)
+            more.setdefault("seconds_left", round(self.pace.left()))
         self.tell(step=step, message=message, **more)
         self.check()
 
@@ -469,6 +473,11 @@ class Job:
         while self.state["status"] == "working":
             time.sleep(1)
             now, free = time.time(), free_memory()
+            try:
+                if (pace := self.pace) and now - self.state["updated"] > 5:
+                    self.tell(seconds_left=round(pace.left()))
+            except Exception:       # only a number to look at, and this thread watches over the PC's memory and disk
+                pass
             low = None if free is None or free >= LOW_MEMORY else low or now
             cancel = cancel or now if self.cancel_file.exists() else None
             why = None

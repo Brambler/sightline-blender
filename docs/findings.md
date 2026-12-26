@@ -408,12 +408,47 @@ Measured on 25 December 2026: de_cache, never imported before, a follow shot of 
 The second column is another shot on the same map, a few hours earlier. So the cache saves about 9 minutes, and the same map in a new
 render folder still takes a quarter of an hour. A new look for a shot that was imported before skips all of this.
 
-What could be shown earlier, in the order of what it saves. None of it has been tried:
+**Since then (26 December).** The pictures are read many at a time, and a plain grey picture shows the framing while the map is still being prepared. The same map
+from an empty cache, a camera path of 248 frames in draft: 47 minutes, 20 of them before the first frame. Tests ran beside parts of it.
 
-- **After about 5 minutes:** a plain grey picture of the first frame, with map, players and camera in place. Everything it needs is there before the
-  first surface picture is read, and it tells the user whether the shot is framed as they meant.
-- **A few minutes later:** the same frame with its own surfaces, if the pictures of what the camera sees are read first.
-- To shorten it instead: read several pictures at once, and find out what the three minutes after the last picture are spent on.
+| Part | Seconds |
+|---|---|
+| Converting the map | 133 |
+| Its geometry and light, players, weapons. **The grey picture is there after 4.5 minutes** | 126 |
+| Surfaces: their light 186, 497 pictures 53, building them 331 | 570 (was 813) |
+| From there until the importer is done | 209 |
+| Copying, merging, saving, applying the look | 144 |
+| Drawing 248 frames, and the video | 1,627 |
+
+On the disk it took 11.4 GB at most: 9.6 in the cache, which stays for the next shot on that map, and 1.8 in the render's folder. `worker.json` asks for 15 before a
+map's first import (`folder_gb`, `cache_gb` and 2 to spare), so the check in `files.room` fits. An earlier state of this change kept 3.2 GB of pictures twice.
+
+Still open: the same frame with its own surfaces a few minutes later, if the pictures of what the camera sees were read first, and what the importer does in the
+three minutes after the last surface.
+
+## Five player's views beside CS2's own pictures (26 December)
+
+Two kills, a knife, a flashbang in hand, the bomb in hand and a view up to the player's death, all de_nuke, each laid frame by frame over the pictures CS2
+recorded with it. Camera, hands, weapons and timing fit in all five. What didn't:
+
+- **Blood was three times too large, too bright and too slow to go.** `blood.brightness`, `cloud_size` and `cloud_time` were 6, 1.6 and 1.5. With 2, 1 and 1,
+  the size and time the game's files say, area and colour fit in the first tenth of a second and it thins out as fast. Red pixels of 420 x 330, 0, 3, 6, 12, 18 and 24 frames after
+  a hit: CS2 5212, 9512, 6243, 2515, 2882, 1591; before 10027, 13565, 15118, 11090, 5982, 3799; now 4476, 4613, 5194, 1958, 845, 1427 (a player in front covers
+  part of the second). A helmet hit 48 m away shows no red in CS2 at all.
+- **White gloves.** With some gloves the recording holds a second, plain hand (`glove_cloth_collision.vmdl`) that keeps a sleeve's cloth off the hand. CS2
+  never draws it. `fix_viewmodel2.unseen` leaves it out, like the weapons put away.
+- **The first smoke of a recording stood there at full size at once.** The journal's first row is its first cloud's, so that cloud always passed for one
+  that was there before. The recording's own `smokegrenade_detonate` now says when it went off, also for one that went off a moment before the first picture.
+- **One frame of the player's own back at the end of a view up to a death.** At the last tick the demo has the player alive, CS2's camera has left the body
+  already. `clock.hold` keeps the view before it for the last frames, four at most, and only where somebody dies as the camera leaps.
+
+Still different: blood that was on the walls before the clip, a flashbang's white-out, how CS2's exposure follows a walk out of a dark room, and the sparks off a helmet.
+
+## Lamps that light nothing (26 December, tried and left out)
+
+A player's view asks every lamp of the map equally often, 173 on Nuke, and most of them are behind walls. A search for lamps that no wall-free line joins to anything in the picture left out 115 of them in about 7 s, and it was safe: with 1,024 samples a wall under a lamp was equally bright with and without them (60.8 and 61.2 of 255).
+
+It gained little. Smudges on walls and ceilings got 10 to 20% weaker, and **the small white specks under lamps didn't get fewer**. An earlier frame with only the lamps within 12 m had almost none, but there lamps that do light the picture were missing as well. What makes the specks is still unknown. Not worth 270 lines and 8 s a render.
 
 ## Reading a scene before Blender opens it (25 December)
 

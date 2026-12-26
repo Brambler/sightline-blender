@@ -31,4 +31,8 @@ assert cleaned(rows(("weapon", "m_hulls"), [at(5), at(6)], [at(5), []], role="vi
 # somebody without bones (a grenade) and a sound recording stay as they are
 assert cleaned(rows(("weapon",), [at(5)], []))[1] == [[at(5)], []]
 assert cleaned(rows(("weapon", "slide"), [at(5), at(6)]))[1] == [[at(5), at(6)]]
+# CS2 doesn't show the weapons put away, nor the plain hand under some gloves; a charm on the gun and the gloves themselves stay
+hand = "agents/models/shared/arms/glove_cloth_collision/glove_cloth_collision.vmdl"
+assert all(F["unseen"]("viewAttachment", m) for m in (hand, "weapons/models/c4/weapon_c4.vmdl"))
+assert not any(F["unseen"](r, m) for r, m in (("viewAttachment", "weapons/keychains/a/kc_a.vmdl"), ("viewAttachment", "agents/models/shared/arms/glove_sporty/glove_sporty.vmdl"), ("viewWeapon", "weapons/models/c4/weapon_c4.vmdl"), ("viewArms", hand)))
 print("PASSED: false bones are left out, real ones stay")

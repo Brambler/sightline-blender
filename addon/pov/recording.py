@@ -145,6 +145,7 @@ def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_si
     import private; check=private.Check(private.blank(fixed),lambda:private.known(fixed,local))   # no name or SteamID ever gets into the scene
     if extras and q['tracer']['others']:   # which way the other players' bullets went, as far as CS2's own picture shows it
         import streaks; tell and tell("Looking for the other players' bullets"); x=json.load(open(extras,encoding='utf-8')); seen=streaks.find(fixed,x['bullets'],work=str(scratch)); extras=os.path.join(str(scratch),'extras.json'); json.dump(x,open(extras,'w',encoding='utf-8')); print('ONE streaks of other players found',seen)
+    held=clock.hold(fixed,out_tick-1); held and print('CLOCK the last',held,'frames keep the view from before the death')   # after the streaks: they need the camera each picture was taken with
     shot_file=os.path.join(str(scratch),'shots.json'); shots_of(fixed,in_tick,out_tick,shot_file,extras)
     import blender_take as mvm; said=mvm.export_progress
     if q['smoke']['shape']['on']: import blender_take_smoke,smoke_shape; smoke_shape.install(blender_take_smoke,q['smoke']['shape'])

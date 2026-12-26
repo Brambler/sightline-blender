@@ -193,7 +193,7 @@ def main(argv):
         if old.get("status") == "working" and not mine and old.get("pid") != os.getpid() and running(old.get("pid", 0)):
             print("Another job is working in this folder.", flush=True)
             return 5
-    for left in root.glob(".work-*"):    # a job that was stopped halfway
+    for left in [*root.glob(".work-*"), *root.glob("versions/*/.work-*")]:    # a job that was stopped halfway
         shutil.rmtree(left, ignore_errors=True)
     job, made = Job(root), None
     try:
@@ -237,16 +237,19 @@ def main(argv):
         else:
             version = folder.version(args.version)
             job.tell(version=version.name)
+        from sightline_blender import early
         if args.command == "save-look":
             if not (args.name and args.id and args.into and args.into.is_dir() and not any(args.into.iterdir())):
                 raise Stop("Saving a look takes --name, --id and --into with an empty folder.")
             told = folder.save_look(version, args.name, args.id, args.into, local, job)
+            early.done_with(version, root)
             job.finish("done", " ".join([f"Saved the look {args.name}.", *told]), version=version.name)
             return 0
         if args.command == "measure":
             if args.change is None or not args.change.is_file():
                 raise Stop("Say which script to run with --change. It has the same change(scene, shot, tools).")
             folder.measure(version, local, job, args.change)
+            early.done_with(version, root)
             job.finish("done", "The script ran; what it printed is at the end of log.txt. Nothing was saved.")
             return 0
         if args.command == "render" and args.job:
@@ -260,13 +263,17 @@ def main(argv):
                 folder.scene(version, local, job)
                 folder.go_on(version, folder.shot_doc["time"]["frames"])
                 packed = parcel.pack(folder, version, args.job)
+                early.done_with(version, root)
                 size = sum(i["size"] for i in packed["inputs"])
                 job.finish("done", f"Packed {version.name}: {len(packed['inputs'])} files, {size / 1e9:.2f} GB.")
             else:
-                job.finish("done", f"{parcel.collect(root, version, args.job)} new frames for {version.name}.")
+                new = parcel.collect(root, version, args.job)
+                early.done_with(version, root)
+                job.finish("done", f"{new} new frames for {version.name}.")
             return 0
         quick = args.command == "preview" or args.preview
         receipt = folder.make(version, local, job, preview=quick, frames=frames, make_video=not args.no_video)
+        early.done_with(version, root)
         if quick:
             message = f"Preview ready: versions/{version.name}/{receipt['picture']}. " \
                       f"The whole shot would take about {spoken(receipt['details']['seconds_for_all'])}."
@@ -322,14 +329,20 @@ def unmake(version, root):
     except files.Stop:      # its list can't be read, so nobody knows
         return
     there = [p for p in version.iterdir() if not files.nobodys(p)]
-    if not {p.name for p in there} <= {"receipt.json", "settings.json", "version.json", "sky.blend"}:
+    if not {p.name for p in there} <= {"receipt.json", "settings.json", "version.json", "sky.blend", "early.png"}:
         return
     try:
         whole = all(p.name == "receipt.json" or own.mine(p) for p in there)
     except files.Stop:
         whole = False
+    gone = root / f".work-gone-{version.name}-{os.getpid()}"
+    try:        # moved first: Windows refuses that while a file in it is open, and then all of it stays, not half
+        if whole:
+            version.rename(gone)
+    except OSError:
+        whole = False
     if whole:
-        shutil.rmtree(version, ignore_errors=True)
+        shutil.rmtree(gone, ignore_errors=True)
     else:
         own.kept.append(own.name(version))
 

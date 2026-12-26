@@ -14,7 +14,7 @@ from pathlib import Path
 import bpy
 import zstandard
 
-from . import absent, doors, doubles, eyes, families, files, mapfix, pov, take
+from . import absent, doors, doubles, early, eyes, families, files, mapfix, pictures, pov, take
 from .files import Stop, file_of, open_scene, read_json, room, sha256, write_json
 
 CACHE_GB = 12      # one map takes 5 to 11
@@ -37,6 +37,9 @@ def importer(folder):
         sys.path.remove(str(script))
 
 
+PLACED = "Preparing surface lighting and materials"      # what SourceMVM says once map, players and camera are in place
+
+
 def import_shot(render_dir, local, job, base, shot, scratch):
     """SourceMVM's import of the map, camera and players into the open file. Returns (players, players left out)."""
     csgo = Path(local["game"])                    # .../game/csgo
@@ -50,7 +53,7 @@ def import_shot(render_dir, local, job, base, shot, scratch):
     cache.mkdir(parents=True, exist_ok=True)
     job.step("players", "Working out how the players move")
     count, left_out = take.write_take(render_dir / "shot", Path(local["models"]), scratch / "take")
-    job.step("map", f"Loading {shot['map']}. The first time can take half an hour")
+    job.step("map", f"Loading {shot['map']}" + ("" if job.pace else ". The first time can take half an hour"))
     args = ["--take", scratch / "take", "--output", scratch / "scene.blend", "--gameinfo", csgo / "gameinfo.gi",
             "--vrf", local["source2viewer"], "--cache", cache, "--map", vpk, "--engine", "cycles",
             "--max-texture", base["texture_size"]]
@@ -64,18 +67,23 @@ def import_shot(render_dir, local, job, base, shot, scratch):
         def tell(message):
             said(message)
             job.step("map", message)
+            if message == PLACED and job.state.get("version"):
+                from .folder import pick
+                early.show(bpy.context.scene, pick(shot["time"]["frames"], [k["frame"] for k in shot["kills"]], 4),
+                           job.folder / "versions" / job.state["version"], job)
 
-        read, texture = [0], mvm.load_source_texture
+        texture, ahead = mvm.load_source_texture, pictures.Ahead(cache, mvm.source_texture_key, job)
 
-        def counted(*args, **kwargs):
-            read[0] += 1
-            if read[0] % 10 == 1:
-                job.step("map", f"Reading surface textures ({read[0]} so far)")
-            return texture(*args, **kwargs)
+        def at_once(resource, package, converter, place, gameinfo, role):
+            ahead.ready(resource, package, converter, gameinfo, role)
+            return texture(resource, package, converter, place, gameinfo, role)
 
-        mvm.export_progress, mvm.load_source_texture = tell, counted
-        mvm.main([str(a) for a in args])
-        print("Eyes drawn on", eyes.apply(bpy.data.objects, eyes.loader(mvm, local, vpk)), "faces")
+        mvm.export_progress, mvm.load_source_texture = tell, at_once
+        try:
+            mvm.main([str(a) for a in args])
+            print("Eyes drawn on", eyes.apply(bpy.data.objects, eyes.loader(mvm, local, vpk)), "faces")
+        finally:
+            ahead.close()
     return {"players": count, "players_without_a_model": left_out,
             "map_file": {"size": vpk.stat().st_size, "modified": int(vpk.stat().st_mtime)}}
 

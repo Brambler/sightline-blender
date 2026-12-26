@@ -80,15 +80,18 @@ def install(importer,Q,rate=64.):
     importer.journal_density,importer.render_density=journal_density,render_density; tracks=importer.journal_tracks
     def journal_tracks(file,ticks):
         import base64,json
-        slots=tracks(file,ticks); J=json.loads(file.read_text(encoding='utf-8-sig'))['frames']; began={}; done={}
+        from clock import starts
+        slots=tracks(file,ticks); J=json.loads(file.read_text(encoding='utf-8-sig'))['frames']; began={}; done={}; popped=starts(file.with_name('scene.jsonl'),'smokegrenade_detonate',J[0]['tick']+rate) if J else {}
         for x in J:
             for c in x['clouds']: began.setdefault(c['id'],x['tick'])
+        for i in began:   # the journal's first row is its first cloud's, new or not: the recording's own event says when that one went off. Without one it was there before the recording began
+            if began[i]<=J[0]['tick']: began[i]=popped.get(i.split('-')[0])
         def step(c,i):   # one size of this cloud
             k=(c['raw'],i)
             if k not in done: a,b,seeds=read(base64.b64decode(c['raw'],validate=True)); r,flat=size(i,Q); done[k]=shape(a,b,seeds,flat,r,Q['pad'],Q['soft'])[1]
             return done[k]
         for i,frames in slots.items():
-            if not Q['opens']['on'] or not J or began[i]<=J[0]['tick']: continue   # it was there before the recording began
+            if not Q['opens']['on'] or began.get(i) is None: continue
             for f in sorted(frames):
                 o=opening((ticks[f-1]-began[i])/rate,Q); c=frames[f]
                 if o is None: del frames[f]; continue

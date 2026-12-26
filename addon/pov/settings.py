@@ -37,7 +37,7 @@ DEFAULTS=dict(
  impacts=dict(on=True,particles=True,holes=True,hole_size=1.,sparks=1.,glow=.2,chip_size=1.2,dust=.5,seconds=1.5,layers=64,seed=5),
  explosion=dict(on=True,bloom=.6,fire=1.,hot=30.,light=400.,light_color=[1.,.2,.03],light_seconds=.225,light_walls=False,cools=[.3,.72],thins=None,glow=.2,soft=True,reach=14.,seconds=3.,seed=8),   # a grenade's blast: soft: fades out in front of the ground and walls as in CS2, reach: for what lies this many metres round it; how bright its fire is, how much brighter in its first moments, the light it throws (watts) and for how long, from when to when it dies down and its smoke thins out (seconds after the bang, measured from a recording), its wide halo
  scorch=dict(on=True,strength=1.,seed=3),
- blood=dict(on=True,cs2=True,brightness=6.,cloud_size=1.6,cloud_time=1.5,wall=2,floor=1,size_on_wall=1.8,spread=.07,reach=14.,   # cs2: the game's own effect and splatter; False: the simple one, set by what follows
+ blood=dict(on=True,cs2=True,brightness=2.,cloud_size=1.,cloud_time=1.,wall=2,floor=1,size_on_wall=1.8,spread=.07,reach=14.,   # cs2: the game's own effect and splatter; False: the simple one, set by what follows
   color=[.27,.003,.005],front=17,size=.50,density=1.9,frames=14,drops=22,drop_size=.018,drop_frames=30,seed=7),
  render=dict(samples=32,percent=50,denoise=True,textures=0))   # textures: Blender's own limit, largest side in pixels, 0 = none. Only for a scene without a map: it shrinks the map's stored light too, which gives blue patches
 GUNS=(('flash.cs2.guns.',DEFAULTS['flash']['cs2']),('flash_light.guns.',DEFAULTS['flash_light']))   # a gun may have its own value for anything in its group
