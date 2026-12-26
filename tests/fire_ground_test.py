@@ -55,7 +55,21 @@ flame = lambda age, lasts: fire.Flame({"m_flConstantRadius": 10.0, "m_Initialize
 sizes = [round(flame(age, 7.0), 2) for age in (0.5, 3.85, 6.9)]
 assert sizes == [10.0, 6.75, 3.5] and flame(3.85, 5.5) < 6.0, (sizes, flame(3.85, 5.5))
 # the tall gas flames stand once in the middle of a fire, for as long as anything burns; the low ones on every patch
-core, low, edge, mid = fire.spots([((0, 0, 0), 5, 90), ((60, 0, 0), 9, 120), ((0, 70, 0), 20, 60)])
+THREE = [((0, 0, 0), 5, 90), ((60, 0, 0), 9, 120), ((0, 70, 0), 20, 60)]
+core, low, edge, mid = fire.spots(THREE, random.Random(1))
+# CS2 lays 71 points round each patch, evenly far from its middle to 60 units, bigger towards the middle; the edge is where no other patch burns
+assert len(low) == 213, len(low)
+one_, = [fire.spots(THREE[:1], random.Random(2))]
+away = sorted(p[2] for p in one_[1])
+assert len(away) == 71 and away[-1] <= 60 and 22 < away[35] < 38, (len(away), away[35], away[-1])
+assert all(abs(p[3] - max(10, 30 * (1 - p[2] / 60))) < 1e-6 for p in one_[1])
+assert len(one_[2]) == 70 and all(abs(p[2] - 60) < 1e-6 for p in one_[2])
+assert 0 < len(edge) < 210 and all(math.dist(p[0][:2], q[:2]) > 59 for p in edge for q, a, b in THREE if min(b, p[5]) > max(a, p[4]))
+# however big the fire, never more points than the files hold; the same fire has the same points each time; one behind a wall isn't there
+many = [((60 * k, 0, 0), 1, 90) for k in range(16)]
+assert abs(len(fire.spots(many, random.Random(3))[1]) - 500) < 16
+assert fire.spots(THREE, random.Random(4)) == fire.spots(THREE, random.Random(4))
+assert all(p[0][0] < 20 for p in fire.spots(THREE[:1], random.Random(5), lambda p, x: x if x[0] < 20 else None)[1])
 assert len(core) == 3 and fire.plume([]) == []
 one, = fire.plume(core)
 assert list(one[0]) == [0, 0, 0] and one[4:] == (5, 120) and one[:4] == core[0][:4], one

@@ -590,7 +590,7 @@
           "default": 0.0,
           "min": 0.0,
           "max": 8.0,
-          "help": "How much flames hide what is behind them. At 0 they only add their light, as in the game, and turn white in front of sunlit ground. About 3 keeps them readable there. Player views only."
+          "help": "How much flames hide what is behind them. At 0 they only add their light, as in the game, and turn white in front of sunlit ground. About 0.3 keeps them readable there; much more gives them hard edges. Player views only."
         },
         {
           "id": "fire_colour",

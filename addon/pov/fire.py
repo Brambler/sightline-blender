@@ -6,8 +6,10 @@ import bpy,json,math,os,random
 import impacts,fx_sim as F
 from smoke_shape import lamplit
 from mathutils import Vector
-U=.0254; FX='particles/inferno_fx/'; PATCH=('child_flame01a','child_flame03a'); BETWEEN=('groundfire_main_center','groundfire_main_fancy'); EDGE=('groundfire_outline',)
+U=.0254; FX='particles/inferno_fx/'; PATCH=('child_flame01a','child_flame03a'); BETWEEN=('groundfire_main_center','groundfire_main_fancy'); EDGE=('groundfire_outline',); NOT=('incendiary_groundfire_main_fancy',)   # in the game's folder, but its fire doesn't use it
 SKIP=('debris.','_light','decal','distort'); LASTS={'molotov_':7.,'incendiary_':5.5}; LAYERS=512   # LASTS: seconds a fire burns, measured in the demo (the files get the number from the game). LAYERS: a look through a whole fire crosses hundreds of flames, and past the limit Cycles draws black
+FILL,EDGE_,SPREAD=71,70,60.
+LIFT,EDGE_LIFT,EDGE_IN=4.,2.,(-15.,-5.)   # from the files the flames hang on (groundfire_filltest, groundfire_outlineset): how far over the ground a flame starts, and how fast the edge's leave, inwards. The first file also throws its points up at 100, but puts them on the ground after that: beside CS2's picture its flames don't rise
 SHARE,OLD,STRENGTH=27,2.,16   # attribute 27: how far the fire is through its life
 def starts(file):
     """{entity: tick its bottle broke in the picture}, from the recording's own events. The journal can be most of a second ahead of the picture."""
@@ -41,9 +43,9 @@ def cooling(age,E):
     a,b=E['cools']; c,d=E['gone']; return .003**min(max((age-a)/(b-a),0),1),1-min(max((age-c)/(d-c),0),1)
 class Flame(Blast):
     """One flame. The files start it with settings that hang on the fire's age, its own place and its parent; those are read here."""
-    def __init__(s,doc,at,out,R,age,size,middle,lasts=7.):
+    def __init__(s,doc,at,out,R,age,size,middle,lasts=7.,speed=0.):
         s.doc,s.at,s.n,s.fades,s.first,s.bounce,s.clock=doc,at,[0,0,1],True,None,None,age; s.ops,s.rend=F.on(doc,'Operators'),F.on(doc,'Renderers'); c=doc.get('m_ConstantColor')
-        p={'x':list(at),'v':[0.,0.,0.],F.LIFE:F.num(doc.get('m_flConstantLifespan',1)),F.RADIUS:size or F.num(doc.get('m_flConstantRadius',5)),F.ROLL:0.,F.ALPHA:1.,F.COLOR:tuple(x/255 for x in c[:3]) if c else (1,1,1),F.SEQ:0,F.TRAIL:.1,F.FRAME:0.,SHARE:min(max(age,0)/lasts,1)}; n=out
+        p={'x':list(at),'v':[z*speed for z in out],F.LIFE:F.num(doc.get('m_flConstantLifespan',1)),F.RADIUS:size or F.num(doc.get('m_flConstantRadius',5)),F.ROLL:0.,F.ALPHA:1.,F.COLOR:tuple(x/255 for x in c[:3]) if c else (1,1,1),F.SEQ:0,F.TRAIL:.1,F.FRAME:0.,SHARE:min(max(age,0)/lasts,1)}; n=out
         for o in F.on(doc,'Initializers'):
             k=o['_class'][7:]; way=o.get('m_nSetMethod','')
             if k=='InitFloat':
@@ -82,21 +84,27 @@ def from_demo(fires,first,last):
         cells=[(tuple(c['at']),c['first']-first+1,c['last']-first+1) for c in x['patches']]
         if cells and max(b for _,_,b in cells)>=1 and cells[0][1]<=last: out['%s-%s'%(x['entity'],x['serial'])]=(min(a for _,a,_ in cells),[c for c in cells if c[2]>=1 and c[1]<=last])
     return out
-def spots(P):
-    """Where a fire burns: its patches, the ground between them, and its edge. (place, away from the middle, distance from the middle, size, first, last)"""
+def spots(P,R,lies=None):
+    """Where a fire burns: its patches, the ground they cover, and its edge. (place, away from the middle, distance from the middle, size, first, last)
+    CS2 gives its files three lists of points. Their own example (fire_core, fire_filler and fire_edge.vsnap, four patches) shows how they are made: 71 points round
+    each patch, evenly far from 0 to 60 units, so close together in its middle; a point's strength is 1-distance/60 and its size 30 times that, at least 10. The
+    edge is about 70 points on the same circles, where no other patch burns. The files hold 500 and 400 points at most, so in a big fire a patch gets fewer.
+    Every point of a patch faces the way its ground does, so its flames go straight up. (The example's four patches face four ways of their own; facing them away
+    from the fire's middle drew all flames together there.)
+    lies: (patch, point) to the point on the ground, or None behind a wall or over a drop."""
     mid=list(P[0][0])   # the first patch is where the bottle broke, and the files make the flames near it taller
     def spot(x,a,b,size): d=[x[0]-mid[0],x[1]-mid[1],0.]; l=math.hypot(d[0],d[1]); return (x,[z/l for z in d] if l>1 else [0.,0.,1.],l,size,a,b)
-    core=[spot(p,a,b,0) for p,a,b in P]; fill=[]; far=max((s[2] for s in core),default=0)
+    core=[spot(p,a,b,0) for p,a,b in P]; fill=[]; edge=[]; most=lambda n,all_: min(n,all_/len(P))
+    def some(n): return int(n)+(R.random()<n%1)
     for i,(p,a,b) in enumerate(P):
-        fill.append(spot(p,a,b,34.))
-        for q,c,d in P[i+1:]:
-            g=math.dist(p,q)
-            if g<95 and min(b,d)>max(a,c): n=max(1,round(g/40)); fill+=[spot([F.lerp(u,v,(k+1)/(n+1)) for u,v in zip(p,q)],max(a,c),min(b,d),30.) for k in range(n)]
-    edge=[]
-    for i,(p,a,b) in enumerate(P):   # round every patch, where no other patch burns
-        for k in range(6):
-            t=k*math.tau/6+i; x=[p[0]+34*math.cos(t),p[1]+34*math.sin(t),p[2]]
-            if all(math.dist(x,q)>40 for j,(q,_,_) in enumerate(P) if j!=i): edge.append((x,[math.cos(t),math.sin(t),0.],math.dist(x,mid),0,a,b))
+        for _ in range(some(most(FILL,500))):
+            d,t=R.random(),R.random()*math.tau; x=[p[0]+SPREAD*d*math.cos(t),p[1]+SPREAD*d*math.sin(t),p[2]]; x=lies(p,x) if lies else x
+            if x: fill.append((x,[0.,0.,1.],math.dist(x[:2],mid[:2]),max(10.,30.*(1-d)),a,b))
+        for _ in range(some(most(EDGE_,400))):
+            t=R.random()*math.tau; x=[p[0]+SPREAD*math.cos(t),p[1]+SPREAD*math.sin(t),p[2]]
+            if any(math.dist(x[:2],q[:2])<SPREAD-.6 and min(b,d)>max(a,c) for j,(q,c,d) in enumerate(P) if j!=i): continue
+            x=lies(p,x) if lies else x
+            if x: edge.append((x,[math.cos(t),math.sin(t),0.],math.dist(x,mid),0,a,b))
     return core,fill,edge,mid
 def plume(core):
     """CS2 hangs the tall gas flames on the fire as a whole, once, in its middle; only the low flames sit on every patch."""
@@ -109,23 +117,35 @@ def add(scene,file,files,Q,E,extras=None,tell=None,light=None,only=None):
     if not P: return 0
     old=[o for o in scene.objects if (o.get('mvm_vpcf') or '').startswith(FX+'molotov_') and any(k in o['mvm_vpcf'] for k in PATCH)]
     for o in old: o.hide_render=True; o.animation_data_clear(); o.hide_render=True   # the importer's own flames
-    turn=SOURCE_TO_BLENDER.to_3x3(); at=impacts.camera_path(scene); R=random.Random(E['seed']); doc={}
+    turn=SOURCE_TO_BLENDER.to_3x3(); back=turn.inverted(); at=impacts.camera_path(scene); R=random.Random(E['seed']); doc={}
     sort={'%s-%s'%(x['entity'],x['serial']):'incendiary_' if x['incendiary'] else 'molotov_' for x in K}   # CS2 draws the two with files of their own
     col=bpy.data.collections.new('Recorded fire flames'); (scene.collection.children.get('Effects') or scene.collection).children.link(col); born=[]; bursts=[]; lamps=[]
     def metres(v): return turn@Vector(v)
-    room={}   # how much brighter each fire is for being indoors
+    def source_view(at,t):
+        """Which way the camera looks, in game space."""
+        return back@-at(min(max(int(t),1),N)).to_3x3().col[2]
+    ground=impacts.Solid(scene,[source_position(p) for _,cells in P.values() for p,_,_ in cells]) if E['soft'] else None
+    def lies(p,x):
+        """The files put every point on the ground below it. One behind a wall, or with no ground near its patch's height, isn't there."""
+        a=source_position((p[0],p[1],p[2]+15)); d=source_position((x[0],x[1],p[2]+15))-a; tree=ground.tree
+        if d.length>1e-6 and tree.ray_cast(a,d.normalized(),d.length)[0]: return None
+        hit=tree.ray_cast(a+d,Vector((0,0,-1)),60*U)[0]; return [x[0],x[1],p[2]+15-(a.z-hit.z)/U] if hit else None
+    lies=lies if ground and ground.tree else None; room={}   # how much brighter each fire is for being indoors
     for key,(f0,cells) in sorted(P.items()):
-        core,fill,edge,mid=spots(cells); near=light(source_position(mid)) if light else (1.,)*3; room[key]=1+(E['indoors']-1)*lamplit(near); print('ONE fire',key,'light there',[round(float(x),2) for x in near],'%.2f times as bright'%room[key])
+        core,fill,edge,mid=spots(cells,random.Random(key),lies); near=light(source_position(mid)) if light else (1.,)*3; room[key]=1+(E['indoors']-1)*lamplit(near); print('ONE fire',key,'light there',[round(float(x),2) for x in near],'%.2f times as bright'%room[key])
         own_=sort.get(key,'molotov_'); doc.update({own_+k:files.read(FX+own_+k+'.vpcf') for k in(*PATCH,*BETWEEN,*EDGE) if own_+k not in doc})
         for kinds,S,own in((PATCH,plume(core),True),(BETWEEN,fill,False),(EDGE,edge,False)):
-            for k in (own_+z for z in kinds):
+            for k in (own_+z for z in kinds if own_+z not in NOT):
                 e=next(e for e in F.on(doc[k],'Emitters')); n_=e.get('m_flEmissionDuration'); stop=n_.get('m_flMultFactor',1.)*LASTS[own_] if isinstance(n_,dict) and n_.get('m_nType')=='PF_TYPE_CONTROL_POINT_COMPONENT' else 1e9; per=E['fill'] if S is fill else E['edge'] if S is edge else 1.
                 for x,out,d,size,a,b in S:
                     t=max(a,1-1.6/dt)+R.random()*.1/dt   # what already burns in the first frame started before it
                     while t<=b:
+                        far=1. if S is not edge else min(max((.5-sum(z*w for z,w in zip(source_view(at,t),out)))/.5,0),1)   # the edge on the far side, seen from inside the fire, isn't drawn
                         age=(t-f0)*dt; rate=F.num(e.get('m_flEmitRate'),None,age)*(F.num(e['m_flScalePerParentParticle']) if 'm_flScalePerParentParticle' in e else 1.)*per
                         if rate<=.01 or age>stop: break
-                        born.append((t,k,x,out,d,size,age,b,room[key],LASTS[own_])); t+=R.uniform(.6,1.4)/(rate*dt)
+                        y,speed=([x[0]+R.uniform(-5,5),x[1]+R.uniform(-5,5),x[2]+LIFT],0.) if S is fill else ([x[0],x[1],x[2]+EDGE_LIFT],R.uniform(*EDGE_IN)) if S is edge else (x,0.)
+                        if far>=1 or R.random()<far: born.append((t,k,y,out,d,size,age,b,room[key],LASTS[own_],speed))
+                        t+=R.uniform(.6,1.4)/(rate*dt)
         if f0>1-2/dt and E['burst']: bursts.append((f0,mid,own_))
         lamps.append((key,cells,mid))
     born.sort(key=lambda b:b[0]); live=[]; i=0; mats={}; drawn=most=0
@@ -135,11 +155,10 @@ def add(scene,file,files,Q,E,extras=None,tell=None,light=None,only=None):
         for k in('x','tail'):
             if k in s: s[k]=list(turn@Vector(s[k]))
         return s
-    ground=impacts.Solid(scene,[source_position(p) for _,cells in P.values() for p,_,_ in cells]) if E['soft'] else None
     for f in range(1,N+1):
         if tell and f%10==1: tell('Building the flames, frame %d of %d'%(f,N))   # ten minutes for a big fire up close
         while i<len(born) and born[i][0]<=f:
-            t,k,x,out,d,size,age,end,z_,lasts=born[i]; z=Flame(doc[k],x,out,R,age,size,d,lasts); z.name=k; z.room=z_; live.append((t,end,z)); i+=1; back=(f-t)*dt
+            t,k,x,out,d,size,age,end,z_,lasts,speed=born[i]; z=Flame(doc[k],x,out,R,age,size,d,lasts,speed); z.name=k; z.room=z_; live.append((t,end,z)); i+=1; back=(f-t)*dt
             if f==1:
                 while back>0: z.step(min(back,.02)); back-=.02
         S=[]; keep=[]
@@ -158,7 +177,7 @@ def add(scene,file,files,Q,E,extras=None,tell=None,light=None,only=None):
                 if s['bloom'] and not E['glow']: continue
                 r=s['r']; heat,left=cooling((f-t)*dt,E) if end is None and s['lit']<.5 else (1.,1.)
                 for a,b in getattr(z,'limits',()): r=min(max(r,a),b)
-                solid=1. if end is None or s['lit']>=.5 else 1-E['clear']; S.append((place(dict(s,blood=True,r=r*(E['burst_size'] if end is None else E['size'])*(E['ground_size'] if 'groundfire_main' in kind_ else 1.),a=min(1,s['a']*gone*solid)*left,power=s['power']*heat*(1. if s['lit']>=.5 else E['burst_strength'] if end is None else E['strength']*z.room*(E['edge_strength'] if 'outline' in kind_ else 1.)/solid))),light_))
+                solid=1. if end is None or s['lit']>=.5 else 1-E['clear']; S.append((place(dict(s,blood=True,c=tuple(x*y for x,y in zip(s['c'],E['tint'])) if 'outline' not in kind_ and end is not None else s['c'],r=r*(E['burst_size'] if end is None else E['size'])*(E['ground_size'] if 'groundfire_main' in kind_ else 1.),a=min(1,s['a']*gone*solid)*left,power=s['power']*heat*(1. if s['lit']>=.5 else E['burst_strength'] if end is None else E['strength']*z.room*(E['edge_strength'] if 'outline' in kind_ else 1.)/solid))),light_))
         live=keep
         if E['halo']:
             for f0,mid,own_ in bursts:

@@ -32,11 +32,12 @@
       "exposure": 0.6
     },
     "effects": {
-      "fire_cover": 3.0,
+      "fire_cover": 0.2,
+      "fire_strength": 0.8,
       "fire_colour": [
         1.0,
-        0.75,
-        0.15
+        0.85,
+        0.3
       ]
     }
   }
