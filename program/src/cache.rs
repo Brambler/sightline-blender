@@ -29,18 +29,40 @@ fn entries(dir: &Path) -> impl Iterator<Item = (String, PathBuf)> {
         .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
 }
 
+/// `clearing-<process>`: that program is emptying the cache now.
+const CLEARING: &str = "clearing-";
+
+fn number(name: &str, what: &str) -> Option<u32> {
+    name.strip_prefix(what)?.parse().ok()
+}
+
+/// Say that a run needs the cache, by its folder of notes, unless the cache
+/// is being emptied. Both say so first and look second, so one of them sees
+/// the other.
+pub fn enter(dir: &Path) -> bool {
+    let notes = dir.join(format!("run-{}", std::process::id()));
+    let made = fs::create_dir_all(&notes).is_ok();
+    let busy = entries(dir).any(|(n, _)| number(&n, CLEARING).is_some_and(crate::work::is_ours));
+    if busy && made {
+        let _ = fs::remove_dir_all(notes);
+    }
+    !busy
+}
+
 /// Clear what ended runs left: their notes, and half-made exports, which
 /// can be several GB. Those don't say whose they are, so they stay while a
 /// run is at work. Says whether none is.
 pub fn tidy(dir: &Path) -> bool {
     let mut free = true;
     for (name, path) in entries(dir) {
-        if let Some(pid) = name.strip_prefix("run-").and_then(|p| p.parse().ok()) {
+        if let Some(pid) = number(&name, "run-") {
             if crate::work::is_ours(pid) {
                 free = false;
             } else {
                 let _ = fs::remove_dir_all(path);
             }
+        } else if number(&name, CLEARING).is_some_and(|pid| !crate::work::is_ours(pid)) {
+            let _ = fs::remove_dir_all(path);
         }
     }
     if free {
@@ -61,11 +83,19 @@ pub fn size(dir: &Path) -> u64 {
 }
 
 pub fn clear(dir: &Path) -> Result<(), String> {
+    let me = format!("{CLEARING}{}", std::process::id());
+    fs::create_dir_all(dir.join(&me)).map_err(|e| format!("The folder can't be changed: {e}."))?;
+    let cleared = empty(dir, &me);
+    let _ = fs::remove_dir(dir.join(me));
+    cleared
+}
+
+fn empty(dir: &Path, me: &str) -> Result<(), String> {
     if !tidy(dir) {
         return Err("A render is using them. Try again when it has finished.".into());
     }
     let mut left = None;
-    for (name, path) in entries(dir).filter(|(n, _)| n != MARK) {
+    for (name, path) in entries(dir).filter(|(n, _)| n != MARK && n != me) {
         let gone = match fs::symlink_metadata(&path) {
             Ok(m) if m.is_dir() => fs::remove_dir_all(&path),
             _ => fs::remove_file(&path),
@@ -115,8 +145,17 @@ mod tests {
         other.kill().unwrap();
         other.wait().unwrap();
         assert!(!has("map-export-a1") && has("my-map-export-b") && has("de_x-0123"));
+        // While the cache is emptied no run begins, and one that began keeps it.
+        let emptying = dir.join(format!("{CLEARING}{}", std::process::id()));
+        fs::create_dir(&emptying).unwrap();
+        assert!(!enter(&dir) && !has(&me));
+        fs::remove_dir(&emptying).unwrap();
+        fs::create_dir(dir.join("clearing-4294967290")).unwrap();
+        assert!(enter(&dir) && has(&me) && clear(&dir).is_err() && !emptying.exists());
+        assert!(has("de_x-0123") && !has("clearing-4294967290"));
+        fs::remove_dir(dir.join(&me)).unwrap();
         clear(&dir).unwrap();
-        assert!(!has("de_x-0123") && has(MARK));
+        assert!(!has("de_x-0123") && has(MARK) && !emptying.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -139,8 +139,8 @@ pub fn background(blender: &Path, worker: &Path, args: &[OsString]) -> Command {
     .arg("--")
     .args(args)
     // The worker ends itself when this program is gone, however it went
-    // (`with_its_program` in run.py). A job object can't do it: the
-    // Microsoft Store's Blender steps out of every job it is started in.
+    // (`with_its_program` in run.py). A job object can't do it:
+    // the Microsoft Store's Blender isn't in the job of whoever starts it.
     .env("SIGHTLINE_BLENDER_PROGRAM", std::process::id().to_string())
     .current_dir(own_folder(blender))
     // Not this program's own: Sightline takes the folder for busy while

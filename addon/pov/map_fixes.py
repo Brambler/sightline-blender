@@ -9,7 +9,8 @@
  no tint       F_NOTINT: a part of a coloured prop that keeps its own colour. The importer painted it too, so the concrete foot of Nuke's yellow posts came out brown
  self lit      a surface that glows somewhere (lamps, windows, vending machines) got no stored light at all, so whatever does not glow on it was black: the end caps of Nuke's tube lamps
 Left out: depth feather (steam fading where it meets a wall) and fog on steam. Textures come from the installed game into `folder`, kept local."""
-import bpy,os,subprocess
+import bpy,os
+import game_files
 U=.0254
 def vm(m):
     v=m.get('vmat'); return v.to_dict() if v is not None and hasattr(v,'to_dict') else None
@@ -24,7 +25,7 @@ def fetch(names,folder,cli,pak,maps=()):
     miss=[n for n in names if not os.path.exists(os.path.join(folder,n[:-5]+'.png'))]
     for src in (pak,*maps):
         for k in range(0,len(miss),30):
-            subprocess.run([cli,'-i',src,'-o',folder,'-d','-f',','.join(x+'_c' for x in miss[k:k+30])],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=600)
+            game_files.export(cli,src,miss[k:k+30],folder)
         miss=[n for n in miss if not os.path.exists(os.path.join(folder,n[:-5]+'.png'))]
         if not miss: break
     return miss

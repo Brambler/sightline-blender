@@ -16,7 +16,6 @@ import zstandard
 from . import absent, doors, doubles, eyes, families, files, mapfix, pov, take
 from .files import Stop, file_of, open_scene, read_json, room, sha256, write_json
 
-ZSTD = b"\x28\xb5\x2f\xfd"
 CACHE_GB = 12      # one map takes 5 to 11
 PATHS = re.compile(r"[A-Za-z]:[\\/]|/(?:home|Users|mnt|tmp)/")
 
@@ -239,16 +238,7 @@ def drop_empty_libraries():
 
 def notes_of_this_pc(blend):
     """Texts in a saved scene that name a home folder. There should be none."""
-    found, tail = [], b""
-    with blend.open("rb") as f:
-        packed = f.read(4) == ZSTD
-        f.seek(0)
-        data = zstandard.ZstdDecompressor().stream_reader(f, read_across_frames=True) if packed else f
-        while block := data.read(1 << 20):
-            text = tail + block
-            found += [m[0][:120].decode("utf-8", "replace") for m in HOME.finditer(text)]
-            tail = text[-1100:]
-    return found
+    return files.texts_in(blend, HOME)
 
 
 def keep_textures(base):

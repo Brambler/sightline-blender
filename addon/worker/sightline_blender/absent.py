@@ -28,8 +28,8 @@ def convert(command,folder,name,seconds):
     """Have the game's file `name` made in `folder`, whole or not at all: a converter may be stopped halfway. Says whether it is there."""
     os.makedirs(folder,exist_ok=True); to=os.path.join(folder,name)
     with tempfile.TemporaryDirectory(dir=folder,prefix='part-',ignore_cleanup_errors=True) as part:
-        try: subprocess.run([*command,'-o',part],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=seconds)
-        except (OSError,subprocess.TimeoutExpired): return False
+        try: subprocess.run([*command,'-o',part],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=seconds,check=True)
+        except (OSError,subprocess.SubprocessError): return False
         if not os.path.exists(made:=os.path.join(part,name)): return False
         os.makedirs(os.path.dirname(to),exist_ok=True); os.replace(made,to); return True
 def listing(cli,vpk,folder):

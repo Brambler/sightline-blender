@@ -12,7 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon/worker"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import made_up_shot
 import run
-from sightline_blender import absent, files, folder, parcel, take, world
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon/pov"))
+import game_files
+from sightline_blender import absent, files, folder, look, parcel, take, world
 
 
 def refused(what, call):
@@ -122,13 +124,45 @@ with TemporaryDirectory() as t:
     c.type = "CUSTOM"
     refused("a camera with code", lambda: by_button(check))
     bpy.data.cameras.remove(c)
+    line = bpy.data.linestyles.new("coded")
+    line.use_nodes = True
+    s = line.node_tree.nodes.new("ShaderNodeScript")
+    refused("a script node in a line style", lambda: by_button(check))
+    bpy.data.linestyles.remove(line)
     by_button(check)
+
+    # A scene is read for other computers' names before Blender opens it, wherever in it the name stands.
+    saved = t / "named/x/scene.blend"
+    saved.parent.mkdir(parents=True)
+    group = bpy.data.node_groups.new("import", "GeometryNodeTree")
+    group.use_fake_user = True                        # else it isn't saved
+    text = group.nodes.new("FunctionNodeInputString")
+    for name, bad in ((r"\\pc.invalid\share\a.obj", True), ("//pc.invalid/share/a.obj", True), (r"\/10.0.0.7\x y\a.obj", True),
+                      ("//textures/a.b/c.png", False), ("https://docs.blender.org/manual/", False), (r"C:\\my.files\\abc\\d", False)):
+        text.string = name
+        for packed in (False, True):
+            bpy.ops.wm.save_as_mainfile(filepath=str(saved), compress=packed, copy=True)
+            parcel.before_opening(saved)
+            if bad:
+                refused(name, lambda: by_button(lambda: parcel.before_opening(saved)))
+            else:
+                by_button(lambda: parcel.before_opening(saved))
+    bpy.data.node_groups.remove(group)
+    put(saved)
+    refused("something else than a scene", lambda: by_button(lambda: parcel.before_opening(saved)))
 
     # What a converter leaves when it is stopped halfway isn't taken for the whole.
     slow = [sys.executable if "python" in Path(sys.executable).name else str(next(Path(sys.prefix).glob("**/python.exe"))), "-c",
             "import sys, time, pathlib; p = pathlib.Path(sys.argv[-1], 'a.txt'); p.write_text('half'); time.sleep(float(sys.argv[1])); p.write_text('whole')"]
     assert not absent.convert([*slow, "30"], str(t / "made"), "a.txt", 3) and not list((t / "made").iterdir())
     assert absent.convert([*slow, "0"], str(t / "made"), "a.txt", 30) and [f.read_text() for f in (t / "made").iterdir()] == ["whole"]
+    broken = [slow[0], "-c", "import sys, pathlib; pathlib.Path(sys.argv[-1], 'b.txt').write_text('half'); sys.exit(1)"]
+    assert not absent.convert(broken, str(t / "made"), "b.txt", 30) and not (t / "made/b.txt").exists()
+    end = b"\0\0\0\0IEND\xaeB`\x82"
+    for name, data, good in (("a.png", b"\x89PNG" + end, True), ("b.png", b"\x89PNG half", False), ("a.glb", b"glTF\2\0\0\0\x0e\0\0\0xx", True),
+                             ("b.glb", b"glTF\2\0\0\0\x0e\0\0\0x", False), ("a.vpcf", b"x", True), ("b.vpcf", b"", False)):
+        (t / name).write_bytes(data)
+        assert game_files.whole(str(t / name)) == good, name
 
     # Sizes, and names that become paths.
     big = t / "big.json"
@@ -152,6 +186,9 @@ with TemporaryDirectory() as t:
         assert files.read_json(coded / "version.json").get("changed") == about.get("changed"), name
 
     doc = json.loads(shot.read_text(encoding="utf-8"))
+    far = {**doc, "kills": [{**(doc["kills"] or [{}])[0], "frame": n} for n in (0, 1, doc["time"]["frames"], doc["time"]["frames"] + 1)]}
+    shot.write_text(json.dumps(far), encoding="utf-8")
+    assert [k["frame"] for k in look.Shot(shot.parent).kills] == [1, doc["time"]["frames"]]
     for change in ({"map": "../../x"}, {"map": "a" * 65}, {"map": None}, *({"time": {**doc["time"], "frames": n}} for n in (0, 10**9, "16", 1.5, True))):
         shot.write_text(json.dumps({**doc, **change}), encoding="utf-8")
         refused(change, lambda: folder.Folder(t / "whole", addon))

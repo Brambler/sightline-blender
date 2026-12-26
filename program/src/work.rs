@@ -227,6 +227,12 @@ impl Run {
         let _ = fs::remove_file(folder.join("cancel"));
         if let Some(cache) = cache::folder() {
             cache::tidy(&cache);
+            if !cache::enter(&cache) {
+                let why = "What is kept of the maps is being cleared. Try again in a moment.";
+                let id = std::env::var("SIGHTLINE_ADDON_RUN").ok();
+                let _ = say(folder, &id, "failed", why);
+                return Err(FAILED);
+            }
         }
         let log = folder.join("log.txt");
         if fs::metadata(&log).is_ok_and(|m| m.len() > MOST_LOG) {

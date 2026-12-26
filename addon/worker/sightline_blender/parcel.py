@@ -17,7 +17,7 @@ from pathlib import Path
 import bpy
 
 from . import render
-from .files import Stop, file_of, from_sightline, open_scene, read_json, sha256, write_json
+from .files import Stop, file_of, from_sightline, open_scene, read_json, sha256, texts_in, write_json
 
 FORMAT = "sightline-render-job"
 FIELDS = {"format", "version", "blender", "engine", "scene", "frames_id", "frames", "fps", "size", "inputs"}
@@ -86,7 +86,7 @@ def trees(scene):
     """Every node tree there is, with the scene's own first."""
     yield from (t for t in [scene.compositing_node_group] if t)
     yield from bpy.data.node_groups
-    for kind in ("materials", "worlds", "lights"):
+    for kind in ("materials", "worlds", "lights", "linestyles"):
         yield from (i.node_tree for i in getattr(bpy.data, kind) if i.node_tree)
 
 
@@ -176,9 +176,23 @@ def writes_inside(root):
         for n in t.nodes:
             if n.bl_idname == "CompositorNodeOutputFile" and not n.mute:
                 names = [n.file_name, *(i.name for i in n.file_output_items)]
-                into = Path(bpy.path.abspath(n.directory)).resolve()
+                into = Path(os.path.normpath(bpy.path.abspath(n.directory)))
+                if into.drive.lower() == root.drive.lower():        # asking for another computer's folder would already tell it who is here
+                    into = into.resolve()
                 if not into.is_relative_to(root) or any(re.search(r"(^|[\\/])\.\.([\\/]|$)|^[\\/]|:", name) for name in names):
                     raise Stop(f"The scene's node {n.name} writes files outside this render's folder. Point it into the folder, or mute it.")
+
+
+# A computer with a dot in its name, or its number: \\\\pc.example\\share or //pc.example/share. Not https://, nor //textures/x.png.
+OTHER_PC = re.compile(rb"(?:\\\\|\\/|/\\|(?<![:\w])//)[\w-]{1,63}\.[\w.@-]{2,250}[\\/][\w $.-]{3}")
+
+
+def before_opening(blend):
+    """Blender looks for a scene's files while it opens it, so a scene from somebody else is read for other computers' names first. A name put together
+    from pieces isn't found, nor one without a dot, which only this network knows."""
+    if from_sightline() and texts_in(blend, OTHER_PC, (b"\\\\", b"\\/", b"/\\", b"//")):
+        raise Stop(f"{blend.parent.name}/{blend.name} names another computer, so Sightline doesn't open it. "
+                   "Only do so yourself, in Blender, if you know who made it.")
 
 
 def reads_no_other_pc(root):

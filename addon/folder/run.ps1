@@ -16,6 +16,12 @@ if (-not $blender) {
 if (-not $blender) { Write-Output 'Blender was not found. Install Blender 5.3, or set BLENDER to its blender.exe.'; exit 2 }
 if ($args.Count -eq 0) { Write-Output "Say what to do: new, preview, render or check. See $root\START_HERE.md"; exit 2 }
 $rest = @($args | Select-Object -Skip 1)
+# Windows also looks for a program's libraries in the folder it is started from, so Blender starts from Windows' own. Paths are meant from here.
+$files = '--settings', '--change', '--local', '--recording', '--job', '--into'
+for ($i = 1; $i -lt $rest.Count; $i++) {
+    if ($files -contains $rest[$i - 1]) { $rest[$i] = [IO.Path]::GetFullPath([IO.Path]::Combine($PWD.ProviderPath, $rest[$i])) }
+}
+Set-Location -LiteralPath $env:SystemRoot
 $all = @('--background', '--factory-startup', '--disable-autoexec', '--python-exit-code', '1', '--python', $worker, '--', $args[0], $root) + $rest
 & $blender @all 2>&1 | Out-Null
 $code = $LASTEXITCODE

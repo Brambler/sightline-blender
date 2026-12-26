@@ -398,3 +398,7 @@ What could be shown earlier, in the order of what it saves. None of it has been 
   first surface picture is read, and it tells the user whether the shot is framed as they meant.
 - **A few minutes later:** the same frame with its own surfaces, if the pictures of what the camera sees are read first.
 - To shorten it instead: read several pictures at once, and find out what the three minutes after the last picture are spent on.
+
+## Reading a scene before Blender opens it (25 December)
+
+Opening a scene that names a file on another computer makes Windows sign in there, so `parcel.before_opening` reads a scene from somebody else for such names first. The whole scene has to be unpacked for that: 0.75 GB in 2.7 s and 1.64 GB in 5.6 s, a bit less than half of it the unpacking. One regular expression over the same bytes took 26 to 82 s; looking for the four ways a name can begin with `bytes.find`, and trying the expression only there, made the difference. Four real scenes gave no false alarm. A name put together from pieces, or one without a dot, isn't found.

@@ -34,7 +34,7 @@ pub struct Asked {
 pub fn is_version(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 120
-        && !name.starts_with('.')
+        && !name.starts_with(['.', '-'])
         && !name.ends_with('.')
         && name
             .chars()
@@ -219,7 +219,16 @@ mod tests {
             Task::Finish("001-night".into())
         );
         assert!(ask(finish(json!({"mood": "night"}), "001-night")).is_err());
-        for bad in ["", "..", "a/b", "a\\b", "C:x", ".hidden", "a b"] {
+        for bad in [
+            "",
+            "..",
+            "a/b",
+            "a\\b",
+            "C:x",
+            ".hidden",
+            "a b",
+            "--preview",
+        ] {
             assert!(ask(finish(json!({}), bad)).is_err(), "{bad:?}");
         }
     }

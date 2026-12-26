@@ -186,6 +186,35 @@ def open_scene(blend):
     bpy.ops.wm.open_mainfile(filepath=str(blend), load_ui=False)
 
 
+def places(text, word):
+    at = text.find(word)
+    while at >= 0:
+        yield at
+        at = text.find(word, at + 1)
+
+
+def texts_in(blend, pattern, starts=None):
+    """What `pattern` (bytes) finds in a saved scene, packed or not, without opening it. starts: the few ways a match can begin; looking for those first
+    takes a few seconds for a big scene instead of a minute."""
+    import zstandard
+    found, tail = [], b""
+    with blend.open("rb") as f:
+        head = f.read(7)
+        f.seek(0)
+        if head != b"BLENDER" and not head.startswith(b"\x28\xb5\x2f\xfd"):
+            raise Stop(f"{blend.name} isn't a scene this Blender saves.")
+        data = f if head == b"BLENDER" else zstandard.ZstdDecompressor().stream_reader(f, read_across_frames=True)
+        while block := data.read(1 << 22):
+            text = tail + block
+            if starts is None:
+                hits = pattern.finditer(text)
+            else:
+                hits = filter(None, (pattern.match(text, at) for s in starts for at in places(text, s)))
+            found += [m[0][:120].decode("utf-8", "replace") for m in hits]
+            tail = text[-1100:]
+    return found
+
+
 def file_of(item):
     """Where a picture, sound or volume of the open scene is. A scene saved on Windows names it with backslashes."""
     import bpy

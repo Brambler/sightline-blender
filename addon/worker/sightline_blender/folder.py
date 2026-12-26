@@ -345,6 +345,8 @@ class Folder:
             raise Stop("--copy-scene goes with --from and nothing else: the scene is taken as it is.")
         if copy_scene and not (source / "scene.blend").is_file():
             raise Stop(f"{source.name} has no scene yet. Preview it first.")
+        if copy_scene:
+            parcel.before_opening(source / "scene.blend")
         if name:
             label = name
         elif named or source is None:
@@ -443,6 +445,7 @@ class Folder:
             if not blend.is_file() or sha256(blend) != found["scene"]["sha256"]:
                 raise Stop("base/scene.blend was changed. It must stay as it was made: put the original back.")
             job.step("open", "Opening the scene")
+            parcel.before_opening(blend)
             open_scene(blend)
             parcel.check_opened(self.root)
             return found
@@ -488,10 +491,16 @@ class Folder:
                            "making the scene again would throw away what was done by hand.")
             if not changed:
                 job.step("open", "Opening the scene")
+                parcel.before_opening(blend)
                 open_scene(blend)
                 parcel.check_opened(self.root)
                 self.same_blender({"blender": state["blender"]})
                 if by_hand:
+                    part = folder / f".scene-{os.getpid()}.blend"
+                    world.save(part)                   # Blender's own save names this user's folders in it
+                    os.replace(part, blend)
+                    open_scene(blend)
+                    found = sha256(blend)
                     state.update(sha256=found, by_hand=True, frames_id=world.digest(found))
                     write_json(state_file, state)
                 return state, values
@@ -499,14 +508,16 @@ class Folder:
             raise Stop(f"{folder.name} has frames but not the scene they came from. Make a new version from it.")
         script = folder / "change.py"
         if script.is_file() and from_sightline():      # a render folder is treated like a download
-            raise Stop(f"{folder.name} has code of its own, change.py, which Sightline doesn't run. If you know what it does, run "
-                       f"tools\\run.cmd preview {folder.name[:3]} in the render's folder once; Sightline can go on from there.")
+            raise Stop(f"{folder.name} has code of its own, change.py, which Sightline doesn't run. If this folder is yours, or you trust "
+                       f"whoever made it with your PC, run tools\\run.cmd preview {folder.name[:3]} in it once; Sightline can go on from there.")
         if not lifelike.TEXTURES.is_dir():
             self.guide()
         self.base(local, job)
         recipe = self.recipe(folder)
         shot = look.Shot(self.root / "shot")
         job.step("look", "Applying the look")
+        if (folder / SKY_FILE).is_file():
+            parcel.before_opening(folder / SKY_FILE)
         look.apply(shot, values, folder / SKY_FILE if (folder / SKY_FILE).is_file() else None)
         parcel.check_opened(self.root)                 # the look's sky is a scene too
         if script.is_file():

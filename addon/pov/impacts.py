@@ -1,9 +1,9 @@
 """Where bullets land: CS2's own sparks, dots, dust, chips and holes, played from the particle files of the installed game (fx_sim.py) and
 shown one set per frame. The surface decides which: each map material names its own. The hole darkens or lightens what is behind it, so it
 sits in the wall's own light and shade. Pictures and numbers are read from the local game into `folder` and stay there."""
-import bpy,os,re,json,math,random,subprocess,sys,time,numpy as np
+import bpy,os,re,json,math,random,sys,time,numpy as np
 from mathutils import Vector,Quaternion,Matrix,Euler
-import fx_sim as F
+import fx_sim as F,game_files
 U=.0254
 # surface: effect, hole pictures and their widths in units (from CS2's decal materials)
 METAL=[('metal/metal%d'%i,6.6) for i in(1,2,3,4)]; CONCRETE=[('concrete/concrete%d'%i,w) for i,w in((1,5.8),(2,6.9),(3,6.9),(4,6.9),(5,6.9))]; PLASTER=[('plaster/plaster%d'%i,w) for i,w in((1,9.2),(2,8.1),(3,5.8),(4,6.9))]
@@ -22,7 +22,7 @@ class Files:
     def __init__(s,folder,cli,pak): s.d,s.cli,s.pak,s.doc,s.pic=folder,str(cli),str(pak),{},{}; os.makedirs(folder,exist_ok=True)
     def fetch(s,names):
         miss=[n for n in dict.fromkeys(names) if not any(os.path.exists(os.path.join(s.d,p)) for p in(n,n[:-5]+'.png',n[:-5]+'.mks'))]
-        for k in range(0,len(miss),40): subprocess.run([s.cli,'-i',s.pak,'-o',s.d,'-d','-f',','.join(x+'_c' for x in miss[k:k+40])],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=600)
+        for k in range(0,len(miss),40): game_files.export(s.cli,s.pak,miss[k:k+40],s.d)
     def read(s,n):
         if n not in s.doc:
             from blender_take_skins import parse_kv3
@@ -38,7 +38,7 @@ class Files:
         """CS2's stone chips: [(corners in units, triangles, normals, colours)]"""
         if hasattr(s,'lumps'): return s.lumps
         g=os.path.join(s.d,name[:-5]+'.glb')
-        if not os.path.exists(g): subprocess.run([s.cli,'-i',s.pak,'-o',s.d,'-d','-f',name+'_c','--gltf_export_format','glb','--gltf_export_materials'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=600)
+        if not os.path.exists(g): game_files.export(s.cli,s.pak,[name],s.d,'--gltf_export_format','glb','--gltf_export_materials')
         s.lumps=[]; b=open(g,'rb').read(); n=int.from_bytes(b[12:16],'little'); j=json.loads(b[20:20+n]); raw=b[28+n:]; pic=next((i for i in j.get('images',[]) if '_color' in (i.get('uri') or '')),None); T=None
         if pic: i=bpy.data.images.load(os.path.join(os.path.dirname(g),pic['uri'])); i.scale(256,256); T=np.array(i.pixels[:]).reshape(256,256,4)[:,:,:3]; bpy.data.images.remove(i)
         def acc(k):

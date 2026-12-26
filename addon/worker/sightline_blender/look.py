@@ -29,7 +29,7 @@ class Shot:
         self.tracks = read_json(folder / "players.json")["players"]
         self.frames, self.fps = self.doc["time"]["frames"], self.doc["time"]["fps"]
         self.size = self.doc["size"]
-        self.kills = self.doc["kills"]
+        self.kills = [k for k in self.doc["kills"] if 1 <= k["frame"] <= self.frames]
         rows = np.loadtxt(small(folder / "camera.csv"), delimiter=",", skiprows=1, ndmin=2)
         self.camera = rows[:, 2:5]
         self.camera_angles = rows[:, 5:8]
