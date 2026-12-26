@@ -1,8 +1,9 @@
-//! The rows under Settings > Add-ons: Blender, and the map files kept.
+//! The rows under Settings > Add-ons: Blender, what the recorder needs, and
+//! the map files kept.
 
 use serde_json::json;
 
-use crate::{DONE, NOT_UNDERSTOOD, blender, cache, given, home};
+use crate::{DONE, NOT_UNDERSTOOD, blender, cache, given, home, recorder};
 
 fn tell(error: Option<&str>) -> u8 {
     let data = given("SIGHTLINE_ADDON_DATA");
@@ -15,6 +16,7 @@ fn tell(error: Option<&str>) -> u8 {
     row["id"] = "blender".into();
     row["label"] = name.into();
     let mut rows = vec![row];
+    rows.extend(recorder::row());
     if let Some((dir, size)) = cache::folder().map(|d| (d.clone(), cache::size(&d)))
         && size > 50_000_000
     {

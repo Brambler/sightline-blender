@@ -193,10 +193,15 @@ with TemporaryDirectory() as t:
         shot.write_text(json.dumps({**doc, **change}), encoding="utf-8")
         refused(change, lambda: folder.Folder(t / "whole", addon))
 
-for good in ("agents/models/a.glb", "a.glb", r"agents\a.glb"):
-    assert take.inside(good), good
-for bad in ("//pc/share/a.glb", r"\\pc\share\a.glb", "C:/a.glb", "C:a.glb", "../a.glb", "a/../../b.glb", "/a.glb", "", "a.glb:x"):
-    assert not take.inside(bad), bad
+for good in ("agents/models/a.glb", "a.glb"):
+    assert files.plain_name(good), good
+for bad in ("//pc/share/a.glb", r"agents\a.glb", r"\\pc\share\a.glb", "C:/a.glb", "C:a.glb", "../a.glb", "a/../../b.glb", "/a.glb", "", "a.glb:x"):
+    assert not files.plain_name(bad), bad
+
+for gone, there, said in ((0, 10, ""), (10, 0, "None of the players is in"), (1, 9, "1 of 10 players is not in"), (3, 7, "3 of 10 players are not in")):
+    note = take.missing({"players": there, "players_without_a_model": list(range(gone))})
+    assert note.startswith(said) and bool(note) == bool(gone), note
+assert take.missing({}) == ""
 
 home = str(Path.home())
 for text in (home, home.upper(), home.replace("\\", "/"), home.replace("\\", "\\\\")):

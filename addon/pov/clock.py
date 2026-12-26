@@ -21,6 +21,39 @@ def measure(frames,poses):
     missing=round(want[-1][0])+ahead-max(got)
     if missing>2: raise ValueError(f'the recording stops {missing} ticks before the shot does')
     return ahead-max(missing,0),d,u
+def rows(take): return list(csv.DictReader(open(os.path.join(str(take),'frames.csv'),encoding='utf-8-sig')))
+def whole(take,first,last,ahead):
+    """Is every tick of the shot (both included) in the recording? `ahead`: how far its names are ahead, as Sightline found it. Its own word
+    `status` doesn't count: one that ends at the player's death says failed and holds all the same what is needed."""
+    got={int(r['demo_tick'])-ahead for r in rows(take)}; lost=[t for t in range(first,last+1) if t not in got]
+    if lost: raise ValueError(f"the recording lacks {len(lost)} of the shot's {last+1-first} ticks")
+def settle(take):
+    """Make a working copy whole: a recording that broke off can end with half a line, or have a row or a picture more in one file than in another."""
+    p=os.path.join(take,'scene.jsonl'); head,L=None,[]
+    for l in open(p,encoding='utf-8'):
+        try: r=json.loads(l)
+        except ValueError: break
+        if head is None: head=l
+        else: L.append((int(r['frame']),l))
+    R=[r for r in rows(take) if all(r.get(k) not in(None,'') for k in('demo_tick','camera_x','camera_y','camera_z','pitch','yaw','roll','fov'))]; n=min(len(R),len(L))
+    open(p,'w',encoding='utf-8',newline='\n').write(head.rstrip('\n')+'\n'+''.join(l.rstrip('\n')+'\n' for _,l in L[:n])); write(take,R[:n])
+    m=os.path.join(take,'manifest.json'); d=json.load(open(m,encoding='utf-8-sig')); d.update(status='completed',framesWritten=n); json.dump(d,open(m,'w',encoding='utf-8')); return n
+def write(take,R):
+    with open(os.path.join(take,'frames.csv'),'w',encoding='utf-8',newline='') as f: w=csv.DictWriter(f,list(R[0]),extrasaction='ignore'); w.writeheader(); w.writerows(R)
+def cameras(take):
+    """The recorded camera, a row a picture: tick, origin, and view and projection as in the hook's camera.json (rows first, looking down -z),
+    which a recording that broke off doesn't have. CS2's field of view is the width of a 4:3 picture."""
+    try: d=json.load(open(os.path.join(str(take),'manifest.json'),encoding='utf-8-sig')); wide=d['width']/d['height']
+    except(OSError,KeyError,ValueError): wide=16/9
+    out=[]
+    for r in rows(take):
+        try: x,y,z,p,w,o,fov=(float(r[k]) for k in('camera_x','camera_y','camera_z','pitch','yaw','roll','fov'))
+        except(TypeError,ValueError): break
+        sp,cp,sy,cy,sr,cr=(f(math.radians(a)) for a in(p,w,o) for f in(math.sin,math.cos))
+        ahead=(cp*cy,cp*sy,-sp); right=(-sr*sp*cy+cr*sy,-sr*sp*sy-cr*cy,-sr*cp); up=(cr*sp*cy+sr*sy,cr*sp*sy-sr*cy,cr*cp); e=(x,y,z); high=4/3/math.tan(math.radians(fov)/2); V=[]
+        for a in(right,up,tuple(-v for v in ahead)): V+=[*a,-sum(i*j for i,j in zip(a,e))]
+        out.append(dict(tick=int(r['demo_tick']),origin=e,view=V+[0,0,0,1],projection=[high/wide,0,0,0,0,high,0,0,0,0,-1,-1,0,0,-1,0]))
+    return out
 def rename(take,ahead):
     """Take `ahead` off every tick in a working copy of a recording: scene.jsonl and frames.csv."""
     if not ahead: return
@@ -32,6 +65,4 @@ def rename(take,ahead):
             if 'eventTick' in e: e['eventTick']-=ahead
         out.append(json.dumps(r,separators=(',',':')))
     open(p,'w',encoding='utf-8',newline='\n').write('\n'.join(out)+'\n')
-    p=os.path.join(take,'frames.csv'); R=list(csv.DictReader(open(p,encoding='utf-8-sig')))
-    with open(p,'w',encoding='utf-8',newline='') as f:
-        w=csv.DictWriter(f,list(R[0])); w.writeheader(); [w.writerow({**r,'demo_tick':int(r['demo_tick'])-ahead}) for r in R]
+    write(take,[{**r,'demo_tick':int(r['demo_tick'])-ahead} for r in rows(take)])

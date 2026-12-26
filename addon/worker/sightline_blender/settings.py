@@ -5,6 +5,8 @@ import json
 import math
 from pathlib import Path
 
+from .files import plain_name
+
 
 class BadSetting(ValueError):
     """A value the list doesn't allow. The message says what is allowed."""
@@ -130,7 +132,7 @@ def read_preset(schema, file):
         raise BadSetting("it holds text that can't be written") from None
     sky = p.pop("file", None)
     if sky is not None:
-        if not isinstance(sky, str) or Path(sky).name != sky or not sky.startswith(file.stem) or not (file.parent / sky).is_file():
+        if not plain_name(sky) or "/" in sky or not sky.startswith(file.stem) or not (file.parent / sky).is_file():
             raise BadSetting("the file that belongs to it isn't beside it")
         sky = file.parent / sky
     p.update(id=file.stem, kind=file.parent.name, path=file, sky=sky)
@@ -139,16 +141,17 @@ def read_preset(schema, file):
     return p
 
 
-def load_presets(schema, built_in, own=None, left_out=None):
+def load_presets(schema, built_in, own=None, left_out=None, strict=True):
     """{id: preset} from <folder>/<kind>/<id>.json, in the order they are shown. Every id is used once.
 
     `own` holds the user's own looks. One of those that is damaged, or has a name that is in use, is left out and goes
     into `left_out` as {id: why}; it never stops the others. A render's tools hold copies of them: the user's own win.
+    Those tools may also hold a look that an update dropped, with a setting that is gone: not `strict`, it is left out too.
     """
     found, left_out = {}, {} if left_out is None else left_out
     for folder in filter(None, (built_in, own)):
         for file in (f for kind in schema.kinds for f in sorted((folder / kind).glob("*.json"))):
-            mine = folder is own or file.stem.startswith(MINE)
+            mine = not strict or folder is own or file.stem.startswith(MINE)
             try:
                 p, other = read_preset(schema, file), found.get(file.stem)
                 if other and not (folder is own and other["id"].startswith(MINE) and own not in other["path"].parents):

@@ -6,11 +6,13 @@
 //! ```text
 //! sightline-blender setup list | do <row> | undo
 //! sightline-blender render run <request file>
+//! sightline-blender recorder read <demo> <first tick> <last tick> <recording>
 //! sightline-blender render action edit|save-look <folder> <version> [--name= --id= --into=]
 //! ```
 
 mod blender;
 mod cache;
+mod recorder;
 mod request;
 mod schema;
 mod setup;
@@ -36,6 +38,9 @@ fn main() -> ExitCode {
         ["setup", "do", row] => setup::act(row),
         ["setup", "undo"] => setup::undo(),
         ["render", "run", file] => run(Path::new(file)),
+        ["recorder", "read", demo, first, last, recording] => {
+            recorder::read(Path::new(demo), first, last, Path::new(recording))
+        }
         ["render", "action", id, folder, version, ref more @ ..] => {
             action(id, Path::new(folder), version, more)
         }

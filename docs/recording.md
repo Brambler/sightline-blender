@@ -55,6 +55,18 @@ All of these, or refuse it:
 - **A fire's first patch is missing from that journal**: where the bottle broke, with the tallest flames. `tools/extras` writes every patch with its first and last tick, and which fires came from an incendiary grenade (CS2 draws those with files of their own). `pov/fire.py` uses these; without them it falls back on the journal.
 - For fires, bullet holes, blood and scorch marks: `tools/extras <demo copy> <first tick> <last tick> <out.json>`.
 
+## When Sightline made it
+
+Since the add-on's package, Sightline records and checks, and hands the folder over with each request (`recording`, `recording_ahead`). Its side is written down in its `docs/addons.md`, "Recorder". Here:
+
+- `sightline-blender recorder read <demo> <first> <last> <recording>` runs both readers above and writes `smoke-journal.json` and `extras.json` into the recording.
+- **`status` doesn't count.** A shot that ends at the player's death ends the recording too: it says `failed`, has no `camera.json`, and its last lines can be half written. `clock.settle()` puts that right in the working copy, `clock.whole()` checks that every tick of the shot is there, and `clock.cameras()` works the camera out from `frames.csv` (the same as `camera.json` in eleven recordings: angles to 0.00001, places to 0.02 units).
+- **`recording_ahead`** is how many ticks the frames are named ahead. Sightline has found it; `clock.measure()` is only for a recording that comes without.
+- **Working copies stay in `<recording>/work`,** also what Blender and Python put aside for a moment (`pov.workroom`). Once the scene is saved and opened from the render folder, `progress.json` says `"recording_used": true`, and Sightline deletes the recording.
+- **No scene and no recording:** `"needs_recording": true`, and Sightline asks for CS2 again.
+
+A package with the hook is built only on request and only for this PC: `python tools/package.py <new folder> --recorder <parts>`.
+
 ## Names
 
 `scene.jsonl` holds SteamIDs and player names, and SourceMVM's importer writes the names into the scene, action slots included. `import_recording()` replaces them in its working copy **before** the import ("Player 1", "Player 2", ...), then searches the open scene and stops with an error if one is left (`private.py`). `search.py <scene.blend> <recording>` searches a saved file, uncompressed; it prints counts, never a name.

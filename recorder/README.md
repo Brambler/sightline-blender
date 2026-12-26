@@ -134,3 +134,14 @@ SOURCE:MVM and HLAE are MIT. The texts for everything compiled in are in `licenc
 listed in `licences/rust-crates.txt`, their texts are in `licences/rust-licences.txt` (`rust-licences.py`
 writes both). As in HLAE's own hook, files from Valve's Source SDK are compiled in
 (`src/Deps/release/prop`); those aren't covered by the MIT licence.
+
+## The two demo readers
+
+What a recording lacks and the demo has. Neither has network code of ours, and neither goes near a running CS2.
+
+| | From | SHA-256 of the one tested |
+|---|---|---|
+| `BlenderSmokeDemo.exe` | SOURCE:MVM `75cbf8d`, `src/FilmmakerDemoInfoGo/blendersmoke`, unchanged: `go build ./blendersmoke` | `1b81225ba14547ba4c20d142d34fbffa817beafc105bfa81c08e011f5f583e49` |
+| `extras.exe` | `tools/extras` here: `cargo build --release` | `e50365b1fbd140f0222205d4c3f249527c6acf9e10c71d820a335951cb3e6bb6` |
+
+Their licences are in `licences/reader-licences.txt` (`reader-licences.py` writes it).

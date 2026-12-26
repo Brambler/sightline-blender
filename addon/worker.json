@@ -1,6 +1,6 @@
 {
   "format": "sightline-blender-worker",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "shot_versions": [
     1,
     2

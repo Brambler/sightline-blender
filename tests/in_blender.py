@@ -22,9 +22,9 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "addon" / "worker")]
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 import made_up_shot  # noqa: E402
-from sightline_blender import doubles, families, look, parcel, pov, world  # noqa: E402
+from sightline_blender import doubles, families, look, parcel, pov, render, world  # noqa: E402
 from sightline_blender.check import check  # noqa: E402
-from sightline_blender.files import Job, Stop, read_json, sha256  # noqa: E402
+from sightline_blender.files import Job, NoRecording, Stop, read_json, sha256, write_json  # noqa: E402
 from sightline_blender.folder import Folder  # noqa: E402
 
 
@@ -505,8 +505,8 @@ def changed_by_hand(folder, one):
 
         preview(0)
         settings.write_text(json.dumps({**json.loads(chosen), "finish": {"exposure": 0.7}}), encoding="utf-8")
-        preview(2, f"versions/{mine.name}/scene.blend")
-        preview(2, f"versions/{mine.name}/scene.blend")
+        preview(2, "Your scene is safe")
+        preview(2, "Your scene is safe")
         settings.write_bytes(chosen)
         preview(0)
         # Its base folder is lost, and another version has it made again.
@@ -514,7 +514,7 @@ def changed_by_hand(folder, one):
         other = Job(OUT)
         folder.scene(folder.new(["night"], name=who), HERE_LOCAL, other)
         other.finish("done", "Made.")
-        preview(2, "changed by hand")
+        preview(0)
         for f in (OUT / "base").rglob("*"):
             f.chmod(0o777 if f.is_dir() else 0o666)
         shutil.rmtree(OUT / "base")
@@ -544,6 +544,99 @@ def in_one_go(away):
     assert told["result"]["frames"]["done"] == len(every) and (OUT / "versions" / made / told["result"]["clip"]).is_file()
     local.unlink()
     shutil.rmtree(away)
+
+
+def after_an_update(folder, finished, fast, job):
+    """No clip of two kinds of pictures: a half-drawn version draws its older ones again, and a finished one stays as it is."""
+    from sightline_blender import folder as module
+    real = module.pictures_id
+    records = lambda v: {int(f.stem): read_json(f)["recipe"] for f in (v / "records").glob("*.json")}
+    half = folder.new(["low-sun"], changes=[fast])
+    folder.make(half, HERE_LOCAL, job, frames=[1, 2, 3])
+    was, stays = (read_json(v / "scene.json")["frames_id"] for v in (half, finished))
+    module.pictures_id = lambda scene: world.digest(real(scene), "an update")
+    try:
+        assert folder.go_on(finished, 16)["frames_id"] == stays
+        receipt = folder.make(half, HERE_LOCAL, job, frames=[3, 4])
+        now = read_json(half / "scene.json")["frames_id"]
+        assert now != was and records(half) == {1: was, 2: was, 3: now, 4: now} and receipt["frames"]["done"] == 2, records(half)
+        found = check(folder)
+        assert not found["problems"] and found["older_pictures"] == 2, found
+        folder.make(half, HERE_LOCAL, job)
+        assert set(records(half).values()) == {now} and len(records(half)) == 16
+    finally:
+        module.pictures_id = real
+    assert folder.go_on(half, 16)["frames_id"] == now, "it is finished now"
+    (half / "scene.blend").chmod(0o644)
+    shutil.rmtree(half)
+
+
+def a_scene_that_was_lost(folder, finished, fast):
+    """A base scene that is gone or from another Blender is made again, finished versions stay whole, and Sightline always hears
+    that a recording is no longer needed: also when the run that used it ended right after its scene was in place."""
+    scene, info = OUT / "base" / "scene.blend", OUT / "base" / "info.json"
+    recording = OUT.parent / "a recording"
+    shutil.rmtree(recording, ignore_errors=True)
+    (recording / "work").mkdir(parents=True)
+    (recording / "work" / "copy").write_text("x")
+    given = {**HERE_LOCAL, "recording": str(recording)}
+    first = read_json(info)["scene"]["sha256"]
+    textures = {p.name for p in (OUT / "base" / "textures").iterdir()}
+    (OUT / "base" / "textures" / "of-an-older-one.png").write_bytes(b"x")
+
+    class Ended(BaseException):
+        pass
+
+    def ended(*_):
+        raise Ended
+
+    scene.chmod(0o644)
+    scene.unlink()
+    say, world.done_with_recording = world.done_with_recording, ended
+    version, silent = folder.new(["night"], changes=[fast]), Job(OUT)
+    try:
+        folder.make(version, given, silent, frames=[1])
+    except Ended:
+        pass
+    else:
+        raise AssertionError("it was to end there")
+    finally:
+        world.done_with_recording = say
+    assert scene.is_file() and "recording_used" not in silent.state
+    assert textures | {"of-an-older-one.png"} <= {p.name for p in (OUT / "base" / "textures").iterdir()}
+    imports, world.import_shot = world.import_shot, ended       # the scene is there: nothing is imported now
+    try:
+        told = Job(OUT)
+        folder.make(version, given, told, frames=[1])
+        assert told.state["recording_used"] is True and not (recording / "work").exists()
+        folder.make(finished, HERE_LOCAL, told)
+        assert read_json(info)["earlier"] == [first]
+    finally:
+        world.import_shot = imports
+
+    # A Blender update: today's Blender makes the scene again instead of refusing the shot for good.
+    info.chmod(0o644)
+    write_json(info, {**read_json(info), "blender": "4.5.1"})
+    folder.make(folder.new(["night"], changes=[fast]), HERE_LOCAL, Job(OUT), frames=[1])
+    assert read_json(info)["blender"] == bpy.app.version_string and len(read_json(info)["earlier"]) == 2
+    folder.make(finished, HERE_LOCAL, Job(OUT))
+
+    # A player view can't: Sightline has to know that it takes a new recording.
+    kind = folder.shot_doc["kind"]
+    lost = folder.new(["night"], changes=[fast])
+    scene.chmod(0o644)
+    scene.unlink()
+    (version / "scene.blend").unlink()
+    folder.shot_doc["kind"] = "pov"
+    try:
+        for v in (lost, version):
+            try:
+                folder.make(v, HERE_LOCAL, Job(OUT), frames=[2])
+            except NoRecording:
+                continue
+            raise AssertionError(f"{v.name} was made from nothing")
+    finally:
+        folder.shot_doc["kind"] = kind
 
 
 def main():
@@ -609,6 +702,8 @@ def main():
     (one / "settings.json").write_text(json.dumps(values))
     refused("changed settings on finished frames", lambda: folder.make(one, HERE_LOCAL, job))
     (one / "settings.json").write_bytes(as_made)
+
+    after_an_update(folder, one, fast, job)
 
     # The cache drops what is oldest first.
     cache = OUT / "cache"
@@ -695,9 +790,15 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=str(four / "scene.blend"), load_ui=False)
     bpy.data.objects["wall"].hide_render = True
     bpy.ops.wm.save_mainfile()
+    saved = sha256(four / "scene.blend")
     folder.make(four, HERE_LOCAL, job, preview=True)
     folder.make(four, HERE_LOCAL, job, frames=[1])
     assert read_json(four / "scene.json")["by_hand"] and not (four / "change.py").exists()
+    assert sha256(four / "scene.blend") == saved, "a scene saved by hand was changed"
+    parcel.pack(folder, four, OUT.with_name("job by hand"))
+    packed = next(OUT.with_name("job by hand").glob("inputs/versions/*/scene.blend"))
+    assert not world.notes_of_this_pc(packed) and sha256(four / "scene.blend") == saved and not list(four.glob(".scene*"))
+    shutil.rmtree(OUT.with_name("job by hand"))
     far = np.abs(pixels(four / "frames" / "000001.png") - pixels(one / "frames" / "000001.png"))
     assert far.mean() > 0.01, "the change by hand isn't in the picture"
     refused("a copy of a scene with a look", lambda: folder.new(["night"], parent=one.name, copy_scene=True))
@@ -716,6 +817,22 @@ def main():
     assert len(parcel.run(away, [1, 9], away_job)) == 2
     assert parcel.collect(OUT, five, away) == 2 and parcel.collect(OUT, five, away) == 0
     folder.make(five, HERE_LOCAL, job, frames=[1, 2, 9])
+
+    # Frame 2 is this PC's own, 1 and 9 came from elsewhere. Then newer code draws 9 again: 1 is missing, 2 stays.
+    def drawn_by(where, frame, code):
+        record = where / "records" / f"{frame:06}.json"
+        write_json(record, {**read_json(record), "draws": code})
+    for f in (1, 9):
+        drawn_by(five, f, "older")
+    drawn_by(away, 9, "newer")
+    (away / "frames" / "000001.png").rename(away / "frames" / "kept.png")
+    id_ = read_json(five / "scene.json")["frames_id"]
+    assert parcel.collect(OUT, five, away) == 1
+    assert [bool(render.is_done(five, f, id_)) for f in (1, 2, 9)] == [False, True, True]
+    assert read_json(five / "records" / "000009.json")["draws"] == "newer"
+    (away / "frames" / "kept.png").rename(away / "frames" / "000001.png")
+    drawn_by(away, 1, "newer")
+    assert parcel.collect(OUT, five, away) == 1 and render.is_done(five, 1, id_)
     refused("frames of another version", lambda: parcel.collect(OUT, one, away))
     in_one_go(away.with_name("job-in-one"))
     stray = away / "inputs" / "extra.png"
@@ -749,6 +866,7 @@ def main():
         if i.source == "FILE" and not i.packed_file:       # the map's roofs, seen from above, are kept inside
             assert i.filepath.startswith("//") and Path(bpy.path.abspath(i.filepath)).is_file(), i.filepath
     assert [m.frame for m in bpy.context.scene.timeline_markers] == [9]
+    a_scene_that_was_lost(folder, one, fast)
     job.finish("done", "all good")
 
 

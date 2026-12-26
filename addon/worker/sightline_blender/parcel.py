@@ -17,7 +17,7 @@ from pathlib import Path
 import bpy
 
 from . import render
-from .files import Stop, file_of, from_sightline, open_scene, read_json, sha256, texts_in, write_json
+from .files import Stop, file_of, from_sightline, open_scene, own, read_json, sha256, texts_in, write_json
 
 FORMAT = "sightline-render-job"
 FIELDS = {"format", "version", "blender", "engine", "scene", "frames_id", "frames", "fps", "size", "inputs"}
@@ -234,12 +234,19 @@ def check_scene(root, allowed):
     brings_no_code("in a job")
 
 
+def still(blend, digest, name=None):
+    """After a scene was opened: is it the one that was looked at before? The user may have it open in Blender and save it at any time."""
+    if sha256(blend) != digest:
+        raise Stop(f"{name or blend.parent.name}'s scene was saved again just now. Start this once more.")
+
+
 def pack(folder, version, out):
     """Write a version, its scene made, as a job in the new folder `out`. Returns the job."""
     state = read_json(version / "scene.json")
     if sha256(version / "scene.blend") != state["sha256"]:
         raise Stop(f"{version.name}'s scene was changed. Preview it once more first.")
     open_scene(version / "scene.blend")
+    still(version / "scene.blend", state["sha256"])
     scene, root = bpy.context.scene, folder.root
     here = version.relative_to(root).as_posix()
     used = sorted(files_used(root) | {f"{here}/scene.blend"})
@@ -257,7 +264,10 @@ def pack(folder, version, out):
             target.parent.mkdir(parents=True, exist_ok=True)
             if (root / p).resolve() != root.resolve() / p:
                 raise Stop(f"The scene reads a link, which a job can't hold: {target.name}.")
-            shutil.copyfile(clean if clean.is_file() and p == f"{here}/scene.blend" else root / p, target)
+            source = clean if clean.is_file() and p == f"{here}/scene.blend" else root / p
+            shutil.copyfile(source, target)
+            if source == version / "scene.blend":
+                still(target, state["sha256"], version.name)
             inputs.append({"path": f"inputs/{p}", "size": target.stat().st_size, "sha256": sha256(target)})
     finally:
         clean.unlink(missing_ok=True)
@@ -301,23 +311,37 @@ def run(root, only, progress):
 
 
 def collect(root, version, job_folder):
-    """Put a job's finished frames into the version they are of. Returns how many were new."""
+    """Put a job's finished frames into the version they are of. Returns how many were new.
+    A record's `draws` is the sum of the code that drew it elsewhere. When frames arrive that newer code drew, the version's
+    older ones from elsewhere count as missing, so that one clip never holds both. A finished version stays as it is."""
     job, state = read(job_folder), read_json(version / "scene.json")
     if job["frames_id"] != state["frames_id"]:
         raise Stop(f"These frames aren't of {version.name} as it is now.")
     (version / "frames").mkdir(exist_ok=True)
     (version / "records").mkdir(exist_ok=True)
-    new = 0
+    have = {f: r for f in job["frames"] if (r := render.is_done(version, f, state["frames_id"]))}
+    if len(have) == len(job["frames"]):
+        return 0
+    came = {}
     for f in job["frames"]:
-        if not (job_folder / "frames" / f"{f:06}.png").is_file() or render.is_done(version, f, state["frames_id"]):
+        if (job_folder / "frames" / f"{f:06}.png").is_file():
+            if record := render.is_done(job_folder, f, state["frames_id"]):
+                came[f] = record
+            elif f not in have:
+                raise Stop(f"Frame {f} didn't arrive whole.")
+    codes = {r["draws"] for r in came.values() if r.get("draws")}
+    for f, r in have.items():
+        if codes and r.get("draws") and r["draws"] not in codes:
+            (version / "records" / f"{f:06}.json").unlink()
+            (version / "frames" / f"{f:06}.png").unlink()
+    new, keep = 0, own(root)
+    for f, record in came.items():
+        if render.is_done(version, f, state["frames_id"]):
             continue
-        record = render.is_done(job_folder, f, state["frames_id"])
-        if record is None:
-            raise Stop(f"Frame {f} didn't arrive whole.")
         part = version / "frames" / f".{f:06}-{os.getpid()}.part.png"
         shutil.copyfile(job_folder / "frames" / f"{f:06}.png", part)
         render.look_at(part, job["size"])
-        os.replace(part, version / "frames" / f"{f:06}.png")
-        write_json(version / "records" / f"{f:06}.json", record)
+        keep.put(part, version / "frames" / f"{f:06}.png", render.drawn(version, f))
+        keep.write_json(version / "records" / f"{f:06}.json", record, by_name=True)
         new += 1
     return new

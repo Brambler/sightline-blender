@@ -1,18 +1,18 @@
 """Which way did the other players' bullets miss? The demo doesn't say, but CS2's own picture in the recording shows their streaks: a line that is
 there for one frame and starts at the shooter's gun. This turns a line about the gun in every picture and keeps the angles that got brighter.
 From the CS2 to Blender proof (its streaks.py); here Blender itself reads the pictures, so nothing else is needed."""
-import json,glob,math,os,tempfile,numpy as np
+import glob,math,os,tempfile,numpy as np
 def project(c,p):
     V=np.array(c['view']).reshape(4,4); P=np.array(c['projection']).reshape(4,4); q=V@[*p,1]; 
     if q[2]>-1: return None
     return 640*(1+P[0,0]*q[0]/-q[2]),360*(1-P[1,1]*q[1]/-q[2])
 class Pictures:
     """The recording's film at 1280x720, each picture's brightest channel, 0 to 255. Read as they are asked for: only a few are."""
-    def __init__(s,film):
+    def __init__(s,film,work=None):
         import bpy
         s.bpy,s.got,s.scene=bpy,{},bpy.data.scenes.new('Streaks'); r=s.scene.render; r.resolution_x,r.resolution_y,r.resolution_percentage=1280,720,100; r.image_settings.file_format='PNG'; r.image_settings.color_mode='RGB'; r.image_settings.compression=0
         s.scene.view_settings.view_transform='Standard'; s.scene.view_settings.look='None'; s.scene.sequencer_colorspace_settings.name='sRGB'
-        e=s.scene.sequence_editor_create(); m=e.strips.new_movie('film',film,1,1,fit_method='STRETCH'); m.transform.filter='BOX'; s.count=m.frame_duration; s.file=os.path.join(tempfile.mkdtemp(prefix='sightline-streaks-'),'p.png')
+        e=s.scene.sequence_editor_create(); m=e.strips.new_movie('film',film,1,1,fit_method='STRETCH'); m.transform.filter='BOX'; s.count=m.frame_duration; s.file=os.path.join(tempfile.mkdtemp(prefix='sightline-streaks-',dir=work),'p.png')
     def __len__(s): return s.count
     def __getitem__(s,k):
         if k not in s.got:
@@ -43,13 +43,12 @@ def usual(seen):
     if L.count(k)*2>len(L):
         for b in seen:
             if b['late']!=k: print('streak: bullet at',b['packet_tick'],'was found',b['late'],'ticks late, the clip\'s others',k); b['late']=k
-def find(take,bullets,ahead=0,ticks=(1,2,3),least=7.):
+def find(take,bullets,ticks=(1,2,3),least=7.,work=None):
     """Give every bullet of another player whose streak the recording shows a 'miss': (radians off its aim, around it), so that its line runs the same
-    way in the picture, and how many ticks 'late' it showed. `ahead`: how far the recording's frames are named ahead of what they show (clock.py). 'miss' is None where the shooter was in view but no streak was. Returns how many."""
-    F=json.load(open(os.path.join(take,'camera.json')))['frames']; film=glob.glob(os.path.join(take,'beauty','*.mp4')); n=0
-    for f in F: f['tick']-=ahead
+    way in the picture, and how many ticks 'late' it showed. 'miss' is None where the shooter was in view but no streak was. Returns how many. `take`: a working copy, its ticks put right. `work`: where its pictures go, which show the game."""
+    import clock; F=clock.cameras(take); film=glob.glob(os.path.join(take,'beauty','*.mp4')); n=0
     if not film or not any(math.dist(f['origin'],b['origin'])>=40 for b in bullets for f in F if f['tick']-b['packet_tick'] in ticks): return 0   # nobody else shot
-    G=Pictures(film[0])
+    G=Pictures(film[0],work)
     for b in bullets:
         b.pop('miss',None); b.pop('late',None); best=(0,); looked=False; o=np.array(b['origin'])-[0,0,6.]
         for k in range(1,min(len(F),len(G))-1):

@@ -26,6 +26,9 @@ pub enum Task {
 pub struct Asked {
     pub folder: PathBuf,
     pub task: Task,
+    /// CS2's recording of a player's view, and how many ticks its frames are
+    /// named ahead of what they show. Only for a shot without a scene yet.
+    pub recording: Option<(PathBuf, i64)>,
     /// `game`, `models`, `source2viewer`: what Sightline told.
     pub paths: BTreeMap<String, String>,
 }
@@ -84,7 +87,16 @@ pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, 
         r,
         "The request",
         &[
-            "format", "request", "task", "folder", "look", "quality", "settings", "paths",
+            "format",
+            "request",
+            "task",
+            "folder",
+            "look",
+            "quality",
+            "settings",
+            "paths",
+            "recording",
+            "recording_ahead",
         ],
     )?;
     let folder = PathBuf::from(r["folder"].as_str().ok_or("There is no folder.")?);
@@ -97,8 +109,21 @@ pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, 
         let v = v
             .as_str()
             .ok_or_else(|| format!("The path {k} isn't text."))?;
+        // Blender works from another folder, where a shorter path would lead nowhere.
+        if !Path::new(v).is_absolute() {
+            return Err(format!("The path {k} isn't a full path."));
+        }
         paths.insert(k.clone(), v.to_owned());
     }
+    let recording = match (&r["recording"], &r["recording_ahead"]) {
+        (Value::Null, Value::Null) => None,
+        (Value::String(dir), Value::Number(ahead)) => {
+            let (dir, ahead) = (PathBuf::from(dir), ahead.as_i64());
+            let ahead = ahead.filter(|a| dir.is_absolute() && a.abs() <= 10_000);
+            Some((dir, ahead.ok_or("The recording isn't told rightly.")?))
+        }
+        _ => return Err("The recording isn't told rightly.".into()),
+    };
     let task = match &r["task"] {
         Value::String(t) if t == "make" || t == "preview" => {
             let doc = read_json(&home.join("settings.json"))?;
@@ -144,6 +169,11 @@ pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, 
                     "A version is finished as it was made, without a look of its own.".into(),
                 );
             }
+            if recording.is_some() {
+                return Err(
+                    "A version is finished from its own scene, without a recording.".into(),
+                );
+            }
             let version = t["finish"]["version"].as_str().filter(|v| is_version(v));
             Task::Finish(version.ok_or("finish names no version.")?.to_owned())
         }
@@ -152,6 +182,7 @@ pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, 
     Ok(Asked {
         folder,
         task,
+        recording,
         paths,
     })
 }
@@ -207,6 +238,33 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_comes_with_its_number_or_not_at_all() {
+        let ask = |more: Value| {
+            let mut r = good();
+            for (k, v) in more.as_object().unwrap() {
+                r[k] = v.clone();
+            }
+            understand(&r, &addon(), None).map(|a| a.recording)
+        };
+        let dir = "C:\\Sightline\\recordings\\ab\\view-1";
+        assert_eq!(ask(json!({})), Ok(None));
+        for n in [56, 0, -3] {
+            let told = ask(json!({"recording": dir, "recording_ahead": n}));
+            assert_eq!(told, Ok(Some((dir.into(), n))));
+        }
+        for bad in [
+            json!({"recording": dir}),
+            json!({"recording_ahead": 56}),
+            json!({"recording": "view-1", "recording_ahead": 56}),
+            json!({"recording": dir, "recording_ahead": 0.5}),
+            json!({"recording": dir, "recording_ahead": 56, "task": {"finish": {"version": "001-a"}},
+                "look": null, "quality": null, "settings": null}),
+        ] {
+            assert!(ask(bad).is_err());
+        }
+    }
+
+    #[test]
     fn finish_takes_nothing_but_the_version() {
         let finish = |look: Value, version: &str| {
             json!({"format": "sightline-render-request", "request": 1,
@@ -249,6 +307,8 @@ mod tests {
             ("/settings/light/height", json!("high")),
             ("/settings/light/glitter", json!(1)),
             ("/paths/demo", json!("C:\\x")),
+            ("/paths/models", json!("models")),
+            ("/paths/models", json!("\\models")),
         ] {
             let mut r = good();
             let (parent, key) = at.rsplit_once('/').unwrap();

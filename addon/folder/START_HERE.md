@@ -36,7 +36,11 @@ Each preview replaces the one before it: copy `preview/` if you want to compare.
 
 A preview is drawn at half the version's own size with at most 16 samples, so a draft's preview is small. To judge fine things such as snow or rain, set `quality.scale` to 200 while previewing a draft, and back before the render.
 
-Change `settings.json` or `change.py` and preview again as often as you like. Previews don't count, but once `render` has drawn a frame the version is fixed: to change it more, make a new one from it. The same goes for a version whose `scene.blend` was changed by hand: other settings can't be put on that, so a run with changed settings stops and leaves the scene as you saved it.
+Change `settings.json` or `change.py` and preview again as often as you like. Previews don't count, but once `render` has drawn a frame the version is fixed: to change it more, make a new one from it. The same goes for a version whose `scene.blend` was changed by hand: other settings can't be put on that.
+
+Nothing that was changed by hand is written over or deleted. Where the renderer needs the place, it moves the file or folder aside, as `scene-kept-1.blend` or `base-kept-1`, and says so at the end. `.made` lists what the renderer itself wrote, so leave that file alone.
+
+Before you give this folder to somebody: a scene you saved in Blender yourself notes where it was saved, and with that your user name on this computer. The scenes the renderer makes, and those it packs for another computer, don't.
 
 A look can be kept for other shots, but only in Sightline: "Save this look…" on the version's card. It keeps the version's settings, its sky, its sun and its picture finish. The sun and sky keep their place beside the way the camera looks. Lamps and objects placed in one spot, and surfaces changed by `change.py`, stay behind: they belong to this shot.
 

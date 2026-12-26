@@ -269,7 +269,7 @@ fn store_version() -> Option<(u32, u32)> {
 }
 
 /// The version a program's file says it has.
-fn file_version(program: &Path) -> Option<(u32, u32)> {
+pub fn file_version(program: &Path) -> Option<(u32, u32)> {
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
     };

@@ -13,7 +13,7 @@ import numpy as np
 
 from . import bodies
 from .clips import Model
-from .files import Stop, read_json, small
+from .files import Stop, inside, plain_name, read_json, small
 
 COLUMNS = ("camera_x", "camera_y", "camera_z", "pitch", "yaw", "roll", "fov")
 
@@ -37,10 +37,13 @@ def rounded(a):
     return np.round(np.asarray(a, float), 5).tolist()
 
 
-def inside(file):
-    """A model's name leads to a file under the models folder: no other drive or computer, and no way up."""
-    parts = re.split(r"[\\/]", str(file))
-    return ":" not in str(file) and all(p not in ("", ".", "..") for p in parts)
+def missing(facts):
+    """What a render says about players it has no model for, or "": without it an empty yard looks like the demo's."""
+    gone, there = len(facts.get("players_without_a_model") or []), facts.get("players") or 0
+    if not gone:
+        return ""
+    who = "None of the players is" if not there else f"{gone} of {gone + there} players {'is' if gone == 1 else 'are'} not"
+    return f"{who} in this scene: Sightline had no model for them."
 
 
 def write_take(shot_dir, models_dir, out, say=print):
@@ -63,8 +66,8 @@ def write_take(shot_dir, models_dir, out, say=print):
     def model(file):
         if file not in loaded:
             loaded[file] = None
-            if inside(file):
-                path = models_dir / file
+            if plain_name(file):
+                path = inside(models_dir, file)
                 loaded[file] = Model(path) if path.is_file() else None
         return loaded[file]
 

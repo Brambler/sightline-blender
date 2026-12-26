@@ -3,12 +3,16 @@
 The gun, hands, casings, flashes, smoke, fire and bullet marks come from `pov/`, a copy of the scene builder in the
 `sightline-blender` repository. This file is the only place that calls it.
 
-A recording holds SteamIDs and names. It is only read, never copied into the render's folder; the builder takes them out
-of its own working copy before the import and searches the scene for them afterwards.
+A recording holds SteamIDs, names and pictures of the game. Its files are only read, and copies of them stay in its own
+folder `work`; the builder takes the names out of its copy before the import and searches the scene for them afterwards.
 """
 
+import contextlib
 import json
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import bpy
@@ -16,7 +20,7 @@ import numpy as np
 
 from . import eyes
 from .coords import to_blender
-from .files import Stop
+from .files import NoRecording, Stop
 
 BUILDER = Path(__file__).resolve().parents[2] / "pov"
 
@@ -94,11 +98,35 @@ def number_players(scene, players, near=1.5):
     return of
 
 
-def import_shot(render_dir, shot, local, job, base, scratch, importer):
+NOT_HERE = "This shot starts from a CS2 recording, which isn't here. Render it from Sightline again."
+
+
+@contextlib.contextmanager
+def workroom(take):
+    """`work` in the recording, empty: the only place for copies of it, because a program can be ended at any moment and render
+    folders are passed on. What Blender, Python and the programs they start put aside for a moment goes there too."""
+    work = take / "work"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    paths = bpy.context.preferences.filepaths
+    before, own = paths.temporary_directory, {k: os.environ.get(k) for k in ("TEMP", "TMP")}
+    paths.temporary_directory = str(work)
+    os.environ.update(dict.fromkeys(own, str(work)))
+    tempfile.tempdir = None         # it asks again
+    try:
+        yield work
+    finally:
+        for k, v in own.items():
+            os.environ.pop(k, None) if v is None else os.environ.update({k: v})
+        tempfile.tempdir = None
+        paths.temporary_directory = before or tempfile.gettempdir()     # Blender stays where it is when this is emptied
+
+
+def import_shot(render_dir, shot, local, job, base, importer):
     """Returns the facts kept with the base scene."""
     take = Path(local.get("recording") or "")
     if not local.get("recording") or not (take / "scene.jsonl").is_file():
-        raise Stop("This shot starts from a CS2 recording, which isn't here. Render it from Sightline again.")
+        raise NoRecording(NOT_HERE)
     if not (BUILDER / "recording.py").is_file():
         raise Stop("This add-on can't make POV shots.")
     tool = local.get("map_data_tool")
@@ -109,14 +137,17 @@ def import_shot(render_dir, shot, local, job, base, scratch, importer):
     extras = take / "extras.json"
     sys.path.insert(0, str(BUILDER))
     try:
-        with importer(Path(local["sourcemvm"])) as mvm:
+        with workroom(take) as work, importer(Path(local["sourcemvm"])) as mvm:
             import recording
             made = recording.import_recording(
-                take, dict(local, map_data_tool=tool), scratch / "pov", first, last + 1,
+                take, dict(local, map_data_tool=tool), work / "pov", first, last + 1,
                 texture_size=base["texture_size"], tell=lambda message: job.step("map", message),
-                extras=str(extras) if extras.is_file() else None, poses=render_dir / "shot" / "camera.csv")
+                extras=str(extras) if extras.is_file() else None, poses=render_dir / "shot" / "camera.csv",
+                ahead=local.get("recording_ahead"))
             load = eyes.loader(mvm, local, Path(local["game"]) / "maps" / f"{shot['map']}.vpk")
             print("Eyes drawn on", eyes.apply(bpy.data.objects, load), "faces")
+            # Here, so that nothing with a name in it is open any more when Blender's own temporary files go elsewhere again.
+            number_players(bpy.context.scene, json.loads((render_dir / "shot" / "players.json").read_text(encoding="utf-8"))["players"])
     except ValueError as e:
         if "the recording" in str(e):
             raise Stop(f"This recording can't be used: {e}. Record the shot in CS2 again.") from e
@@ -125,6 +156,5 @@ def import_shot(render_dir, shot, local, job, base, scratch, importer):
         sys.path.remove(str(BUILDER))
     if made["frames"] != time["frames"]:
         raise Stop(f"The recording gave {made['frames']} frames and the shot has {time['frames']}.")
-    number_players(bpy.context.scene, json.loads((render_dir / "shot" / "players.json").read_text(encoding="utf-8"))["players"])
     print("POV scene:", json.dumps({k: v for k, v in made.items() if k != "folders"}))
     return {k: made[k] for k in ("shots", "unpaired", "hits", "smokes", "fire") if k in made}

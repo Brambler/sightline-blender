@@ -127,23 +127,24 @@ def quality(s,q):
     """Render settings on the finished scene."""
     c=s.cycles; r=s.render; r.engine='CYCLES'; c.device='GPU'; c.samples=q['render']['samples']; c.use_light_tree=q['light']['tree']; c.use_denoising=True; c.denoiser='OPENIMAGEDENOISE'; c.denoising_prefilter='FAST'; c.denoising_use_gpu=True; r.resolution_percentage=q['render']['percent']; r.use_persistent_data=True
     r.image_settings.file_format='PNG'; r.image_settings.color_mode='RGB'; r.use_simplify=True; c.texture_limit_render=str(q['render']['textures'] or 'OFF')
-def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_size=1024,tell=None,map_file=None,extras=None,poses=None):
+def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_size=1024,tell=None,map_file=None,extras=None,poses=None,ahead=None):
     """`take`: a SourceMVM recording folder, only read. `local` as in finish(), plus sourcemvm (its folder with src/) and map_data_tool. importer_fixes: a folder with a newer blender_take_lightmaps.py and what it imports, used in place of SourceMVM's own.
     `map_file`: another map or a small .blend instead of the recorded map; a .blend gets no map lighting. `poses`: Sightline's camera.csv for the same ticks; with it the frames
-    get the ticks they really show (clock.py), and in_tick and out_tick are the demo's own."""
+    get the ticks they really show (clock.py), and in_tick and out_tick are the demo's own. `ahead`: how far the recording's names are ahead, if Sightline has found it already."""
     import runpy,shutil; q=settings.merge(options); src=os.path.join(str(local['sourcemvm']),'src','Python','blender'); src in sys.path or sys.path.insert(0,src); new=local.get('importer_fixes'); new and (sys.path.insert(0,str(new)),__import__('blender_take_lightmaps')); fixed=os.path.join(str(scratch),'take'); os.makedirs(fixed)
-    for n in os.listdir(str(take)):   # all but the scene, which is written anew; the importer also wants the recorded picture
+    for n in os.listdir(str(take)):   # all but the folder these copies are in; the importer also wants the recorded picture
         p=os.path.join(str(take),n)
-        if n!='scene.jsonl': (shutil.copytree if os.path.isdir(p) else shutil.copy2)(p,os.path.join(fixed,n))
-    tell and tell('Steadying the gun and hands'); keep=sys.argv; sys.argv=['fix',os.path.join(str(take),'scene.jsonl'),os.path.join(fixed,'scene.jsonl')]
+        if n!='work': (shutil.copytree if os.path.isdir(p) else shutil.copy2)(p,os.path.join(fixed,n))
+    import clock; clock.settle(fixed); raw=os.path.join(str(scratch),'as-recorded.jsonl'); os.replace(os.path.join(fixed,'scene.jsonl'),raw)
+    tell and tell('Steadying the gun and hands'); keep=sys.argv; sys.argv=['fix',raw,os.path.join(fixed,'scene.jsonl')]
     try: runpy.run_path(os.path.join(h,'fix_viewmodel2.py'),run_name='__main__')
-    finally: sys.argv=keep
-    ahead=0
-    if poses:
-        import clock; ahead,deg,units=clock.measure(os.path.join(fixed,'frames.csv'),str(poses)); clock.rename(fixed,ahead); print('CLOCK the recording names its frames %d ticks ahead; the view then differs by %.2f degrees and %.1f units'%(ahead,deg,units))
+    finally: sys.argv=keep; os.remove(raw)
+    if ahead is not None: clock.whole(fixed,in_tick,out_tick-1,ahead); clock.rename(fixed,ahead)
+    elif poses:
+        ahead,deg,units=clock.measure(os.path.join(fixed,'frames.csv'),str(poses)); clock.rename(fixed,ahead); print('CLOCK the recording names its frames %d ticks ahead; the view then differs by %.2f degrees and %.1f units'%(ahead,deg,units))
     import private; names=private.blank(fixed)   # no name or SteamID ever gets into the scene
     if extras and q['tracer']['others']:   # which way the other players' bullets went, as far as CS2's own picture shows it
-        import streaks; tell and tell("Looking for the other players' bullets"); x=json.load(open(extras,encoding='utf-8')); seen=streaks.find(str(take),x['bullets'],ahead); extras=os.path.join(str(scratch),'extras.json'); json.dump(x,open(extras,'w',encoding='utf-8')); print('ONE streaks of other players found',seen)
+        import streaks; tell and tell("Looking for the other players' bullets"); x=json.load(open(extras,encoding='utf-8')); seen=streaks.find(fixed,x['bullets'],work=str(scratch)); extras=os.path.join(str(scratch),'extras.json'); json.dump(x,open(extras,'w',encoding='utf-8')); print('ONE streaks of other players found',seen)
     shot_file=os.path.join(str(scratch),'shots.json'); shots_of(fixed,in_tick,out_tick,shot_file,extras)
     import blender_take as mvm; said=mvm.export_progress
     if q['smoke']['shape']['on']: import blender_take_smoke,smoke_shape; smoke_shape.install(blender_take_smoke,q['smoke']['shape'])

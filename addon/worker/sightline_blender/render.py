@@ -3,6 +3,8 @@
 import math
 import os
 import platform
+import re
+import shutil
 import time
 from pathlib import Path
 
@@ -11,7 +13,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 from .look import curves
-from .files import Stop, read_json, sha256, write_json
+from .files import Stop, own, read_json, sha256, swap, write_json
 
 
 def use_gpu(preview=False):
@@ -87,6 +89,14 @@ def is_done(folder, frame, recipe, device=None):
     return r if ok and not (device and other_way(r.get("device"), device)) else None
 
 
+def drawn(folder, frame):
+    """The sum the frame's record gives, however the picture was drawn."""
+    try:
+        return [read_json(folder / "records" / f"{frame:06}.json")["sha256"]]
+    except (Stop, OSError, LookupError, TypeError):
+        return []
+
+
 def order(frames, kills):
     """Kills, first, last and middle before the rest, so a mistake shows early."""
     first = [f for f in [*kills, frames[0], frames[-1], frames[len(frames) // 2]] if f in set(frames)]
@@ -158,9 +168,11 @@ def render(folder, frames, kills, recipe, job, device, told=None):
     done = {f: rec for f in frames if (rec := is_done(folder, f, recipe, device))}
     todo = [f for f in order(frames, kills) if f not in done]
     times = []
+    keep = None if folder == job.folder else own(job.folder)       # a job's own folder holds nothing of anybody's
+    passes = Passes(folder, job.folder, keep)
     job.step("render", f"Rendering {len(todo)} frames" if len(todo) == len(frames) else
              f"Rendering the {len(todo)} frames still missing of {len(frames)}", done=len(done), total=len(frames))
-    for f in todo:
+    for f in todo if not passes.nodes else passes.around(todo):
         job.check()
         start = time.time()
         part = folder / "frames" / f".{f:06}-{os.getpid()}.part.png"
@@ -172,14 +184,16 @@ def render(folder, frames, kills, recipe, job, device, told=None):
             if spread < 0.002:
                 raise Stop(f"Frame {f} came out as one flat colour. Something hides the scene from the camera.")
             picture = folder / "frames" / f"{f:06}.png"
-            os.replace(part, picture)
+            passes.place(f)
+            swap(part, picture) if keep is None else keep.put(part, picture, drawn(folder, f))
         finally:
             part.unlink(missing_ok=True)
         times.append(time.time() - start)
         done[f] = {"frame": f, "recipe": recipe, "size": picture.stat().st_size, "sha256": sha256(picture),
                    "brightness": mean, "spread": spread, "seconds": round(times[-1], 2), "device": device,
                    "blender": bpy.app.version_string}
-        write_json(folder / "records" / f"{f:06}.json", done[f])
+        record = folder / "records" / f"{f:06}.json"
+        write_json(record, done[f]) if keep is None else keep.write_json(record, done[f], by_name=True)
         # The first frame also loads the scene onto the card.
         pace = float(np.median(times[1:] or times))
         left = len(frames) - len(done)
@@ -191,6 +205,68 @@ def render(folder, frames, kills, recipe, job, device, told=None):
     return [done[f] for f in sorted(done)]
 
 
+def writers(scene):
+    """The scene's File Output nodes that aren't muted. A group used twice is one tree."""
+    from .parcel import trees
+    return list({n.as_pointer(): n for t in trees(scene) for n in t.nodes if n.bl_idname == "CompositorNodeOutputFile" and not n.mute}.values())
+
+
+def quiet(scene):
+    """No files from the scene's File Output nodes. Only in the open scene, which isn't saved after this."""
+    for n in writers(scene):
+        n.mute = True
+
+
+class Passes:
+    """What the scene's File Output nodes write, beside a finished frame. Blender would write it over whatever is there, and give every frame the
+    same name when they are drawn one by one. So it goes into a folder of its own first, and from there to its place by the same rule as all."""
+
+    def __init__(self, folder, root, keep):
+        self.root, self.keep, self.nodes, self.moved = root, keep, writers(bpy.context.scene), {}
+        self.work = root / f".work-passes-{os.getpid()}"
+        if self.nodes:
+            from .parcel import writes_inside
+            writes_inside(root)
+            self.to = [self.into(n, folder) for n in self.nodes]
+
+    def into(self, node, folder):
+        """The folder the node writes into: always in the version that is drawn. A copy of its scene, or a node that names a folder by its full path, would
+        otherwise replace what a finished version wrote there. The version's own folders for pictures are cleared or counted on, so not those either."""
+        to = Path(os.path.normpath(bpy.path.abspath(node.directory))).resolve()
+        home = folder.resolve()
+        if to.is_relative_to(home) and not (to != home and to.relative_to(home).parts[0].lower() in ("frames", "records", "preview")):
+            return folder / to.relative_to(home)
+        if to not in self.moved:
+            name, taken = to.name or "passes", {p.name.lower() for p in self.moved.values()}
+            name = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 10**6))) if n.lower() not in taken)
+            self.moved[to] = folder / "passes" / name
+            print(f"The scene's node {node.name} writes into {to.relative_to(self.root.resolve()).as_posix()}, which isn't this version's to write in. "
+                  f"Its files go into passes/{name} instead.")
+        return self.moved[to]
+
+    def around(self, frames):
+        """The frames; the nodes are as they were as soon as the loop over them is left."""
+        before = [n.directory for n in self.nodes]
+        try:
+            for i, n in enumerate(self.nodes):
+                n.directory = str(self.work / str(i))
+            yield from frames
+        finally:
+            for n, there in zip(self.nodes, before):
+                n.directory = there
+            shutil.rmtree(self.work, ignore_errors=True)
+
+    def place(self, frame):
+        for i, n in enumerate(self.nodes):
+            counted = "#" in n.file_name + "".join(item.name for item in n.file_output_items)
+            for part in sorted(p for p in (self.work / str(i)).rglob("*") if p.is_file()):
+                to = self.to[i] / part.relative_to(self.work / str(i))
+                if not (counted and re.search(rf"(?<!\d)0*{frame}(?!\d)", to.stem)):       # as Blender numbers them in an animation
+                    to = to.with_name(f"{to.stem}{frame:04}{to.suffix}")
+                to.parent.mkdir(parents=True, exist_ok=True)
+                swap(part, to) if self.keep is None else self.keep.put(part, to)
+
+
 def odd_frames(records):
     """Frames much brighter or darker than both neighbours: a flash, or a broken frame."""
     b = {r["frame"]: r["brightness"] for r in records}
@@ -198,8 +274,8 @@ def odd_frames(records):
             0.02 + 0.6 * abs(b[f + 1] - b[f - 1])]
 
 
-def video(pictures, fps, out, level):
-    """An H.264 video from whole pictures, with Blender's own encoder. Leaves the open scene alone."""
+def video(pictures, fps, out, level, keep, had=()):
+    """An H.264 video from whole pictures, with Blender's own encoder, put in its place by `keep`. `had`: sums of the add-on's earlier ones. Leaves the open scene alone."""
     old = bpy.context.window.scene
     scene = bpy.data.scenes.new("Video")
     part = out.with_name(f".{out.stem}-{os.getpid()}.part{out.suffix}")
@@ -235,16 +311,15 @@ def video(pictures, fps, out, level):
         bpy.data.movieclips.remove(clip)
         if found != len(pictures) or shape != (width, height):
             raise Stop(f"The video has {found} frames of {shape}, not {len(pictures)} of {(width, height)}.")
-        os.replace(part, out)
-        return {"file": out.name, "frames": found, "fps": fps, "size": [width, height], "bytes": out.stat().st_size,
-                "sha256": sha256(out)}
+        digest = keep.put(part, out, had)
+        return {"file": out.name, "frames": found, "fps": fps, "size": [width, height], "bytes": out.stat().st_size, "sha256": digest}
     finally:
         bpy.context.window.scene = old
         bpy.data.scenes.remove(scene)
         Path(part).unlink(missing_ok=True)
 
 
-def sheet(pictures, out, columns=3, width=640):
+def sheet(pictures, out, keep, columns=3, width=640):
     """One picture with several frames side by side, to judge a look at a glance."""
     tiles = []
     for p in pictures:
@@ -264,6 +339,8 @@ def sheet(pictures, out, columns=3, width=640):
         page[y * h:(y + 1) * h, x * w:(x + 1) * w] = t
     image = bpy.data.images.new("sheet", columns * w, rows * h)
     image.pixels.foreach_set(page[::-1].ravel())
-    image.filepath_raw, image.file_format = str(out), "PNG"
+    part = out.with_name(f".{out.stem}-{os.getpid()}.part.png")
+    image.filepath_raw, image.file_format = str(part), "PNG"
     image.save()
     bpy.data.images.remove(image)
+    keep.put(part, out)

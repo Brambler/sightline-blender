@@ -76,7 +76,7 @@ dependencies = [
 
 [[package]]
 name = "sightline-blender"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "windows-sys",

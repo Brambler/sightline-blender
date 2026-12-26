@@ -3,6 +3,7 @@ imported and returns what was taken out; check(found) searches the open scene fo
 Nothing here prints a name."""
 import json,os,re
 ID=re.compile(r'7656119\d{10}')
+SAID=('tool','status','map','sceneData','cameraSource')    # the manifest's texts the importer reads; any other, such as its notes, could hold a name
 def found_in(folder):
     """What must not reach the scene: {original: stand-in}."""
     N={}; who={}
@@ -16,6 +17,9 @@ def found_in(folder):
         d=str(json.load(open(p,encoding='utf-8-sig')).get('demo') or ''); b=os.path.splitext(os.path.basename(d.replace('\\','/')))[0]
         if len(b)>3: N.setdefault(b,'demo')
     return N
+def dull(v):
+    """A value the importer doesn't read, without any text, however deep."""
+    return v if v is None or isinstance(v,(int,float)) else type(v)()
 def blank(folder):
     N=found_in(folder); p=os.path.join(folder,'scene.jsonl'); q=p+'.new'
     with open(p,encoding='utf8') as a,open(q,'w',encoding='utf8') as b:
@@ -26,7 +30,9 @@ def blank(folder):
                 if e.get('label'): e['label']=N[e['label']]
             t=json.dumps(r,separators=(',',':')); b.write(ID.sub('0',t)+'\n')
     os.replace(q,p); m=os.path.join(folder,'manifest.json')
-    if os.path.exists(m): d=json.load(open(m,encoding='utf-8-sig')); 'demo' in d and d.update(demo='demo.dem'); json.dump(d,open(m,'w',encoding='utf8'))
+    if os.path.exists(m):
+        d=json.load(open(m,encoding='utf-8-sig')); d={k:v if k in SAID and isinstance(v,str) else dull(v) for k,v in d.items()}; 'demo' in d and d.update(demo='demo.dem')
+        with open(m,'w',encoding='utf8') as f: f.write(ID.sub('0',json.dumps(d)))
     return N
 def texts(everything=False):
     """Every name, note and text property in the open file: (where, text, setter or None)."""

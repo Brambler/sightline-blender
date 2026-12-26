@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import bpy
@@ -82,7 +83,7 @@ def import_shot(render_dir, local, job, base, shot, scratch):
 def imported(render_dir, local, job, base, shot, scratch):
     """`import_shot`, or what it left when the last try stopped after it. The import is most of the wait."""
     if pov.wanted(shot):    # nothing is left behind: its smoke is in files beside it, and the recording is still there
-        return pov.import_shot(render_dir, shot, local, job, base, scratch, importer), render_dir / ".imported"
+        return pov.import_shot(render_dir, shot, local, job, base, importer), render_dir / ".imported"
     made = digest(json.dumps(base, sort_keys=True), "stored light, eyes", *(sha256(f) for f in sorted((render_dir / "shot").iterdir())),
                   bpy.app.version_string)
     # It names this PC's folders, so it stays out of the render folder where there is another place.
@@ -109,11 +110,16 @@ def imported(render_dir, local, job, base, shot, scratch):
 
 
 def build(render_dir, local, job, base, needs):
-    """Import the shot into the open Blender file and save it as `base/scene.blend`."""
+    """Import the shot into the open Blender file and save it as `base/scene.blend`. A base there already is one that can't be used
+    any more. It is replaced once the new one is whole, and its textures stay: earlier versions' scenes read them. A base folder with
+    anything of the user's in it is kept, too."""
     shot = read_json(render_dir / "shot" / "shot.json")
     out = render_dir / "base"
-    if out.exists():
-        raise Stop("This render already has a base scene.")
+    settle(render_dir)
+    if waiting := [n for n in (BEFORE, THEIRS) if (render_dir / n).exists()]:
+        raise Stop(f"Windows doesn't let the folder {waiting[0]} be moved. Close whatever has a file in it open and start this again.")
+    was = info_of(out)
+    earlier = [*was.get("earlier", []), was["scene"]["sha256"]] if was else []      # versions made from those are still whole
     for left in render_dir.glob(".work-*"):       # of an import that was ended; this folder has one run at a time
         shutil.rmtree(left, ignore_errors=True)
     if local.get("cache"):
@@ -122,6 +128,9 @@ def build(render_dir, local, job, base, needs):
         had = any(d.is_dir() for d in cache.glob(f"{shot['map']}-*"))        # exported before, so little is added
         room([(render_dir, needs["folder_gb"]), (cache, 0 if had else needs["cache_gb"])])
         job.places.append(cache)
+    recording = Path(local["recording"]) if pov.wanted(shot) and local.get("recording") else None
+    if recording:
+        job.places.append(recording)
     scratch = render_dir / f".work-{os.getpid()}"
     scratch.mkdir()
     try:
@@ -143,14 +152,16 @@ def build(render_dir, local, job, base, needs):
         job.step("save", "Saving the scene")
         blend = staged / "scene.blend"
         save(blend)
+        if out.exists():
+            images = {**carry_textures(out, staged), **images}
         info = {"format": "sightline-render-base", "version": 1, "blender": bpy.app.version_string,
                 "blender_build": bpy.app.build_hash.decode(), "map": shot["map"], "settings": base,
                 "scene": {"file": "scene.blend", "size": blend.stat().st_size, "sha256": sha256(blend)},
-                "materials": {"imported": materials[0], "kept": materials[1]}, "textures": images, "notes": [told] if told else [],
-                "shot": {f.name: sha256(f) for f in sorted((render_dir / "shot").iterdir()) if f.is_file()}, **facts}
+                "materials": {"imported": materials[0], "kept": materials[1]}, "textures": images, "notes": [n for n in (told, take.missing(facts)) if n],
+                "earlier": earlier, "shot": {f.name: sha256(f) for f in sorted((render_dir / "shot").iterdir()) if f.is_file()}, **facts}
         write_json(staged / "info.json", info)
         # Blender keeps the file it saved open under its old name; it is opened again from its real place.
-        staged.rename(out)
+        replace(render_dir, staged)
         shutil.rmtree(kept, ignore_errors=True)
         for f in out.rglob("*"):
             if f.is_file():
@@ -158,9 +169,94 @@ def build(render_dir, local, job, base, needs):
         if local.get("cache"):
             trim_cache(Path(local["cache"]), local.get("cache_gb", CACHE_GB))
         open_scene(out / "scene.blend")
+        done_with_recording(local, job)
         return info
     finally:
+        if recording:
+            shutil.rmtree(recording / "work", ignore_errors=True)
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+BEFORE = ".base-before"     # the base folder that was there, while the new one takes its place
+THEIRS = ".base-before-to-keep"         # the same, with something of the user's in it
+
+
+def info_of(base):
+    """What `base/info.json` says; None when there is none or it is broken. When it only can't be read right now, that is no answer: Stop."""
+    for wait in (0, .2, 1, 3):
+        time.sleep(wait)
+        try:
+            text = files.small(base / "info.json").read_text(encoding="utf-8-sig")
+            break
+        except (FileNotFoundError, NotADirectoryError, UnicodeDecodeError, Stop):
+            return None
+        except OSError as error:
+            why = type(error).__name__
+    else:
+        raise Stop(f"base/info.json can't be read right now ({why}). Close whatever has it open and start this again.")
+    try:
+        info = json.loads(text)
+        texts = [info["scene"]["sha256"], info["blender"], *(t["sha256"] for t in info["textures"].values()), *info.get("earlier", []), *info.get("notes", [])]
+        names = [*info["textures"], *info.get("shot", {})]       # what somebody else may have written there is asked for by nobody
+        return info if all(isinstance(t, str) for t in texts) and all(map(files.plain_name, names)) else None
+    except (ValueError, LookupError, TypeError, AttributeError):
+        return None
+
+
+def carry_textures(old, new):
+    """Copy the textures only the old base has into the new one. Returns them as `info.json` lists them."""
+    carried = {}
+    for f in (old / "textures").rglob("*"):
+        to = new / f.relative_to(old)
+        if f.is_file() and not to.exists():
+            to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(f, to)
+            carried[f.relative_to(old).as_posix()] = {"size": to.stat().st_size, "sha256": sha256(to)}
+    return carried
+
+
+def replace(render_dir, staged):
+    """Put a new base folder in the place of the one there. If that can't be done, the old one is back."""
+    out, own = render_dir / "base", files.own(render_dir)
+    # Judged first: pictures of the user's that go along into the new folder are the add-on's copies from here on.
+    before = render_dir / (BEFORE if not out.exists() or own.whole_folder(out) else THEIRS)
+    for f in staged.rglob("*"):
+        if f.is_file():
+            own.note(f"base/{f.relative_to(staged).as_posix()}", sha256(f))
+    try:
+        if out.exists():
+            files.move(out, before)
+        files.move(staged, out)
+    except OSError as error:
+        settle(render_dir)
+        raise Stop("Windows didn't let the new scene be put in place: something, perhaps a virus scanner, has a file in it or in the "
+                   f"folder base open. Nothing was lost. Start this again in a minute. ({type(error).__name__})") from None
+    settle(render_dir)
+
+
+def settle(render_dir):
+    """The end of `replace`, also of one that was cut off: without a new base the old one goes back, with one it is deleted if it is
+    just as it was made, and otherwise kept under another name, which the new one's notes tell."""
+    out, own = render_dir / "base", files.own(render_dir)
+    for before in (p for n in (BEFORE, THEIRS) if (p := render_dir / n).is_dir()):
+        try:
+            if not out.exists():
+                files.move(before, out)
+                continue
+            kept = own.aside(before, out) if before.name == THEIRS else own.clear(before, out)
+            if kept and (info := info_of(out)):
+                info["notes"] = [f"What was changed in the folder base is kept in {kept.name}.", *info.get("notes", [])]
+                (out / "info.json").chmod(0o666)
+                own.write_json(out / "info.json", info)
+        except (OSError, Stop) as error:
+            print(f"{before.name} couldn't be dealt with: {error}", flush=True)     # the next run tries again
+
+
+def done_with_recording(local, job):
+    """Nothing of the recording is open or needed any more: Sightline deletes it when it reads this."""
+    if local and local.get("recording"):
+        shutil.rmtree(Path(local["recording"]) / "work", ignore_errors=True)
+        job.tell(recording_used=True)
 
 
 def trim_cache(cache, most):
@@ -192,8 +288,62 @@ MARK = "sightline-folder.json"        # Sightline puts it in the folders it made
 AT_WORK = ("run-", "map-export-", "lightmap-export-", "light-probe-export-", "probe-export-", "sky-export-", "material-texture-")    # as in program/src/cache.rs
 
 
-# Where a home folder's name is written, to the end of the text it is in.
-HOME = re.compile(rb"(?:[A-Za-z]:[\\\\/]+Users[\\\\/]|/home/|/Users/|/root/)[^\0]{1,1023}(?=\0)")
+# How a path goes on: to where no file's name does. A packed picture's own notes hold paths too, and after them comes the picture.
+MORE_PATH = rb'[^\0-\x1f"<>|*?\x7f\xc0\xc1\xf5-\xff]'
+NO_PATH = re.compile(MORE_PATH.replace(b"[^", b"[", 1))
+# What stands before the name of a home folder: a drive, or the way up from the scene's own folder.
+BEFORE_HOME = re.compile(rb"(?:[A-Za-z]:|(?://)?(?:\.\.[\\\\/]+)*\.\.)[\\\\/]*$")
+
+
+class Homes:
+    """Finds where a home folder is named, anybody's or, wherever it is, this user's own, to the end of the path. `starts`: how a match can begin."""
+
+    def __init__(self):
+        self.pattern, self.own, self.starts = homes()
+
+    def match(self, data, at):
+        found = self.pattern.match(data, at)
+        return found if found and (self.own and self.own.match(data, at) or not self.ordinary(bytes(data[max(0, at - 400):at]), found[0][:6])) else None
+
+    @staticmethod
+    def ordinary(before, name):
+        """A folder that is only called like one: //pictures/home/wood.png. `before` is what stands in front of it."""
+        path = NO_PATH.split(before)[-1] + b"/"
+        if inside := re.match(rb"//((?:\.\.[\\/]+){0,2})(?!\.\.)(.*)", path, re.S):     # from the scene's place, two folders deep at most: in the render's folder,
+            return not inside[1] or bool(inside[2].strip(b"\\/"))                         # but straight from its top it may be the drive's
+        if re.match(rb"(?!file)[a-z][a-z0-9+.-]+:/", path, re.I):
+            return True             # a web address
+        posix = name.startswith((b"/home/", b"/root/"))
+        return posix and not re.match(rb"[\\/]|[A-Za-z]:|file:", path) and re.search(rb"[\w)\]~%\x80-\xff-]/$", path) is not None
+
+
+def homes():
+    """(what names a home folder, what names this user's own, how a match can begin)."""
+    own = [p.encode() for p in re.split(r"[\\/]+", str(Path.home())) if p][os.name == "nt":]       # without the drive
+    kinds = [rb"[\\\\/]Users[\\\\/]+[^\\\\/\0]", rb"/home/[^/\0]", rb"/root/"]
+    if own:
+        mine = rb"[\\\\/]" + rb"[\\\\/]+".join(map(re.escape, own)) + rb"(?![\w-])"
+        kinds.append(mine)
+    starts = {s for name in (b"Users", *own[:1]) for sep in (b"\\", b"/") for s in (sep + name, sep + name.lower())} | {b"/home/", b"/root/"}
+    return re.compile(rb"(?:" + rb"|".join(kinds) + rb")" + MORE_PATH + rb"{0,1023}", re.I), re.compile(mine, re.I) if own else None, sorted(starts)
+
+
+def without_homes(data):
+    """Blank every path in a saved scene from where it names a home folder. Blender notes where each file was saved."""
+    names = Homes()
+    for start in names.starts:
+        for at in files.places(data, start):
+            if m := names.match(data, at):
+                before = BEFORE_HOME.search(data[max(0, at - 200):at])
+                begin = at - (len(before[0]) if before else 0)
+                ends = m.end() >= len(data) or not data[m.end()]        # and in the middle of a longer text the rest of it stays
+                data[begin:m.end()] = (b"\0" if ends else b" ") * (m.end() - begin)
+
+
+def put_path(item, name, path):
+    """Blender leaves the end of a longer path that stood there behind the new one, in the saved file too."""
+    setattr(item, name, "x" * 1023)
+    setattr(item, name, path)
 
 
 def save(blend):
@@ -203,16 +353,17 @@ def save(blend):
     drop_empty_libraries()
     # Written by hand: Blender's own remap leaves full paths alone once a file was saved before.
     for image in bpy.data.images:
-        if image.filepath and not image.packed_file:
-            image.filepath_raw = bpy.path.relpath(bpy.path.abspath(image.filepath),
-                                                  start=str(blend.parent)).replace("\\", "/")
+        if image.packed_file:       # it is inside: where it came from says only whose PC that was
+            for item, name in ((image, "filepath_raw"), *((p, "filepath") for p in image.packed_files)):
+                put_path(item, name, "//" + re.split(r"[\\/]", getattr(item, name))[-1])
+        elif image.filepath:
+            put_path(image, "filepath_raw", bpy.path.relpath(bpy.path.abspath(image.filepath), start=str(blend.parent)).replace("\\", "/"))
     raw = blend.with_name(f"{blend.name}.raw")
     try:
         if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=str(raw), compress=False, relative_remap=False):
             raise Stop("Blender couldn't save the scene. Is the disk full?")
         with raw.open("r+b") as f, mmap.mmap(f.fileno(), 0) as data:
-            for m in list(HOME.finditer(data)):    # Blender notes where each file was saved
-                data[m.start():m.end()] = bytes(m.end() - m.start())
+            without_homes(data)
         with raw.open("rb") as f, blend.open("wb") as out:
             zstandard.ZstdCompressor(level=3, threads=-1).copy_stream(f, out)
     finally:
@@ -238,7 +389,8 @@ def drop_empty_libraries():
 
 def notes_of_this_pc(blend):
     """Texts in a saved scene that name a home folder. There should be none."""
-    return files.texts_in(blend, HOME)
+    names = Homes()
+    return files.texts_in(blend, names, names.starts)
 
 
 def keep_textures(base):

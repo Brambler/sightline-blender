@@ -108,7 +108,8 @@ def arguments(argv):
     p.add_argument("folder", type=Path)
     p.add_argument("version", nargs="?", default="latest", help="a version's number, for render, preview and measure")
     p.add_argument("--local", type=Path, help="JSON with this PC's paths; kept out of the render folder")
-    p.add_argument("--recording", type=Path, help="with make: the CS2 recording a POV shot is made from; only read")
+    p.add_argument("--recording", type=Path, help="with make: the CS2 recording a POV shot is made from; only its folder work is written to")
+    p.add_argument("--recording-ahead", type=int, help="how many ticks its frames are named ahead of what they show; looked for when left out")
     p.add_argument("--preset", action="append", default=[], help="a mood, a camera style or a material; one of each")
     p.add_argument("--quality", choices=("draft", "good", "best"))
     p.add_argument("--settings", type=Path, help="JSON: {group: {setting: value}}")
@@ -180,7 +181,7 @@ def main(argv):
           flush=True)
     if os.environ.get("SIGHTLINE_BLENDER_STACKS"):    # for finding out what a slow step does
         faulthandler.dump_traceback_later(20, repeat=True, file=log)
-    from sightline_blender.files import Cancelled, Job, Stop, enough, peak_memory, read_json
+    from sightline_blender.files import Cancelled, Job, NoRecording, Stop, enough, peak_memory, read_json
     from sightline_blender.settings import parse_set
     progress = root / "progress.json"
     if progress.is_file():
@@ -196,6 +197,9 @@ def main(argv):
         shutil.rmtree(left, ignore_errors=True)
     job, made = Job(root), None
     try:
+        if any(root.glob(".base-before*")):
+            from sightline_blender import world
+            world.settle(root)
         if args.command == "job":    # a job's own folder: no versions, no shot
             from sightline_blender import parcel
             enough(root, read_json(HERE.parent / "worker.json")["needs"]["render_gb"], 2)
@@ -205,7 +209,7 @@ def main(argv):
         from sightline_blender.folder import Folder
         local = read_json(args.local) if args.local else {}
         if args.recording:
-            local["recording"] = str(args.recording.resolve())
+            local.update(recording=str(args.recording.resolve()), recording_ahead=args.recording_ahead)
         folder = Folder(root, HERE.parent, local.get("presets") or own_looks())
         folder.blender_fits()
         folder.guide()
@@ -217,10 +221,11 @@ def main(argv):
             changes = [read_json(args.settings)] if args.settings else []
             changes += [parse_set(folder.schema, text) for text in args.set]
             by = args.by or ("Sightline" if args.command == "make" else "you")
+            had = folder.versions()
             version = folder.new(args.preset, args.quality, changes, args.parent, args.change, args.name, by, args.note,
                                  args.copy_scene)
             job.tell(version=version.name)
-            made = version if args.command == "make" else None
+            made = version if args.command == "make" and version not in had else None
             if args.command == "new" and args.copy_scene:
                 job.finish("done", f"{version.name} is a copy to change by hand. Save it in Blender, then go on with it here.",
                            version=version.name)
@@ -253,6 +258,7 @@ def main(argv):
                 raise Stop("Say where the job is with --job.")
             if args.command != "collect":
                 folder.scene(version, local, job)
+                folder.go_on(version, folder.shot_doc["time"]["frames"])
                 packed = parcel.pack(folder, version, args.job)
                 size = sum(i["size"] for i in packed["inputs"])
                 job.finish("done", f"Packed {version.name}: {len(packed['inputs'])} files, {size / 1e9:.2f} GB.")
@@ -270,23 +276,26 @@ def main(argv):
         else:
             f = receipt["frames"]
             message = f"{f['done']} of {f['of']} frames of {version.name} are done"
-        if read_json(root / "base" / "info.json").get("unpaired"):
+        from sightline_blender.world import info_of
+        if (info_of(root / "base") or {}).get("unpaired"):
             message += (". The shots couldn't be matched to the demo's bullets for certain, so bullet marks are where "
                         "the player aimed")
         job.finish("done", message, version=version.name, result=receipt)
         return 0
     except Cancelled:
-        unmake(made)
+        unmake(made, root)
         job.finish("cancelled", "Cancelled. Finished frames are kept.")
         return 3
     except (Stop, ValueError) as error:
         traceback.print_exc()
-        unmake(made)
-        job.finish("failed", str(error))
+        unmake(made, root)
+        if details := getattr(error, "details", ""):
+            print(details)
+        job.finish("failed", str(error), **({"needs_recording": True} if isinstance(error, NoRecording) else {}))
         return 2
     except Exception as error:
         traceback.print_exc()
-        unmake(made)
+        unmake(made, root)
         job.finish("failed", f"Something went wrong: {type(error).__name__}: {error}. The details are in log.txt.")
         return 1
 
@@ -303,17 +312,34 @@ def tidy(log):
         pass
 
 
-def unmake(version):
-    """A version that never got as far as a scene leaves nothing behind."""
-    if version and {p.name for p in version.iterdir()} <= {"receipt.json", "settings.json", "version.json", "sky.blend"}:
+def unmake(version, root):
+    """A version that never got as far as a scene leaves nothing behind, unless its settings were changed meanwhile: a map's first import takes long."""
+    if version is None or not version.is_dir():
+        return
+    from sightline_blender import files
+    try:
+        own = files.own(root)
+    except files.Stop:      # its list can't be read, so nobody knows
+        return
+    there = [p for p in version.iterdir() if not files.nobodys(p)]
+    if not {p.name for p in there} <= {"receipt.json", "settings.json", "version.json", "sky.blend"}:
+        return
+    try:
+        whole = all(p.name == "receipt.json" or own.mine(p) for p in there)
+    except files.Stop:
+        whole = False
+    if whole:
         shutil.rmtree(version, ignore_errors=True)
+    else:
+        own.kept.append(own.name(version))
 
 
 def finish_check(job, found):
     print(json.dumps(found, indent=1), flush=True)
     bad = found["problems"]
     job.finish("failed" if bad else "done", f"{len(bad)} problems: {bad[0]}" if bad else
-               f"All {found['files']} files are as they were made.", result=found)
+               f"All {found['files']} files are as they were made." + (f" {n} pictures of unfinished versions are from before an update "
+               "and will be drawn again." if (n := found["older_pictures"]) else ""), result=found)
     return 2 if bad else 0
 
 
@@ -324,4 +350,8 @@ if __name__ == "__main__":
     code = main(asked)
     sys.stdout.flush()
     tidy(arguments(asked).folder.resolve() / "log.txt")
+    import bpy
+    mine = Path(bpy.app.tempdir)        # Blender's own for this run; ended like this it would stay behind
+    if mine.name.startswith("blender_"):
+        shutil.rmtree(mine, ignore_errors=True)
     os._exit(code)

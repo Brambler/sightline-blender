@@ -191,11 +191,16 @@ fn keep_own_handles() {
 }
 
 fn say(folder: &Path, run: &Option<String>, status: &str, message: &str) -> std::io::Result<()> {
-    write_whole(
-        &folder.join("progress.json"),
-        &json!({"format": "sightline-blender-progress", "version": 1, "status": status,
-            "step": "Starting", "message": message, "run": run, "pid": std::process::id()}),
-    )
+    let file = folder.join("progress.json");
+    let mut said = json!({"format": "sightline-blender-progress", "version": 1, "status": status,
+        "step": "Starting", "message": message, "run": run, "pid": std::process::id()});
+    // Once said it stays said for the whole run: Sightline deletes the
+    // recording by it.
+    let old = read_json(&file).unwrap_or_default();
+    if run.is_some() && old["run"].as_str() == run.as_deref() && old["recording_used"] == true {
+        said["recording_used"] = true.into();
+    }
+    write_whole(&file, &said)
 }
 
 impl Run {
@@ -387,6 +392,10 @@ pub fn render(asked: &Asked) -> u8 {
                 args.extend(["--settings".into(), file.into()]);
                 if *quick {
                     args.push("--preview".into());
+                }
+                if let Some((dir, ahead)) = &asked.recording {
+                    args.extend(["--recording".into(), dir.into()]);
+                    args.push(format!("--recording-ahead={ahead}").into());
                 }
             }
             Task::Finish(version) => {
