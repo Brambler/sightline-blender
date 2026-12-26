@@ -183,14 +183,23 @@ def writes_inside(root):
                     raise Stop(f"The scene's node {n.name} writes files outside this render's folder. Point it into the folder, or mute it.")
 
 
-# A computer with a dot in its name, or its number: \\\\pc.example\\share or //pc.example/share. Not https://, nor //textures/x.png.
-OTHER_PC = re.compile(rb"(?:\\\\|\\/|/\\|(?<![:\w])//)[\w-]{1,63}\.[\w.@-]{2,250}[\\/][\w $.-]{3}")
+# A computer with a dot in its name, or its number, and a share of any length: \\pc.example\s or //pc.example/s. Not https://, nor //textures/x.png, nor
+# C:\\my.files\\x with every backslash written twice. And Windows' own ways around its rules for names, \\?\UNC\pc\share and \??\UNC\pc\share, whatever
+# comes after them: Blender follows the first, and no scene needs them. Not //./textures/x.png.
+MORE = rb"[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}"       # a letter that isn't ASCII, as UTF-8
+PC = rb"(?:[\w-]|" + MORE + rb"){1,63}\.(?:[\w.@-]|" + MORE + rb"){2,250}"
+SHARE = rb"(?:[^\x00-\x1f\\/:*?\"<>|\x7f-\xff]|" + MORE + rb")"
+ROOTS = rb"[\\/]+(?:[A-Za-z]:|[\w $.{}-]{2,}[\\/])"
+OTHER_PC = re.compile(rb"(?:\\\\|\\/|/\\|(?<![:\w])//)(?:" + PC + rb"[\\/]" + SHARE + rb"|\?" + ROOTS + rb"|\.[\\/]+(?:UNC|GLOBALROOT)[\\/])"
+                      rb"|(?<![:\w])[\\/]{2}" + PC + rb"[\\/]{2,}" + SHARE + rb"|(?:\\\\|\\/|/\\)\." + ROOTS + rb"|[\\/]\?\?" + ROOTS, re.I)
+OTHER_PC_STARTS = b"\\\\", b"\\/", b"/\\", b"//", b"\\??", b"/??"
 
 
 def before_opening(blend):
     """Blender looks for a scene's files while it opens it, so a scene from somebody else is read for other computers' names first. A name put together
-    from pieces isn't found, nor one without a dot, which only this network knows."""
-    if from_sightline() and texts_in(blend, OTHER_PC, (b"\\\\", b"\\/", b"/\\", b"//")):
+    from pieces isn't found, nor one without a dot, which only this network knows: this catches the known ways to write one, no more. What keeps a
+    stranger's scene from being opened unasked is Sightline's question before it goes on with a render folder that wasn't made here."""
+    if from_sightline() and texts_in(blend, OTHER_PC, OTHER_PC_STARTS):
         raise Stop(f"{blend.parent.name}/{blend.name} names another computer, so Sightline doesn't open it. "
                    "Only do so yourself, in Blender, if you know who made it.")
 
@@ -199,7 +208,7 @@ def reads_no_other_pc(root):
     """Opening a file on another computer tells that computer who is signed in here, so a scene somebody else made may not name one."""
     for name in bpy.utils.blend_paths(absolute=True):
         path = os.path.normpath(name)
-        if path.startswith("\\\\") and not Path(path).is_relative_to(root):
+        if path.startswith(("\\\\", "\\??\\")) and not Path(path).is_relative_to(root):
             raise Stop(f"The scene reads a file from another computer: {Path(path).name}. Copy it into this render's folder, or pack it into the scene.")
 
 
@@ -269,6 +278,9 @@ def pack(folder, version, out):
             if source == version / "scene.blend":
                 still(target, state["sha256"], version.name)
             inputs.append({"path": f"inputs/{p}", "size": target.stat().st_size, "sha256": sha256(target)})
+    except BaseException:       # a scene nobody took the names out of may be there already, and the next try needs an empty folder
+        shutil.rmtree(out / "inputs", ignore_errors=True)
+        raise
     finally:
         clean.unlink(missing_ok=True)
     shot = folder.shot_doc

@@ -141,12 +141,35 @@ def test_saved_while_an_old_one_opens(t):
     assert not any((w.v(1) / "frames").glob("*.png")) and w("render", "001") == 0, w.message()
 
 
+def packed_meanwhile(w, t):
+    assert w("pack", "001", "--job", str(t / "job")) == 2 and "saved again just now" in w.message(), w.message()
+    assert not any(b"Some One" in p.read_bytes() for p in (t / "job").rglob("*") if p.is_file()), "it went along"
+    assert w("preview", "001") == 0 and w("pack", "001", "--job", str(t / "job")) == 0, w.message()       # and that was right: start it once more
+
+
 def test_saved_while_packed(t):
     """What is saved while a job is packed doesn't go along: nobody took the user's name out of it."""
-    w = Use(t)
-    with when_opened(w.v(1) / "scene.blend", lambda: w.saved(hand="C:/Users/Some One/x")):
-        assert w("pack", "001", "--job", str(t / "job")) == 2 and "saved again just now" in w.message(), w.message()
-    assert not any(b"Some One" in p.read_bytes() for p in (t / "job").rglob("*") if p.is_file())
+    for time in (1, 2):         # opened by the run, and then to be packed
+        (t / str(time)).mkdir()
+        w = Use(t / str(time))
+        with when_opened(w.v(1) / "scene.blend", lambda: w.saved(hand="C:/Users/Some One/x"), time):
+            packed_meanwhile(w, t / str(time))
+
+
+def test_saved_before_it_is_copied(t):
+    """The same, after it was compared and right before it is copied into the job."""
+    w, was, left = Use(t), shutil.copyfile, [1]
+
+    def copied(source, to, **k):
+        if left and Path(source) == w.v(1) / "scene.blend":
+            left.pop()
+            w.saved(hand="C:/Users/Some One/x")
+        return was(source, to, **k)
+    shutil.copyfile = copied
+    try:
+        packed_meanwhile(w, t)
+    finally:
+        shutil.copyfile = was
 
 
 def test_saved_while_cleared(t):
@@ -186,6 +209,15 @@ def test_two_nodes_moved(t):
     w = Use(t)
     w.saved(hand="h", nodes=["//../../a/out", "//../../b/out"])
     assert w("render", "001") == 0 and len(list(w.v(1).rglob("p_*.png"))) == 6, w.message()
+
+
+def test_a_moved_node_beside_one_of_its_own(t):
+    """One node writes into the version's own passes/out, and one that points elsewhere, at a folder called out, comes to it: both keep their files."""
+    for n, nodes in enumerate((["//passes/out", "//../../a/out"], ["//../../a/OUT", "//passes/out"])):
+        (t / str(n)).mkdir()
+        w = Use(t / str(n))
+        w.saved(hand="h", nodes=nodes)
+        assert w("render", "001") == 0 and len(list(w.v(1).rglob("p_*.png"))) == 6, (nodes, w.message())
 
 
 def test_two_looks_of_one_name(t):

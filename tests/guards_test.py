@@ -14,7 +14,7 @@ import made_up_shot
 import run
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon/pov"))
 import game_files
-from sightline_blender import absent, files, folder, look, parcel, take, world
+from sightline_blender import absent, files, folder, keep_look, lifelike, look, parcel, take, world
 
 
 def refused(what, call):
@@ -138,6 +138,10 @@ with TemporaryDirectory() as t:
     group.use_fake_user = True                        # else it isn't saved
     text = group.nodes.new("FunctionNodeInputString")
     for name, bad in ((r"\\pc.invalid\share\a.obj", True), ("//pc.invalid/share/a.obj", True), (r"\/10.0.0.7\x y\a.obj", True),
+                      (r"\\?\UNC\pc.invalid\share\a.obj", True), (r"\\?\unc\pc\share\a.obj", True), ("//?/UNC/pc.invalid/share/a.obj", True), (r"\\.\UNC\pc\share\a.obj", True),
+                      (r"\\?\D:\a.obj", True), (r"\\?\GLOBALROOT\Device\Mup\pc\share\a.obj", True), (r"\\pc.invalid\s\a.png", True), (r"\\127.0.0.1\C$\a", True), ("//pc.invalid/s", True),
+                      (r"\\127.0.0.1\\C$\\a", True), ("//pc.invalid//s//a.png", True), (r"\??\C:\a.obj", True), (r"\??\UNC\127.0.0.1\C$\a", True), (r"\\päc.invalid\share\a.png", True),
+                      (r"\\pc.invälid\ß\a.png", True), (r"\\日本.invalid\絵\a.png", True), (r"C:\\Users\\me\\foo.bar\\x", False), ("a //b.c", False), ("//./textures/a.png", False), ("what is it //? /x", False),
                       ("//textures/a.b/c.png", False), ("https://docs.blender.org/manual/", False), (r"C:\\my.files\\abc\\d", False)):
         text.string = name
         for packed in (False, True):
@@ -149,6 +153,28 @@ with TemporaryDirectory() as t:
                 by_button(lambda: parcel.before_opening(saved))
     bpy.data.node_groups.remove(group)
     put(saved)
+
+    # A look's sky names its pictures: only ones among the add-on's own.
+    world = bpy.data.worlds.new(keep_look.SKY)
+    world.use_nodes = world.use_fake_user = True
+    world["sky"], world["sun"], world["direction"] = "stars", "map", 0.0
+    picture = world.node_tree.nodes.new("ShaderNodeTexEnvironment")
+    picture.image = bpy.data.images.new("sky", 4, 4)
+    for name, bad in (("../../a.png", True), ("C:/a.png", True), ("stars.png", False)):
+        picture.image.source, picture.image.filepath_raw = "FILE", "//textures/" + name
+        bpy.data.libraries.write(str(t / "sky.blend"), {world})
+        for saved_before in (False, True):          # Blender tells the picture's place by where the open scene is
+            if saved_before:
+                (t / "base").mkdir(exist_ok=True)
+                bpy.ops.wm.save_as_mainfile(filepath=str(t / "base/scene.blend"))
+            had = set(bpy.data.images)
+            put_on = lambda: keep_look.apply(bpy.context.scene, t / "sky.blend", {"sky": "stars", "sun": "map", "direction": 0.0})
+            if bad:
+                refused(name, put_on)
+            else:
+                put_on()
+                new, = set(bpy.data.images) - had
+                assert Path(bpy.path.abspath(new.filepath)) == lifelike.TEXTURES / name, new.filepath
     refused("something else than a scene", lambda: by_button(lambda: parcel.before_opening(saved)))
 
     # What a converter leaves when it is stopped halfway isn't taken for the whole.

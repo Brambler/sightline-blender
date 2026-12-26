@@ -324,7 +324,7 @@ def homes():
     if own:
         mine = rb"[\\\\/]" + rb"[\\\\/]+".join(map(re.escape, own)) + rb"(?![\w-])"
         kinds.append(mine)
-    starts = {s for name in (b"Users", *own[:1]) for sep in (b"\\", b"/") for s in (sep + name, sep + name.lower())} | {b"/home/", b"/root/"}
+    starts = {s for name in (b"Users", *own[:1]) for sep in (b"\\", b"/") for s in (sep + name, sep + name.lower(), sep + name.upper())} | {b"/home/", b"/root/"}
     return re.compile(rb"(?:" + rb"|".join(kinds) + rb")" + MORE_PATH + rb"{0,1023}", re.I), re.compile(mine, re.I) if own else None, sorted(starts)
 
 

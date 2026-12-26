@@ -12,6 +12,7 @@ its style under `with`, so picking the look sets both.
 """
 
 import math
+import os
 from pathlib import Path
 
 import bpy
@@ -19,7 +20,7 @@ from mathutils import Matrix, Vector
 
 from . import lifelike, look
 from .coords import to_source
-from .files import Stop, read_json, write_json
+from .files import Stop, inside, read_json, write_json
 from .settings import MINE
 
 SKY = "Saved sky"
@@ -208,10 +209,20 @@ def turned(world, degrees):
                 tree.links.new(turn(k.new("ShaderNodeTexCoord").outputs["Generated"]), n.inputs["Vector"])
 
 
+def found(image, blend):
+    """A sky's picture is //textures/sky.png as it was saved, one of the add-on's own. Blender has made another path of that by now, seen from the open scene."""
+    path, there = Path(os.path.normpath(bpy.path.abspath(image.filepath))), Path(os.path.normpath(blend.parent / "textures"))
+    if not path.is_relative_to(there):
+        if path.is_relative_to(lifelike.TEXTURES):
+            return          # two parts of the sky show the same picture
+        raise Stop("This look's sky uses a picture that didn't come with it.")
+    image.filepath = str(inside(lifelike.TEXTURES, path.relative_to(there).as_posix()))
+
+
 def apply(scene, blend, light):
     """Put a saved look's sky into the open scene. Another sky picked since then wins."""
-    with bpy.data.libraries.load(str(blend), link=False) as (inside, into):
-        into.worlds, into.objects = list(inside.worlds), list(inside.objects)
+    with bpy.data.libraries.load(str(blend), link=False) as (there, into):
+        into.worlds, into.objects = list(there.worlds), list(there.objects)
     world = into.worlds[0]
     delta = 0.0 if world["sun"] == "map" else wrap(light["direction"] - world["direction"])
     if world["sky"] != light["sky"]:
@@ -219,9 +230,8 @@ def apply(scene, blend, light):
     else:
         for tree in trees(world.node_tree):
             for n in tree.nodes:
-                image = getattr(n, "image", None)
-                if image and image.filepath.startswith("//textures/"):
-                    image.filepath = str(lifelike.TEXTURES / image.filepath[len("//textures/"):])
+                if (image := getattr(n, "image", None)) and image.filepath and not image.packed_file:
+                    found(image, blend)
         turned(world, delta)
         scene.world = world
         world.use_fake_user = False

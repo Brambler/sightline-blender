@@ -227,18 +227,30 @@ class Passes:
         if self.nodes:
             from .parcel import writes_inside
             writes_inside(root)
-            self.to = [self.into(n, folder) for n in self.nodes]
+            ours = [self.ours(n, folder) for n in self.nodes]
+            passes = folder / "passes"
+            self.taken = {p.relative_to(passes).parts[0].lower() for p in ours if p and p != passes and p.is_relative_to(passes)}
+            self.to = [p or self.into(n, folder) for n, p in zip(self.nodes, ours)]
 
-    def into(self, node, folder):
-        """The folder the node writes into: always in the version that is drawn. A copy of its scene, or a node that names a folder by its full path, would
-        otherwise replace what a finished version wrote there. The version's own folders for pictures are cleared or counted on, so not those either."""
-        to = Path(os.path.normpath(bpy.path.abspath(node.directory))).resolve()
-        home = folder.resolve()
+    @staticmethod
+    def written(node):
+        return Path(os.path.normpath(bpy.path.abspath(node.directory))).resolve()
+
+    def ours(self, node, folder):
+        """The node's folder if it may write there itself, else None."""
+        to, home = self.written(node), folder.resolve()
         if to.is_relative_to(home) and not (to != home and to.relative_to(home).parts[0].lower() in ("frames", "records", "preview")):
             return folder / to.relative_to(home)
+        return None
+
+    def into(self, node, folder):
+        """Where its files go instead: always in the version that is drawn. A copy of its scene, or a node that names a folder by its full path, would
+        otherwise replace what a finished version wrote there. The version's own folders for pictures are cleared or counted on, so not those either."""
+        to = self.written(node)
         if to not in self.moved:
-            name, taken = to.name or "passes", {p.name.lower() for p in self.moved.values()}
-            name = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 10**6))) if n.lower() not in taken)
+            name = to.name or "passes"
+            name = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 10**6))) if n.lower() not in self.taken)
+            self.taken.add(name.lower())
             self.moved[to] = folder / "passes" / name
             print(f"The scene's node {node.name} writes into {to.relative_to(self.root.resolve()).as_posix()}, which isn't this version's to write in. "
                   f"Its files go into passes/{name} instead.")

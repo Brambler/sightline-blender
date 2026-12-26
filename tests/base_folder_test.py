@@ -677,7 +677,7 @@ def test_nobodys_name(t):
             first.filepath_raw, first.file_format = str(t / "first.png"), "PNG"
             first.save()
             bpy.data.images.remove(first)
-            for n, name in enumerate((f"{where}/pic.png", "//..\\..\\" + inside.replace("/", "\\") + "\\pic.png", f"//../../{inside}/pic.png", where.replace("/", "\\") + "\\a b.png")):
+            for n, name in enumerate((f"{where}/pic.png", "//..\\..\\" + inside.replace("/", "\\") + "\\pic.png", f"//../../{inside}/pic.png", where.replace("/", "\\") + "\\a b.png", where.upper().replace("/", "\\") + "\\pic.png")):
                 picture = bpy.data.images.load(str(t / "first.png"), check_existing=False)
                 picture.pack()
                 picture.use_fake_user = True
@@ -704,8 +704,11 @@ def test_nobodys_name(t):
             assert not world.notes_of_this_pc(t / "named.blend")
             bpy.ops.wm.save_as_mainfile(filepath=str(t / "by-hand.blend"))
             assert world.notes_of_this_pc(t / "by-hand.blend")      # and one that does is found
+            for case in (str.upper, str.lower):
+                (t / "loud.blend").write_bytes(b"BLENDER " + case(where).replace("/", "\\").encode() + b"\\x.png\0")
+                assert world.notes_of_this_pc(t / "loud.blend"), case
             bpy.ops.wm.open_mainfile(filepath=str(t / "named.blend"))
-            assert len(bpy.data.images) == 5 and all(i.packed_file and len(i.pixels) == 64 for i in bpy.data.images)
+            assert len(bpy.data.images) == 6 and all(i.packed_file and len(i.pixels) == 64 for i in bpy.data.images)
             paths = {p for i in bpy.data.images for p in (i.filepath, i.packed_files[0].filepath)}
             assert paths == {"//pic.png", "//a b.png", "//photo.jpg"}, paths       # its name is left, and not a piece of where it was
             assert not bpy.context.scene["note"].strip("\0"), bpy.context.scene["note"]        # nor the drive

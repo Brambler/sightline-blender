@@ -444,6 +444,16 @@ def saved_look(folder, addon, job):
     child = again.new(parent=other.name, by="test")
     assert (child / "sky.blend").is_file() and not (again.new(["night"], parent=other.name, by="test") / "sky.blend").exists()
 
+    # A sky with a picture: it is found from another shot's scene too.
+    golden = again.new(["golden-hour"], by="test")
+    again.scene(golden, HERE_LOCAL, job)
+    save(again, golden, "Own gold", "my-own-gold")
+    worn = Folder(OUT, addon, own).new(["my-own-gold"], by="test")
+    assert (worn / "sky.blend").is_file()
+    Folder(OUT, addon, own).scene(worn, HERE_LOCAL, job)
+    shown = [n.image for tree in keep_look.trees(bpy.context.scene.world.node_tree) for n in tree.nodes if getattr(n, "image", None)]
+    assert shown and all(Path(bpy.path.abspath(i.filepath)).is_file() for i in shown) and not world.lost_textures(OUT), [i.filepath for i in shown]
+
     # One that wears a style of the add-on's and has no sky is one file.
     plain = again.new(["film"], by="test")
     (plain / "change.py").unlink()
