@@ -69,11 +69,13 @@ A package with the hook is built only on request and only for this PC: `python t
 
 ## Names
 
-`scene.jsonl` holds SteamIDs and player names, and SourceMVM's importer writes the names into the scene, action slots included. `import_recording()` replaces them in its working copy **before** the import ("Player 1", "Player 2", ...), then searches the open scene and stops with an error if one is left (`private.py`). `search.py <scene.blend> <recording>` searches a saved file, uncompressed; it prints counts, never a name.
+`scene.jsonl` holds SteamIDs and player names, and SourceMVM's importer writes the names into the scene, action slots included. `import_recording()` replaces them in its working copy **before** the import ("Player 1", "Player 2", ...), then searches the open scene and stops if one is left (`private.py`). `search.py <scene.blend> <recording>` searches a saved file, uncompressed; it prints counts, never a name.
 
-- A nickname can be an ordinary word. One matched a folder on this PC, so file paths are checked by file name only.
+- **A nickname can be an ordinary word.** So `private.Check` first takes out of a text what is known to come from somewhere else, and looks for the nickname in the rest: the game's list of files, the names in the importer's own copy of this map and these models, the files in its cache, the recording's list of models and weapons, and the fixed texts in this add-on's program. A known name counts only if the nickname is a part of it.
+- **What it doesn't know stops the shot.** So does a text that is the nickname and nothing else, even where the add-on wrote it: a player called "Impacts" can't have a player's view. Notes, tracks and file names are never excused, and a marker only if it is exactly the name of a weapon or an event of the recording. Names of two letters are looked for as a whole text only. Only Blender's own window layouts, and nodes named after their kind ("Math"), are left out.
+- This PC's folders aren't kept: file paths are checked by file name only, and the sky's is cut down to that.
 - The importer's notes on where models were copied from hold this PC's user folder (`C:\Users\...`). They are not used for drawing, and no player's name is in them.
-- Scenes imported before this still hold names. `private.clean()` is meant for those and is untested; importing again is safer.
+- Scenes imported before this still hold names. Import them again.
 
 ## A folder that draws on another computer
 

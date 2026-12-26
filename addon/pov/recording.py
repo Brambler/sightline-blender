@@ -142,7 +142,7 @@ def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_si
     if ahead is not None: clock.whole(fixed,in_tick,out_tick-1,ahead); clock.rename(fixed,ahead)
     elif poses:
         ahead,deg,units=clock.measure(os.path.join(fixed,'frames.csv'),str(poses)); clock.rename(fixed,ahead); print('CLOCK the recording names its frames %d ticks ahead; the view then differs by %.2f degrees and %.1f units'%(ahead,deg,units))
-    import private; names=private.blank(fixed)   # no name or SteamID ever gets into the scene
+    import private; check=private.Check(private.blank(fixed),lambda:private.known(fixed,local))   # no name or SteamID ever gets into the scene
     if extras and q['tracer']['others']:   # which way the other players' bullets went, as far as CS2's own picture shows it
         import streaks; tell and tell("Looking for the other players' bullets"); x=json.load(open(extras,encoding='utf-8')); seen=streaks.find(fixed,x['bullets'],work=str(scratch)); extras=os.path.join(str(scratch),'extras.json'); json.dump(x,open(extras,'w',encoding='utf-8')); print('ONE streaks of other players found',seen)
     shot_file=os.path.join(str(scratch),'shots.json'); shots_of(fixed,in_tick,out_tick,shot_file,extras)
@@ -151,6 +151,6 @@ def import_recording(take,local,scratch,in_tick,out_tick,options=None,texture_si
     if tell: mvm.export_progress=lambda m:(said(m),tell(m))
     try: mvm.main([str(a) for a in('--take',fixed,'--output',os.path.join(str(scratch),'scene.blend'),'--gameinfo',os.path.join(str(local['game']),'gameinfo.gi'),'--vrf',local['source2viewer'],'--cache',local['cache'],'--in-tick',in_tick,'--out-tick',out_tick,'--engine','cycles','--max-texture',texture_size,*(('--map',map_file) if map_file else ()),*(('--full-map',) if str(map_file).endswith('.blend') else ('--map-data-tool',local['map_data_tool'],'--baked-lighting','--keep-map-fragments','--visible-area')))])
     finally: mvm.export_progress=said
-    r=finish(q,shot_file,local,extras,os.path.join(fixed,'smoke-journal.json'),tell); left=private.check(names)
-    if left: raise RuntimeError(f'a player name or ID is still in the scene: {left}')
+    r=finish(q,shot_file,local,extras,os.path.join(fixed,'smoke-journal.json'),tell); private.cut_paths(); left=check.left()
+    if left: raise private.StillNamed(', '.join(f'{k} ({n})' for k,n in left.items()))
     v=os.path.join(str(scratch),'scene-volumes'); r['folders']=[v] if os.path.isdir(v) else []; return r

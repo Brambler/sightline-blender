@@ -148,8 +148,11 @@ def import_shot(render_dir, shot, local, job, base, importer):
             print("Eyes drawn on", eyes.apply(bpy.data.objects, load), "faces")
             # Here, so that nothing with a name in it is open any more when Blender's own temporary files go elsewhere again.
             number_players(bpy.context.scene, json.loads((render_dir / "shot" / "players.json").read_text(encoding="utf-8"))["players"])
-    except ValueError as e:
-        if "the recording" in str(e):
+    except Exception as e:
+        if type(e).__name__ == "StillNamed":
+            raise Stop("This shot wasn't rendered: a player's name or ID may still be in its scene, and the scene wasn't kept. Trying this shot "
+                       "again won't help, but a camera path or a follow shot of the same moment works.", details=f"Found in: {e}") from None
+        if isinstance(e, ValueError) and "the recording" in str(e):
             raise Stop(f"This recording can't be used: {e}. Record the shot in CS2 again.") from e
         raise
     finally:
