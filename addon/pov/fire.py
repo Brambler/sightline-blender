@@ -177,7 +177,8 @@ def add(scene,file,files,Q,E,extras=None,tell=None,light=None,only=None):
                 if s['bloom'] and not E['glow']: continue
                 r=s['r']; heat,left=cooling((f-t)*dt,E) if end is None and s['lit']<.5 else (1.,1.)
                 for a,b in getattr(z,'limits',()): r=min(max(r,a),b)
-                solid=1. if end is None or s['lit']>=.5 else 1-E['clear']; S.append((place(dict(s,blood=True,c=tuple(x*y for x,y in zip(s['c'],E['tint'])) if 'outline' not in kind_ and end is not None else s['c'],r=r*(E['burst_size'] if end is None else E['size'])*(E['ground_size'] if 'groundfire_main' in kind_ else 1.),a=min(1,s['a']*gone*solid)*left,power=s['power']*heat*(1. if s['lit']>=.5 else E['burst_strength'] if end is None else E['strength']*z.room*(E['edge_strength'] if 'outline' in kind_ else 1.)/solid))),light_))
+                # The edge's first layer is blended, not added, but adds itself on top (m_flAddSelfAmount): in CS2's picture a faint glow. As a solid card it was a pale flake
+                solid=1. if end is None or s['lit']>=.5 else 1-E['clear']; S.append((place(dict(s,blood=True,add=s['add'] or 'outline' in kind_,c=tuple(x*y for x,y in zip(s['c'],E['tint'])) if 'outline' not in kind_ and end is not None else s['c'],r=r*(E['burst_size'] if end is None else E['size'])*(E['ground_size'] if 'groundfire_main' in kind_ else 1.),a=min(1,s['a']*gone*solid)*left,power=s['power']*heat*(1. if s['lit']>=.5 else E['burst_strength'] if end is None else E['strength']*z.room*(E['edge_strength'] if 'outline' in kind_ else 1.)/solid))),light_))
         live=keep
         if E['halo']:
             for f0,mid,own_ in bursts:
