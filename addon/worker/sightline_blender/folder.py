@@ -486,21 +486,19 @@ class Folder:
             if frames and (by_hand or changed):
                 raise Stop(f"{folder.name} already has frames, and its {'scene' if by_hand else 'settings'} changed since. "
                            f"Make a new version from it instead: new --from {folder.name[:3]}")
-            if by_hand and changed:
-                raise Stop("Both scene.blend and settings.json (or change.py) were changed. Undo one of them: "
-                           "making the scene again would throw away what was done by hand.")
+            if changed and (by_hand or state.get("by_hand", True)):
+                raise Stop(f"{folder.name}'s scene was changed by hand, so other settings can't be put on it: that would make it again, without what was "
+                           f"done by hand. It is untouched, in versions/{folder.name}/scene.blend. Undo the change of settings.json or change.py, or make a "
+                           f"new version with other settings: new --from {folder.name[:3]}")
             if not changed:
                 job.step("open", "Opening the scene")
                 parcel.before_opening(blend)
                 open_scene(blend)
                 parcel.check_opened(self.root)
                 self.same_blender({"blender": state["blender"]})
-                if by_hand:
-                    part = folder / f".scene-{os.getpid()}.blend"
-                    world.save(part)                   # Blender's own save names this user's folders in it
-                    os.replace(part, blend)
-                    open_scene(blend)
-                    found = sha256(blend)
+                if by_hand:         # the file stays as the user saved it, to the last byte
+                    if sha256(blend) != found:
+                        raise Stop(f"{folder.name}'s scene was saved again just now. Start this once more.")
                     state.update(sha256=found, by_hand=True, frames_id=world.digest(found))
                     write_json(state_file, state)
                 return state, values

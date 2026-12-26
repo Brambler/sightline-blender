@@ -5,6 +5,7 @@ import json
 import math
 import os
 import shutil
+import subprocess
 import sys
 import traceback
 from pathlib import Path
@@ -478,6 +479,51 @@ def worker(*argv):
             os.close(fd)
 
 
+def by_itself(*argv):
+    """The same by the folder's own tools, in a Blender of its own: what tools/run.cmd starts."""
+    return subprocess.run([bpy.app.binary_path, "--background", "--factory-startup", "--disable-autoexec", "--python", str(OUT / "tools" / "worker" / "run.py"),
+                           "--", *map(str, argv)], stdin=subprocess.DEVNULL, stdout=log, stderr=log).returncode
+
+
+def changed_by_hand(folder, one):
+    """What a player does who changes a scene in Blender, and an AI with the saved folder: the scene is there after every step, to the last byte."""
+    local = OUT.with_name("local.json")
+    local.write_text(json.dumps({**HERE_LOCAL, "presets": str(OUT.with_name("no-presets"))}), encoding="utf-8")
+    for who, run, more in (("Sightline", worker, ("--local", local)), ("the folder's tools", by_itself, ())):
+        assert run("new", OUT, "--from", one.name[:3], "--copy-scene", "--by", "you", "--name", "By hand", *more) == 0, who
+        mine = folder.versions()[-1]
+        scene, settings = mine / "scene.blend", mine / "settings.json"
+        bpy.ops.wm.open_mainfile(filepath=str(scene), load_ui=False)
+        bpy.data.objects["wall"].hide_render = True
+        bpy.ops.wm.save_mainfile()
+        saved, chosen = sha256(scene), settings.read_bytes()
+
+        def preview(want, words=""):
+            code, told = run("preview", OUT, mine.name[:3], "--frames", "3", *more), read_json(OUT / "progress.json")
+            assert code == want and words in told["message"], (who, code, told)
+            assert sha256(scene) == saved, f"{who}: the scene made by hand is gone"
+
+        preview(0)
+        settings.write_text(json.dumps({**json.loads(chosen), "finish": {"exposure": 0.7}}), encoding="utf-8")
+        preview(2, f"versions/{mine.name}/scene.blend")
+        preview(2, f"versions/{mine.name}/scene.blend")
+        settings.write_bytes(chosen)
+        preview(0)
+        # Its base folder is lost, and another version has it made again.
+        (OUT / "base").rename(OUT.with_name("base elsewhere"))
+        other = Job(OUT)
+        folder.scene(folder.new(["night"], name=who), HERE_LOCAL, other)
+        other.finish("done", "Made.")
+        preview(2, "changed by hand")
+        for f in (OUT / "base").rglob("*"):
+            f.chmod(0o777 if f.is_dir() else 0o666)
+        shutil.rmtree(OUT / "base")
+        OUT.with_name("base elsewhere").rename(OUT / "base")
+        preview(0)
+        shutil.rmtree(mine)
+    local.unlink()
+
+
 def in_one_go(away):
     """How Sightline renders on other computers: one step that makes a version and packs it, the frames from elsewhere, and
     one step that takes them in, draws what is missing and makes the video."""
@@ -655,6 +701,8 @@ def main():
     far = np.abs(pixels(four / "frames" / "000001.png") - pixels(one / "frames" / "000001.png"))
     assert far.mean() > 0.01, "the change by hand isn't in the picture"
     refused("a copy of a scene with a look", lambda: folder.new(["night"], parent=one.name, copy_scene=True))
+
+    changed_by_hand(folder, one)
 
     # A job for another machine: packed, rendered on its own, and put back.
     away = OUT.with_name("job")

@@ -4,7 +4,7 @@
   "id": "blender",
   "name": "Render in Blender",
   "publisher": "Brambler",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "about": "Renders your camera paths and follow shots in Blender, with other light, weather, lenses and materials.",
   "program": "sightline-blender.exe",
   "uses": {

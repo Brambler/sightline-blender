@@ -247,14 +247,20 @@ def pack(folder, version, out):
         raise Stop(f"{bad[0]} has a name another system may not take.")
     if out.exists() and any(out.iterdir()):
         raise Stop(f"{out.name} isn't empty.")
-    inputs = []
-    for p in used:
-        target = out / "inputs" / p
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if (root / p).resolve() != root.resolve() / p:
-            raise Stop(f"The scene reads a link, which a job can't hold: {target.name}.")
-        shutil.copyfile(root / p, target)
-        inputs.append({"path": f"inputs/{p}", "size": target.stat().st_size, "sha256": sha256(target)})
+    inputs, clean = [], version / f".scene-{os.getpid()}.blend"
+    try:
+        if state.get("by_hand", True):      # Blender's own save names the user's folders in it; the job gets a copy without them
+            from . import world
+            world.save(clean)
+        for p in used:
+            target = out / "inputs" / p
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if (root / p).resolve() != root.resolve() / p:
+                raise Stop(f"The scene reads a link, which a job can't hold: {target.name}.")
+            shutil.copyfile(clean if clean.is_file() and p == f"{here}/scene.blend" else root / p, target)
+            inputs.append({"path": f"inputs/{p}", "size": target.stat().st_size, "sha256": sha256(target)})
+    finally:
+        clean.unlink(missing_ok=True)
     shot = folder.shot_doc
     r = scene.render
     write_json(out / "job.json", {
