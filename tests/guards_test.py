@@ -11,7 +11,8 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon/worker"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import made_up_shot
-from sightline_blender import files, folder, parcel, take, world
+import run
+from sightline_blender import absent, files, folder, parcel, take, world
 
 
 def refused(what, call):
@@ -45,10 +46,11 @@ with TemporaryDirectory() as t:
     # The cache is kept small only where it is the add-on's, and only by what no run needs.
     cache = t / "cache"
     old, new = put(cache / "maps/a.glb", 3_000_000), put(cache / "newer/b.glb", 1_000_000)
-    note, half = put(cache / "run-1"), put(cache / "map-export-7/c.glb", 3_000_000)
+    os.environ["SIGHTLINE_BLENDER_PROGRAM"] = str(os.getpid())
+    run.with_its_program()                       # as at every start: it takes the number out of what this Blender's own children get
+    note, half = put(cache / f"run-{os.getpid()}"), put(cache / "map-export-7/c.glb", 3_000_000)
     os.utime(old.parent, (1, 1))
     os.utime(old, (1, 1))
-    os.environ["SIGHTLINE_BLENDER_PROGRAM"] = "1"
     world.trim_cache(cache, .002)
     assert old.exists(), "a folder without Sightline's file was cleared"
     mark = put(cache / world.MARK)
@@ -83,6 +85,51 @@ with TemporaryDirectory() as t:
     n.mute = True
     parcel.writes_inside(render)
 
+    # It names no other computer: Blender itself would ask there for the picture.
+    here = bpy.data.images.new("wall", 4, 4)
+    here.source, here.filepath_raw = "FILE", str(render / "wall.png")
+    parcel.reads_no_other_pc(render)
+    there = bpy.data.images.new("far", 4, 4)
+    there.source, there.filepath_raw = "FILE", r"\\nowhere.invalid\share\far.png"
+    refused("a picture on another computer", lambda: parcel.reads_no_other_pc(render))
+    parcel.reads_no_other_pc(Path(r"\\nowhere.invalid\share"))        # the render folder itself may be there
+    there.filepath_raw = "//../wall.png"
+    parcel.reads_no_other_pc(render)
+
+    # Code inside a scene: only for whoever works in the folder themselves.
+    def by_button(call):
+        os.environ["SIGHTLINE_ADDON_RUN"] = "x"
+        try:
+            return call()
+        finally:
+            del os.environ["SIGHTLINE_ADDON_RUN"]
+
+    def check():
+        parcel.check_opened(render)
+    by_button(check)
+    m = bpy.data.materials.new("coded")
+    m.use_nodes = True
+    s = m.node_tree.nodes.new("ShaderNodeScript")
+    check()
+    refused("a script node", lambda: by_button(check))
+    m.node_tree.nodes.remove(s)
+    f = bpy.context.scene.view_layers[0].freestyle_settings
+    f.modules.new()
+    check()
+    refused("a Freestyle script", lambda: by_button(check))
+    f.modules.remove(f.modules[0])
+    c = bpy.data.cameras.new("coded")
+    c.type = "CUSTOM"
+    refused("a camera with code", lambda: by_button(check))
+    bpy.data.cameras.remove(c)
+    by_button(check)
+
+    # What a converter leaves when it is stopped halfway isn't taken for the whole.
+    slow = [sys.executable if "python" in Path(sys.executable).name else str(next(Path(sys.prefix).glob("**/python.exe"))), "-c",
+            "import sys, time, pathlib; p = pathlib.Path(sys.argv[-1], 'a.txt'); p.write_text('half'); time.sleep(float(sys.argv[1])); p.write_text('whole')"]
+    assert not absent.convert([*slow, "30"], str(t / "made"), "a.txt", 3) and not list((t / "made").iterdir())
+    assert absent.convert([*slow, "0"], str(t / "made"), "a.txt", 30) and [f.read_text() for f in (t / "made").iterdir()] == ["whole"]
+
     # Sizes, and names that become paths.
     big = t / "big.json"
     with big.open("wb") as f:
@@ -90,7 +137,20 @@ with TemporaryDirectory() as t:
     refused("a huge file", lambda: files.read_json(big))
     made_up_shot.write(t / "whole/shot")
     addon, shot = Path(__file__).resolve().parents[1] / "addon", t / "whole/shot/shot.json"
-    folder.Folder(t / "whole", addon)
+    whole = folder.Folder(t / "whole", addon)
+
+    # A version's own code doesn't run from a button, whatever the version says it is; and where it comes from is a version, not a path.
+    coded = whole.new(["night"])
+    (coded / "change.py").write_text("raise SystemExit('it ran')", encoding="utf-8")
+    assert "change.py" in refused("a stranger's code", lambda: by_button(lambda: whole.scene(coded, {}, files.Job(t / "whole"))))
+    elsewhere = put(t / "elsewhere/settings.json")
+    elsewhere.write_text(json.dumps({"finish": {"contrast": 1.9}}), encoding="utf-8")
+    about = files.read_json(coded / "version.json")
+    for name in (str(elsewhere.parent), "../../elsewhere", r"\\nowhere.invalid\share"):
+        files.write_json(coded / "version.json", {**about, "from": name})
+        whole.note_changes(coded, whole.schema.defaults())
+        assert files.read_json(coded / "version.json").get("changed") == about.get("changed"), name
+
     doc = json.loads(shot.read_text(encoding="utf-8"))
     for change in ({"map": "../../x"}, {"map": "a" * 65}, {"map": None}, *({"time": {**doc["time"], "frames": n}} for n in (0, 10**9, "16", 1.5, True))):
         shot.write_text(json.dumps({**doc, **change}), encoding="utf-8")

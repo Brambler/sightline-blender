@@ -13,13 +13,13 @@ import numpy as np
 
 from . import bodies
 from .clips import Model
-from .files import Stop
+from .files import Stop, read_json, small
 
 COLUMNS = ("camera_x", "camera_y", "camera_z", "pitch", "yaw", "roll", "fov")
 
 
 def read_camera(shot_dir, frames):
-    with (shot_dir / "camera.csv").open(newline="", encoding="utf-8") as f:
+    with small(shot_dir / "camera.csv").open(newline="", encoding="utf-8") as f:
         rows = [{k: float(v) for k, v in row.items()} for row in csv.DictReader(f)]
     if len(rows) != frames or any(int(r["frame"]) != i for i, r in enumerate(rows, 1)):
         raise Stop(f"camera.csv should have frames 1 to {frames}.")
@@ -45,8 +45,8 @@ def inside(file):
 
 def write_take(shot_dir, models_dir, out, say=print):
     """Write the take folder. Returns how many players it holds."""
-    shot = json.loads((shot_dir / "shot.json").read_text(encoding="utf-8"))
-    doc = json.loads((shot_dir / "players.json").read_text(encoding="utf-8"))
+    shot = read_json(shot_dir / "shot.json")
+    doc = read_json(shot_dir / "players.json")
     frames, fps = shot["time"]["frames"], shot["time"]["fps"]
     camera = read_camera(shot_dir, frames)
     out.mkdir(parents=True)

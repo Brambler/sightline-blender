@@ -17,7 +17,7 @@ from pathlib import Path
 import bpy
 
 from . import render
-from .files import Stop, file_of, open_scene, read_json, sha256, write_json
+from .files import Stop, file_of, from_sightline, open_scene, read_json, sha256, write_json
 
 FORMAT = "sightline-render-job"
 FIELDS = {"format", "version", "blender", "engine", "scene", "frames_id", "frames", "fps", "size", "inputs"}
@@ -181,19 +181,43 @@ def writes_inside(root):
                     raise Stop(f"The scene's node {n.name} writes files outside this render's folder. Point it into the folder, or mute it.")
 
 
+def reads_no_other_pc(root):
+    """Opening a file on another computer tells that computer who is signed in here, so a scene somebody else made may not name one."""
+    for name in bpy.utils.blend_paths(absolute=True):
+        path = os.path.normpath(name)
+        if path.startswith("\\\\") and not Path(path).is_relative_to(root):
+            raise Stop(f"The scene reads a file from another computer: {Path(path).name}. Copy it into this render's folder, or pack it into the scene.")
+
+
+def brings_no_code(where):
+    for t in trees(bpy.context.scene):
+        for n in t.nodes:
+            if n.bl_idname == "ShaderNodeScript":
+                raise Stop(f"The scene has a node with code of its own, which isn't allowed {where}: {n.name}.")
+    if c := next((c for c in bpy.data.cameras if c.type == "CUSTOM"), None):
+        raise Stop(f"The scene has a camera with code of its own, which isn't allowed {where}: {c.name}.")
+    for s in bpy.data.scenes:
+        if any(len(v.freestyle_settings.modules) for v in s.view_layers):
+            raise Stop(f"The scene has Freestyle scripts, which aren't allowed {where}.")
+
+
+def check_opened(root):
+    """A render folder may come from somebody else. Whoever works in the folder itself has read what is in it; a button in Sightline hasn't."""
+    reads_no_other_pc(root)
+    writes_inside(root)
+    if from_sightline():
+        brings_no_code("when Sightline starts the render")
+
+
 def check_scene(root, allowed):
     """The open scene reads only `allowed` files, writes none of its own and brings no code."""
     if missing := sorted(files_used(root) - set(allowed)):
         raise Stop(f"The scene reads files the job doesn't hold, among them {missing[0]}.")
     for t in trees(bpy.context.scene):
         for n in t.nodes:
-            if n.bl_idname in ("CompositorNodeOutputFile", "ShaderNodeScript"):
+            if n.bl_idname == "CompositorNodeOutputFile":
                 raise Stop(f"The scene has a node that isn't allowed in a job: {n.name}.")
-    if c := next((c for c in bpy.data.cameras if c.type == "CUSTOM"), None):
-        raise Stop(f"The scene has a camera with code of its own, which isn't allowed in a job: {c.name}.")
-    for s in bpy.data.scenes:
-        if any(len(v.freestyle_settings.modules) for v in s.view_layers):
-            raise Stop("The scene has Freestyle scripts, which aren't allowed in a job.")
+    brings_no_code("in a job")
 
 
 def pack(folder, version, out):

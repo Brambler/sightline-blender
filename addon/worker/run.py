@@ -66,7 +66,8 @@ def keep_together():
 
 def with_its_program():
     """End this Blender at once when the program that started it is gone, even in the middle of a frame."""
-    program = os.environ.pop("SIGHTLINE_BLENDER_PROGRAM", "")
+    from sightline_blender import files
+    program = files.PROGRAM = os.environ.pop("SIGHTLINE_BLENDER_PROGRAM", "")
     if os.name != "nt" or not program.isdecimal():
         return
     import ctypes

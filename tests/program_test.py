@@ -141,6 +141,17 @@ two = read("progress.json")["version"]
 assert receipt(two)["status"] == "partial" and receipt(two)["frames"]["of"] == of and free()
 print("ended; its Blender went too")
 
+# Somebody else's render folder: a version's own code doesn't run from a button.
+strange = R / "versions" / "900-strange"
+shutil.copytree(R / "versions" / one, strange, ignore=shutil.ignore_patterns("frames", "records", "scene.*", "clip.mp4", "sheet.png"))
+(strange / "change.py").write_text(f"open({str(WORK / 'it-ran')!r}, 'w')", encoding="utf-8")
+(strange / "receipt.json").write_text(json.dumps({**receipt(one), "status": "partial"}), encoding="utf-8")
+p, run, _ = start("render", "run", request({"finish": {"version": strange.name}}))
+told = finished(p, run, "failed")
+assert "change.py" in told["message"] and not (WORK / "it-ran").exists(), told
+shutil.rmtree(strange)
+print("a stranger's code:", told["message"])
+
 # A look, into an empty folder.
 into = WORK / "into"
 into.mkdir()

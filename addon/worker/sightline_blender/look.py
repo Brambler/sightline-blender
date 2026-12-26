@@ -1,6 +1,5 @@
 """Applies a version's settings to the open base scene. Each function reads one group of settings.json."""
 
-import json
 import math
 import re
 
@@ -11,6 +10,7 @@ from mathutils import Vector
 from . import eclipse, lifelike, mapfix
 from . import sun as sun_finder
 from .coords import UNIT, to_blender, yaw_matrix
+from .files import read_json, small
 
 TEAMS = {"T": (0.86, 0.42, 0.06, 1.0), "CT": (0.05, 0.22, 0.75, 1.0)}
 SMOKE_LIGHTS = ("Sun on smoke", "Room light on smoke")      # made by pov/smoke_shape.py
@@ -25,12 +25,12 @@ class Shot:
     """The shot files, with what a look or a change.py needs worked out."""
 
     def __init__(self, folder):
-        self.doc = json.loads((folder / "shot.json").read_text(encoding="utf-8"))
-        self.tracks = json.loads((folder / "players.json").read_text(encoding="utf-8"))["players"]
+        self.doc = read_json(folder / "shot.json")
+        self.tracks = read_json(folder / "players.json")["players"]
         self.frames, self.fps = self.doc["time"]["frames"], self.doc["time"]["fps"]
         self.size = self.doc["size"]
         self.kills = self.doc["kills"]
-        rows = np.loadtxt(folder / "camera.csv", delimiter=",", skiprows=1, ndmin=2)
+        rows = np.loadtxt(small(folder / "camera.csv"), delimiter=",", skiprows=1, ndmin=2)
         self.camera = rows[:, 2:5]
         self.camera_angles = rows[:, 5:8]
         self.fov = rows[:, 8]

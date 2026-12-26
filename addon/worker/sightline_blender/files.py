@@ -42,18 +42,30 @@ def write_json(path, value):
     write_text(path, json.dumps(value, indent=1, ensure_ascii=False) + "\n")
 
 
+PROGRAM = ""        # the number of the program that started this Blender, set by run.py
 MOST_MB = 256       # of one JSON file: ten players for minutes take a few dozen
 
 
 def read_json(path):
     try:
-        if path.stat().st_size > MOST_MB * 1e6:
-            raise Stop(f"{path.name} is too big to be a file of this add-on.")
+        small(path)
         return json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         raise Stop(f"{path.name} is missing from {path.parent.name}.") from None
     except ValueError as error:
         raise Stop(f"{path.name} can't be read: {error}") from None
+
+
+def small(path):
+    """`path`, if it isn't too big to be read as a whole."""
+    if path.stat().st_size > MOST_MB * 1e6:
+        raise Stop(f"{path.name} is too big to be a file of this add-on.")
+    return path
+
+
+def from_sightline():
+    """Did a button in Sightline start this, and not somebody in the render's own folder?"""
+    return "SIGHTLINE_ADDON_RUN" in os.environ
 
 
 def homeless(text):

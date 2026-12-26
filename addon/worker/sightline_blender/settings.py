@@ -108,6 +108,8 @@ MINE = "my-"      # how the name of every look saved by the user begins, so it n
 def read_preset(schema, file):
     """A preset's file, checked. Raises BadSetting saying what is wrong with it."""
     try:
+        if file.stat().st_size > 1e6:
+            raise BadSetting("it is too big for a look")
         p = json.loads(file.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, RecursionError) as e:
         raise BadSetting(f"it can't be read ({e})") from None

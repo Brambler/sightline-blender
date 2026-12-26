@@ -15,7 +15,8 @@ def main(out, pack):
     out = Path(out).resolve()
     if out.exists():
         raise SystemExit(f"{out} is there already. Name a new folder.")
-    subprocess.run(["cargo", "build", "--release", "--offline", "-j", "4", "--manifest-path", ROOT / "program" / "Cargo.toml"], check=True)
+    subprocess.run(["cargo", "build", "--release", "--offline", "-j", "4", "--manifest-path", ROOT / "program" / "Cargo.toml",
+                    "--config", 'target.x86_64-pc-windows-msvc.rustflags=["-C", "target-feature=+crt-static"]'], check=True)
     # Only what git knows of, so nothing of this PC comes along; the new files of a change in progress too.
     listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "addon"], cwd=ROOT, check=True,
                             capture_output=True).stdout.decode().split("\0")
@@ -25,7 +26,10 @@ def main(out, pack):
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, to)
     target = Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "program" / "target")
-    shutil.copyfile(target / "release" / "sightline-blender.exe", out / "sightline-blender.exe")
+    built = target / "release" / "sightline-blender.exe"
+    if b"vcruntime" in built.read_bytes().lower():       # not on every PC, and Windows would also take one from the render's folder
+        raise SystemExit("The program needs Microsoft's runtime, which a user may not have.")
+    shutil.copyfile(built, out / "sightline-blender.exe")
     shutil.copyfile(ROOT / "LICENSE", out / "LICENSE")
     if pack:
         subprocess.run([Path(os.environ["SystemRoot"]) / "System32" / "tar.exe", "-a", "-c", "-f",

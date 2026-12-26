@@ -374,3 +374,27 @@ A fire at a wall, smoke with a flash and a grenade indoors, faces at arm's lengt
 - **Smoke's own lights and the moods.** Recorded smoke has its own copy of the sun. A mood without the map's stored light removed the limits of every sun, so that copy would have lit the whole scene as a second sun; and at night the smoke kept the glow of the day. `look.light` now switches smoke's own lights off under any other light, and `smoke_glow` dims it with the day. New versions only.
 - **The hook without network code records the same.** Same picture, models and shots as the old one; the camera is a median 0.003 units and 0.005 degrees away.
 
+
+## Where a first render's time goes
+
+Measured on 25 December 2026: de_cache, never imported before, a follow shot of 46 frames in draft at 960x540, 27 minutes in all. Not worked on yet.
+
+| Part | First time | The same map again |
+|---|---|---|
+| Converting the map (Source2Viewer-CLI) | 169 s | 4 s |
+| Reading its geometry and light | 118 s | 113 s |
+| Players and weapons, 7 models | about 30 s | in the line above |
+| **Surfaces and their pictures, one after another, about 4,500** | **813 s** | **448 s** |
+| From the last picture until the importer is done (its step says "recorded effects", which a follow shot has none of) | 189 s | 194 s |
+| Copying pictures, merging alike surfaces, saving twice | 99 s | about 170 s, with setting up |
+| Drawing | 204 s for 46 frames | not compared |
+
+The second column is another shot on the same map, a few hours earlier. So the cache saves about 9 minutes, and the same map in a new
+render folder still takes a quarter of an hour. A new look for a shot that was imported before skips all of this.
+
+What could be shown earlier, in the order of what it saves. None of it has been tried:
+
+- **After about 5 minutes:** a plain grey picture of the first frame, with map, players and camera in place. Everything it needs is there before the
+  first surface picture is read, and it tells the user whether the shot is framed as they meant.
+- **A few minutes later:** the same frame with its own surfaces, if the pictures of what the camera sees are read first.
+- To shorten it instead: read several pictures at once, and find out what the three minutes after the last picture are spent on.

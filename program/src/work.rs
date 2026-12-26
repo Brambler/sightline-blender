@@ -60,6 +60,8 @@ fn link_in(folder: &Path) -> Option<PathBuf> {
     None
 }
 
+const MOST_LOG: u64 = 64_000_000;
+
 /// `~` for the player's own folder. The worker does that when it ends by
 /// itself; a render folder may be handed on after a hard stop too.
 fn clean_log(log: &Path) {
@@ -139,12 +141,16 @@ fn at_work(progress: &Value) -> bool {
             .as_u64()
             .and_then(|p| u32::try_from(p).ok())
             .filter(|p| *p != std::process::id())
-            .and_then(program_of)
-            .is_some_and(|p| p.to_ascii_lowercase().contains("blender"))
+            .is_some_and(is_ours)
+}
+
+/// A Blender or this program: Windows gives an ended one's number to others.
+pub fn is_ours(pid: u32) -> bool {
+    program_of(pid).is_some_and(|p| p.to_ascii_lowercase().contains("blender"))
 }
 
 /// The file name of a running process's program.
-pub fn program_of(pid: u32) -> Option<String> {
+fn program_of(pid: u32) -> Option<String> {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -222,12 +228,19 @@ impl Run {
         if let Some(cache) = cache::folder() {
             cache::tidy(&cache);
         }
-        let notes = given("SIGHTLINE_ADDON_CACHE").unwrap_or_else(std::env::temp_dir);
+        let log = folder.join("log.txt");
+        if fs::metadata(&log).is_ok_and(|m| m.len() > MOST_LOG) {
+            let _ = fs::remove_file(log); // of earlier runs; it is read as a whole when this one ends
+        }
+        let me = std::process::id();
         let run = Self {
             folder: folder.to_path_buf(),
             id: std::env::var("SIGHTLINE_ADDON_RUN").ok(),
             _lock: lock,
-            notes: notes.join(format!("run-{}", std::process::id())),
+            notes: match given("SIGHTLINE_ADDON_CACHE") {
+                Some(cache) => cache.join(format!("run-{me}")),
+                None => std::env::temp_dir().join(format!("sightline-blender-run-{me}")),
+            },
         };
         run.tell("working", "Starting Blender")
             .map_err(|_| FAILED)?;

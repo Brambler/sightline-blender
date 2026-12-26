@@ -15,7 +15,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from . import lifelike, look, parcel, render, world
-from .files import Stop, enough, open_scene, peak_memory, read_json, sha256, write_json, write_text
+from .files import Stop, enough, from_sightline, open_scene, peak_memory, read_json, sha256, write_json, write_text
 from .settings import BadSetting, Schema, differences, load_presets
 
 MOST_FRAMES = 200_000        # more than half an hour at 100 frames a second
@@ -444,6 +444,7 @@ class Folder:
                 raise Stop("base/scene.blend was changed. It must stay as it was made: put the original back.")
             job.step("open", "Opening the scene")
             open_scene(blend)
+            parcel.check_opened(self.root)
             return found
         if not local:
             raise Stop("This folder has no base scene yet. Start it from Sightline once: only that PC has the game's map.")
@@ -488,7 +489,7 @@ class Folder:
             if not changed:
                 job.step("open", "Opening the scene")
                 open_scene(blend)
-                parcel.writes_inside(self.root)
+                parcel.check_opened(self.root)
                 self.same_blender({"blender": state["blender"]})
                 if by_hand:
                     state.update(sha256=found, by_hand=True, frames_id=world.digest(found))
@@ -496,6 +497,10 @@ class Folder:
                 return state, values
         if frames:
             raise Stop(f"{folder.name} has frames but not the scene they came from. Make a new version from it.")
+        script = folder / "change.py"
+        if script.is_file() and from_sightline():      # a render folder is treated like a download
+            raise Stop(f"{folder.name} has code of its own, change.py, which Sightline doesn't run. If you know what it does, run "
+                       f"tools\\run.cmd preview {folder.name[:3]} in the render's folder once; Sightline can go on from there.")
         if not lifelike.TEXTURES.is_dir():
             self.guide()
         self.base(local, job)
@@ -503,7 +508,7 @@ class Folder:
         shot = look.Shot(self.root / "shot")
         job.step("look", "Applying the look")
         look.apply(shot, values, folder / SKY_FILE if (folder / SKY_FILE).is_file() else None)
-        script = folder / "change.py"
+        parcel.check_opened(self.root)                 # the look's sky is a scene too
         if script.is_file():
             job.step("change", "Running change.py (what it prints is in log.txt)")
             self.run_change(script, shot)
@@ -528,8 +533,8 @@ class Folder:
     def note_changes(self, folder, values):
         """version.json says what was changed by hand since the version was made, too."""
         info = read_json(folder / "version.json")
-        parent = self.root / "versions" / (info.get("from") or "-") / "settings.json"
-        if parent.is_file():
+        parent = next((v for v in self.versions() if v.name == info.get("from")), folder) / "settings.json"
+        if parent.parent != folder and parent.is_file():
             changed = differences(self.schema, self.schema.merge(self.schema.defaults(), read_json(parent)), values)
             if changed != info.get("changed"):
                 write_json(folder / "version.json", {**info, "changed": changed})
@@ -583,7 +588,7 @@ class Folder:
             nonlocal latest, last
             have.update(done)
             latest = frame
-            if time.monotonic() - last > 10:     # not for every frame: a draft's take a second
+            if time.monotonic() - last > 2:      # not for every frame: a small one takes less than a second
                 last = time.monotonic()
                 keep()
 

@@ -13,8 +13,8 @@ from pathlib import Path
 import bpy
 import zstandard
 
-from . import absent, doors, doubles, eyes, families, mapfix, pov, take
-from .files import Stop, file_of, open_scene, room, sha256, write_json
+from . import absent, doors, doubles, eyes, families, files, mapfix, pov, take
+from .files import Stop, file_of, open_scene, read_json, room, sha256, write_json
 
 ZSTD = b"\x28\xb5\x2f\xfd"
 CACHE_GB = 12      # one map takes 5 to 11
@@ -92,8 +92,8 @@ def imported(render_dir, local, job, base, shot, scratch):
     if ours:
         shutil.rmtree(render_dir / ".imported", ignore_errors=True)
     try:
-        note = json.loads((kept / "facts.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        note = read_json(kept / "facts.json")
+    except Stop:
         note = {}
     if note.get("made") == made and (kept / "scene.blend").is_file():
         job.step("map", "Opening the map as it was imported before")
@@ -111,7 +111,7 @@ def imported(render_dir, local, job, base, shot, scratch):
 
 def build(render_dir, local, job, base, needs):
     """Import the shot into the open Blender file and save it as `base/scene.blend`."""
-    shot = json.loads((render_dir / "shot" / "shot.json").read_text(encoding="utf-8"))
+    shot = read_json(render_dir / "shot" / "shot.json")
     out = render_dir / "base"
     if out.exists():
         raise Stop("This render already has a base scene.")
@@ -168,7 +168,7 @@ def trim_cache(cache, most):
     """Keep the map cache under `most` GB, oldest first. It only saves time: a finished render never reads it.
 
     Only in the folder Sightline made for it, never Sightline's own file there or what a run has at work, and not while another run is on."""
-    own = f"run-{os.environ.get('SIGHTLINE_BLENDER_PROGRAM')}"
+    own = f"run-{files.PROGRAM}"
     items = list(cache.iterdir()) if (cache / MARK).is_file() else []
     if any(i.name.startswith("run-") and i.name != own for i in items):
         return
@@ -176,8 +176,8 @@ def trim_cache(cache, most):
     for item in items:
         if item.name == MARK or item.name.startswith(AT_WORK) or item.is_symlink() or item.is_junction():
             continue
-        files = [f.stat() for f in item.rglob("*") if f.is_file()] if item.is_dir() else [item.stat()]
-        kept.append((max((f.st_mtime for f in files), default=0.0), sum(f.st_size for f in files), item))
+        found = [f.stat() for f in item.rglob("*") if f.is_file()] if item.is_dir() else [item.stat()]
+        kept.append((max((f.st_mtime for f in found), default=0.0), sum(f.st_size for f in found), item))
     total = sum(size for _, size, _ in kept)
     for _, size, item in sorted(kept, key=lambda k: (k[0], k[2].name)):
         if total <= most * 1e9:
@@ -226,7 +226,7 @@ def lost_textures(root):
     for image in bpy.data.images:
         if image.users and image.filepath and not image.packed_file and image.source in {"FILE", "SEQUENCE", "MOVIE"}:
             path = file_of(image)
-            if not path.is_file() or not path.is_relative_to(root):
+            if not path.is_relative_to(root) or not path.is_file():
                 lost.append(path.name)
     return lost
 

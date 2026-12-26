@@ -10,10 +10,9 @@ import json
 import math
 import re
 import struct
-import subprocess
 from pathlib import Path
 
-from .absent import listing, same
+from .absent import convert, listing, same
 
 MOST_DOORS, MOST_TURNS, MOST_SPANS = 64, 2000, 100       # the same limits as Sightline's
 HIDDEN = ("hide_render", "hide_viewport")
@@ -112,10 +111,10 @@ def rest_of(model, cli, packages, folder):
             if glb.is_file() and glb.stat().st_mtime < max(Path(p).stat().st_mtime for p in packages):
                 glb.unlink()                               # from before the game's update
             if not glb.is_file():
-                subprocess.run([cli, "-i", str(package), "-f", model + "_c", "-o", str(folder), "--gltf_export_format", "glb",
-                                "--gltf_export_animations"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+                convert([cli, "-i", str(package), "-f", model + "_c", "--gltf_export_format", "glb", "--gltf_export_animations"],
+                        str(folder), str(Path(model).with_suffix(".glb")), 120)
             return resting(glb.read_bytes())
-        except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error, subprocess.SubprocessError):
+        except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error):
             continue
     print("Doors: how", Path(model).stem, "rests couldn't be read; it is drawn as the map's export has it")
     return 0.0

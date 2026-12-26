@@ -30,6 +30,7 @@ tools\run.cmd check                          whether the shot, the base and fini
 ```
 
 `preview`, `measure` and `render` first build the version's scene when it has none yet, or when its settings or code changed. That takes from seconds to a minute.
+Sightline itself never runs a `change.py`: after changing one, run `preview` here before pressing Finish there.
 
 Each preview replaces the one before it: copy `preview/` if you want to compare. A clip is made from eight frames in a row or more; the sheet shows the first twelve.
 

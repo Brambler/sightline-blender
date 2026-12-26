@@ -2,7 +2,7 @@
 same map file, marked "start disabled", and a script switches them on. The importer draws them all: on Nuke a second roll-up door stood in
 the open garage. Some maps also switch parts during a normal round; those stay in. A match of four players or
 fewer keeps them all. From the CS2 to Blender proof (its absent.py)."""
-import os,re,subprocess
+import os,re,subprocess,tempfile
 OTHER=re.compile(r'2v2|^brush\.blocker|^retake\b')   # the names Valve gives these parts, seen on Nuke, Inferno, Mirage, Overpass, Vertigo and Cobblestone
 def disabled(text):
     """Entities with a model that start disabled, as (model's name without folder, place in Source units, the map's name for it), in two lists: those of
@@ -24,13 +24,19 @@ def take_out(parts,place,near=.02):
             if same(m,o.name) and (o.matrix_world.translation-place(at)).length<near: found.add(i); gone.append(o); break
     for o in gone: bpy.data.objects.remove(o)
     return found
+def convert(command,folder,name,seconds):
+    """Have the game's file `name` made in `folder`, whole or not at all: a converter may be stopped halfway. Says whether it is there."""
+    os.makedirs(folder,exist_ok=True); to=os.path.join(folder,name)
+    with tempfile.TemporaryDirectory(dir=folder,prefix='part-',ignore_cleanup_errors=True) as part:
+        try: subprocess.run([*command,'-o',part],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=seconds)
+        except (OSError,subprocess.TimeoutExpired): return False
+        if not os.path.exists(made:=os.path.join(part,name)): return False
+        os.makedirs(os.path.dirname(to),exist_ok=True); os.replace(made,to); return True
 def listing(cli,vpk,folder):
     """The map's own list of its parts, as text; None if it can't be read. Made once and again when the game updates the map."""
     name=os.path.splitext(os.path.basename(vpk))[0]; e=f'maps/{name}/entities/default_ents.vents'; f=os.path.join(folder,e)
     if not os.path.exists(f) or os.path.getmtime(f)<os.path.getmtime(vpk):
-        os.makedirs(folder,exist_ok=True)
-        try: subprocess.run([cli,'-i',vpk,'-o',folder,'-d','-f',e+'_c'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=600)
-        except (OSError,subprocess.TimeoutExpired): return None
+        if not convert([cli,'-i',vpk,'-d','-f',e+'_c'],folder,e,600): return None
     return open(f,encoding='utf8',errors='replace').read() if os.path.exists(f) else None
 def apply(cli,vpk,folder,place):
     text=listing(cli,vpk,folder)

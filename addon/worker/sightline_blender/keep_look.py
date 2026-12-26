@@ -11,7 +11,6 @@ Its picture finish is a camera style, `presets/camera/<id>-camera.json` when the
 its style under `with`, so picking the look sets both.
 """
 
-import json
 import math
 from pathlib import Path
 
@@ -20,7 +19,7 @@ from mathutils import Matrix, Vector
 
 from . import lifelike, look
 from .coords import to_source
-from .files import Stop, write_json
+from .files import Stop, read_json, write_json
 from .settings import MINE
 
 SKY = "Saved sky"
@@ -99,7 +98,7 @@ def save(folder, version, values, name, ident, into):
     """Write the look of the open scene into the empty folder `into`, as Sightline takes it: the mood, its sky, and the
     camera style made for it, if it needs one. Returns what to tell the user. Names and older looks are Sightline's."""
     schema, shot, light = folder.schema, look.Shot(folder.root / "shot"), dict(values["light"])
-    coded = (version / "change.py").is_file() or json.loads((version / "scene.json").read_text("utf-8")).get("by_hand")
+    coded = (version / "change.py").is_file() or read_json(version / "scene.json").get("by_hand")
     label = " ".join(name.split())
     main, more = suns()
     sky = None
@@ -116,7 +115,7 @@ def save(folder, version, values, name, ident, into):
     for (group, key), kind in schema.owner.items():
         if kind == "mood" and wanted[group][key] != plain[group][key]:
             settings.setdefault(group, {})[key] = wanted[group][key]
-    by = json.loads((version / "version.json").read_text("utf-8")).get("by") or "Sightline"
+    by = read_json(version / "version.json").get("by") or "Sightline"
     doc = {"label": label, "about": f"Saved from {version.name[4:].replace('-', ' ')}." if by in ("Sightline", "you") else f"Made by an assistant ({by}).",
            "by": by, "order": 200, "settings": settings}
     if light["sun"] != "map" and (sky or light["sun"] == "custom"):
@@ -139,7 +138,7 @@ def save(folder, version, values, name, ident, into):
 def camera_style(folder, version, values, ident, label, into):
     """The name of the camera style that gives the version's picture finish: the one it wears, or one made for the mood."""
     schema = folder.schema
-    worn = folder.presets.get(json.loads((version / "version.json").read_text("utf-8"))["presets"].get("camera"))
+    worn = folder.presets.get(read_json(version / "version.json")["presets"].get("camera"))
     # Not one that is only a copy in this render's tools.
     lasts = worn and (not worn["id"].startswith(MINE) or folder.own_presets and folder.own_presets in worn["path"].parents)
     if lasts and all(schema.with_preset(values, worn)[g][k] == values[g][k] for g, k in finish_of(schema)):

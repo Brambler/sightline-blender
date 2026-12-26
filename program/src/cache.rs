@@ -36,7 +36,7 @@ pub fn tidy(dir: &Path) -> bool {
     let mut free = true;
     for (name, path) in entries(dir) {
         if let Some(pid) = name.strip_prefix("run-").and_then(|p| p.parse().ok()) {
-            if crate::work::program_of(pid).is_some() {
+            if crate::work::is_ours(pid) {
                 free = false;
             } else {
                 let _ = fs::remove_dir_all(path);
@@ -103,7 +103,18 @@ mod tests {
         assert!(!tidy(&dir) && has("map-export-a1") && !has("run-4294967290"));
         assert!(clear(&dir).is_err() && has("de_x-0123"));
         fs::remove_dir(dir.join(&me)).unwrap();
-        assert!(tidy(&dir) && !has("map-export-a1") && has("my-map-export-b") && has("de_x-0123"));
+        // A dead run's number may be some other program's by now.
+        let mut other = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let its = format!("run-{}", other.id());
+        fs::create_dir(dir.join(&its)).unwrap();
+        assert!(tidy(&dir) && !has(&its));
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert!(!has("map-export-a1") && has("my-map-export-b") && has("de_x-0123"));
         clear(&dir).unwrap();
         assert!(!has("de_x-0123") && has(MARK));
         fs::remove_dir_all(&dir).unwrap();
