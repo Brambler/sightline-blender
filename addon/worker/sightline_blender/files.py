@@ -42,13 +42,33 @@ def write_json(path, value):
     write_text(path, json.dumps(value, indent=1, ensure_ascii=False) + "\n")
 
 
+MOST_MB = 256       # of one JSON file: ten players for minutes take a few dozen
+
+
 def read_json(path):
     try:
+        if path.stat().st_size > MOST_MB * 1e6:
+            raise Stop(f"{path.name} is too big to be a file of this add-on.")
         return json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         raise Stop(f"{path.name} is missing from {path.parent.name}.") from None
     except ValueError as error:
         raise Stop(f"{path.name} can't be read: {error}") from None
+
+
+def homeless(text):
+    """~ for this user's own folder: a render folder may be handed to somebody else."""
+    home = [re.escape(part) for part in re.split(r"[\\/]+", str(Path.home())) if part]
+    return re.sub(("" if os.name == "nt" else "/") + r"[\\/]+".join(home), "~", text, flags=re.I)
+
+
+def refuse_links(root):
+    """A link or junction inside a render folder leads out of it, and what is written or cleared there would be somebody's own files."""
+    for where, folders, names in os.walk(root):
+        for name in folders + names:
+            path = os.path.join(where, name)
+            if os.path.islink(path) or os.path.isjunction(path):
+                raise Stop(f"{os.path.relpath(path, root)} in this render folder is a link that leads somewhere else. Remove it and try again.")
 
 
 def sha256(path):
@@ -180,6 +200,8 @@ class Job:
 
     def tell(self, **changes):
         with self.lock:
+            if "message" in changes:
+                changes["message"] = homeless(changes["message"])
             self.state.update(changes, updated=time.time())
             write_json(self.file, self.state)
 

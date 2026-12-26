@@ -117,6 +117,12 @@ pub fn find(home: &Path, data: Option<&Path>) -> Result<Blender, String> {
     })
 }
 
+/// Where Blender is started in. Windows also looks for libraries there, so
+/// never in the render folder, which can come from somebody else.
+fn own_folder(blender: &Path) -> &Path {
+    blender.parent().filter(|p| p.is_dir()).unwrap_or(blender)
+}
+
 /// Blender without a window, without the player's own Blender settings and
 /// add-ons, and without running scripts found inside `.blend` files.
 pub fn background(blender: &Path, worker: &Path, args: &[OsString]) -> Command {
@@ -136,6 +142,7 @@ pub fn background(blender: &Path, worker: &Path, args: &[OsString]) -> Command {
     // (`with_its_program` in run.py). A job object can't do it: the
     // Microsoft Store's Blender steps out of every job it is started in.
     .env("SIGHTLINE_BLENDER_PROGRAM", std::process::id().to_string())
+    .current_dir(own_folder(blender))
     // Not this program's own: Sightline takes the folder for busy while
     // anything still holds that.
     .stdin(Stdio::null())
@@ -159,6 +166,7 @@ pub fn window(blender: &Path, scene: &Path) -> Command {
     let mut c = Command::new(blender);
     c.arg("--disable-autoexec")
         .arg(scene)
+        .current_dir(own_folder(blender))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

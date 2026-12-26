@@ -30,6 +30,7 @@ assert doors.moves([{**good, "at": [500, 0, 0]}], known, 60) == [] and doors.mov
 
 # A door the shot doesn't tell of was broken all along, unless the list can't be trusted.
 assert doors.left([good], known, 60) == [(known[1], [(1, 0.0)], [[1, 60]])] and [g for *_, g in doors.left([], known, 60)] == [[[1, 60]]] * 2
+assert [g for *_, g in doors.left([{**good, "at": [500, 0, 0]}], known, 60)] == [None] * 2       # an entry that fits no door here
 assert [g for *_, g in doors.left([good, 3], known, 60)] == [None] and [g for *_, g in doors.left(None, known, 60)] == [None] * 2
 
 

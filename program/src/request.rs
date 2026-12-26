@@ -66,6 +66,10 @@ fn empty(v: &Value) -> bool {
 }
 
 pub fn read_json(file: &Path) -> Result<Value, String> {
+    let size = std::fs::metadata(file).map_or(0, |m| m.len());
+    if size > 16_000_000 {
+        return Err(format!("{}: too big", file.display()));
+    }
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
     serde_json::from_slice(bytes).map_err(|e| format!("{}: {e}", file.display()))

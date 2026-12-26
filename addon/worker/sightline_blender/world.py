@@ -83,10 +83,14 @@ def import_shot(render_dir, local, job, base, shot, scratch):
 def imported(render_dir, local, job, base, shot, scratch):
     """`import_shot`, or what it left when the last try stopped after it. The import is most of the wait."""
     if pov.wanted(shot):    # nothing is left behind: its smoke is in files beside it, and the recording is still there
-        return pov.import_shot(render_dir, shot, local, job, base, scratch, importer)
-    kept = render_dir / ".imported"
+        return pov.import_shot(render_dir, shot, local, job, base, scratch, importer), render_dir / ".imported"
     made = digest(json.dumps(base, sort_keys=True), "stored light, eyes", *(sha256(f) for f in sorted((render_dir / "shot").iterdir())),
                   bpy.app.version_string)
+    # It names this PC's folders, so it stays out of the render folder where there is another place.
+    ours = local.get("cache") and (Path(local["cache"]) / MARK).is_file()
+    kept = Path(local["cache"]) / f"imported-{digest(str(render_dir), made)[:16]}" if ours else render_dir / ".imported"
+    if ours:
+        shutil.rmtree(render_dir / ".imported", ignore_errors=True)
     try:
         note = json.loads((kept / "facts.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -94,7 +98,7 @@ def imported(render_dir, local, job, base, shot, scratch):
     if note.get("made") == made and (kept / "scene.blend").is_file():
         job.step("map", "Opening the map as it was imported before")
         open_scene(kept / "scene.blend")
-        return note["facts"]
+        return note["facts"], kept
     facts = import_shot(render_dir, local, job, base, shot, scratch)
     shutil.rmtree(kept, ignore_errors=True)
     kept.mkdir()
@@ -102,7 +106,7 @@ def imported(render_dir, local, job, base, shot, scratch):
     bpy.ops.file.make_paths_absolute()
     bpy.ops.wm.save_as_mainfile(filepath=str(kept / "scene.blend"), compress=True, relative_remap=False)
     write_json(kept / "facts.json", {"made": made, "facts": facts})
-    return facts
+    return facts, kept
 
 
 def build(render_dir, local, job, base, needs):
@@ -122,7 +126,7 @@ def build(render_dir, local, job, base, needs):
     scratch = render_dir / f".work-{os.getpid()}"
     scratch.mkdir()
     try:
-        facts = imported(render_dir, local, job, base, shot, scratch)
+        facts, kept = imported(render_dir, local, job, base, shot, scratch)
         absent.leave_out(shot, local)
         told = doors.apply(shot, local)
         job.step("textures", "Repairing the map's surfaces and lamps")
@@ -148,7 +152,7 @@ def build(render_dir, local, job, base, needs):
         write_json(staged / "info.json", info)
         # Blender keeps the file it saved open under its old name; it is opened again from its real place.
         staged.rename(out)
-        shutil.rmtree(render_dir / ".imported", ignore_errors=True)
+        shutil.rmtree(kept, ignore_errors=True)
         for f in out.rglob("*"):
             if f.is_file():
                 f.chmod(0o444)
@@ -161,9 +165,17 @@ def build(render_dir, local, job, base, needs):
 
 
 def trim_cache(cache, most):
-    """Keep the map cache under `most` GB, oldest first. It only saves time: a finished render never reads it."""
+    """Keep the map cache under `most` GB, oldest first. It only saves time: a finished render never reads it.
+
+    Only in the folder Sightline made for it, never Sightline's own file there or what a run has at work, and not while another run is on."""
+    own = f"run-{os.environ.get('SIGHTLINE_BLENDER_PROGRAM')}"
+    items = list(cache.iterdir()) if (cache / MARK).is_file() else []
+    if any(i.name.startswith("run-") and i.name != own for i in items):
+        return
     kept = []
-    for item in cache.iterdir() if cache.is_dir() else ():
+    for item in items:
+        if item.name == MARK or item.name.startswith(AT_WORK) or item.is_symlink() or item.is_junction():
+            continue
         files = [f.stat() for f in item.rglob("*") if f.is_file()] if item.is_dir() else [item.stat()]
         kept.append((max((f.st_mtime for f in files), default=0.0), sum(f.st_size for f in files), item))
     total = sum(size for _, size, _ in kept)
@@ -175,6 +187,10 @@ def trim_cache(cache, most):
         else:
             item.unlink(missing_ok=True)
         total -= size
+
+
+MARK = "sightline-folder.json"        # Sightline puts it in the folders it made for an add-on
+AT_WORK = ("run-", "map-export-", "lightmap-export-", "light-probe-export-", "probe-export-", "sky-export-", "material-texture-")    # as in program/src/cache.rs
 
 
 # Where a home folder's name is written, to the end of the text it is in.

@@ -14,9 +14,11 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from . import lifelike, look, render, world
+from . import lifelike, look, parcel, render, world
 from .files import Stop, enough, open_scene, peak_memory, read_json, sha256, write_json, write_text
 from .settings import BadSetting, Schema, differences, load_presets
+
+MOST_FRAMES = 200_000        # more than half an hour at 100 frames a second
 
 SEE_THROUGH = re.compile("glass|decal|overlay|wire|fence|cable|card|light_ray|sky")
 PLANT = re.compile("foliage|leaf|leaves|branch|grass|tree|bush|ivy")
@@ -217,6 +219,11 @@ class Folder:
         self.shot_doc = read_json(root / "shot" / "shot.json")
         if self.shot_doc.get("format") != "sightline-shot" or self.shot_doc.get("version") not in (1, 2):
             raise Stop("The shot was written by another version of Sightline. Update the Blender add-on.")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", where if isinstance(where := self.shot_doc.get("map"), str) else ""):       # it becomes part of a path
+            raise Stop("The shot's map has a name no map of CS2 has.")
+        frames = self.shot_doc.get("time", {}).get("frames")
+        if type(frames) is not int or not 1 <= frames <= MOST_FRAMES:
+            raise Stop(f"The shot has to have between 1 and {MOST_FRAMES:,} frames.")
         self.about = read_json(addon / "worker.json")
         # The render's own copy, so its scenes find the pictures wherever the folder goes.
         lifelike.TEXTURES = root / "tools" / "textures"
@@ -240,11 +247,7 @@ class Folder:
             (tools / "pov").mkdir()        # the one part of the player views' builder that every look needs
             shutil.copyfile(self.addon / "pov" / "stored_light.py", tools / "pov" / "stored_light.py")
             shutil.copytree(self.addon / "presets", tools / "presets", ignore=quiet)
-            for p in self.presets.values():     # the user's own too, but not a damaged one
-                if self.own_presets in p["path"].parents:
-                    for f in filter(None, (p["path"], p["sky"])):
-                        (tools / "presets" / p["kind"]).mkdir(exist_ok=True)
-                        shutil.copyfile(f, tools / "presets" / p["kind"] / f.name)
+            self.keep_own(self.worn())
             (tools / "textures").mkdir(exist_ok=True)
             for picture in (self.addon / "textures").iterdir():    # scenes read these, so they are added, never replaced
                 if not (tools / "textures" / picture.name).exists():
@@ -254,20 +257,36 @@ class Folder:
                 shutil.copyfile(self.addon / name, tools / name)
             for name in ("run.cmd", "run.ps1", "run.sh"):
                 shutil.copyfile(self.addon / "folder" / name, tools / name)
-        doc, have = self.shot_doc, self.versions()
+        doc, have, worn = self.shot_doc, self.versions(), self.worn()
         finished = [v for v in have if (v / "receipt.json").is_file() and read_json(v / "receipt.json").get("status") == "done"] or have
         text = (self.addon / "folder" / "START_HERE.md").read_text(encoding="utf-8")
         for key, value in {
                 "name": doc["name"], "map": doc["map"], "frames": doc["time"]["frames"], "fps": doc["time"]["fps"],
                 "width": doc["size"][0], "height": doc["size"][1], "blender": self.about["blender"]["min"],
                 "latest": finished[-1].name[:3] if finished else "001", "presets": "; ".join(
-                    f"{label}: " + ", ".join(p["id"] for p in self.presets.values() if p["kind"] == kind)
+                    f"{label}: " + ", ".join(p["id"] for p in self.presets.values() if p["kind"] == kind and (p["id"] in worn or not self.own(p)))
                     for kind, label in self.schema.kinds.items()),
                 "qualities": ", ".join(q["id"] for q in self.schema.doc["qualities"]),
                 "moves": MOVES[doc["kind"] == "pov"],
                 "settings": self.schema.listing()}.items():
             text = text.replace("{" + key + "}", str(value))
         write_text(self.root / "START_HERE.md", text)
+
+    def own(self, preset):
+        return self.own_presets in preset["path"].parents
+
+    def worn(self):
+        """The looks this folder's versions are made with."""
+        return {i for v in self.versions() if (v / "version.json").is_file() for i in (read_json(v / "version.json").get("presets") or {}).values()}
+
+    def keep_own(self, ids):
+        """The user's own looks go along where a version wears them; the others are nobody else's business."""
+        into = self.root / "tools" / "presets"
+        for p in (self.presets[i] for i in ids if i in self.presets):
+            if self.addon != self.root / "tools" and self.own(p):
+                (into / p["kind"]).mkdir(parents=True, exist_ok=True)
+                for f in filter(None, (p["path"], p["sky"])):
+                    shutil.copyfile(f, into / p["kind"] / f.name)
 
     # Versions
 
@@ -349,6 +368,7 @@ class Folder:
             script = (source / "change.py").read_text(encoding="utf-8")
         versions = self.root / "versions"
         versions.mkdir(exist_ok=True)
+        self.keep_own(looks.values())
         about = {"name": label, "by": by, "from": source.name if source else None, "presets": looks, "quality": quality,
                  "note": note}
         have = self.versions()
@@ -468,6 +488,7 @@ class Folder:
             if not changed:
                 job.step("open", "Opening the scene")
                 open_scene(blend)
+                parcel.writes_inside(self.root)
                 self.same_blender({"blender": state["blender"]})
                 if by_hand:
                     state.update(sha256=found, by_hand=True, frames_id=world.digest(found))

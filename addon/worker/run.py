@@ -165,6 +165,11 @@ def main(argv):
     root = args.folder.resolve()
     if not root.is_dir():
         raise SystemExit(f"There is no folder {root}.")
+    from sightline_blender.files import Stop, refuse_links
+    try:
+        refuse_links(root)
+    except Stop as error:
+        raise SystemExit(str(error)) from None
     log = (root / "log.txt").open("a", buffering=1, encoding="utf-8")
     # The Store's Blender has no console: everything goes to the log.
     os.dup2(log.fileno(), 1)
@@ -287,11 +292,10 @@ def main(argv):
 
 def tidy(log):
     """The render folder may be handed to somebody else, so its log says ~ for this user's own folder."""
-    home = [re.escape(part) for part in re.split(r"[\\/]+", str(Path.home())) if part]
-    own = re.compile(("" if os.name == "nt" else "/") + r"[\\/]+".join(home), re.I)
+    from sightline_blender.files import homeless
     try:
         text = log.read_text(encoding="utf-8", errors="replace")
-        clean = own.sub("~", text)
+        clean = homeless(text)
         if clean != text:
             log.write_text(clean, encoding="utf-8")
     except OSError:

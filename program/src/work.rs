@@ -35,10 +35,62 @@ impl Drop for Run {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.notes);
         clear_half_made(&self.folder);
+        clean_log(&self.folder.join("log.txt"));
         if let Some(cache) = cache::folder() {
             cache::tidy(&cache);
         }
     }
+}
+
+/// A link or junction inside a render folder, by its place in it. What is
+/// written or cleared there would be the player's own files elsewhere.
+fn link_in(folder: &Path) -> Option<PathBuf> {
+    let mut todo = vec![folder.to_path_buf()];
+    while let Some(dir) = todo.pop() {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_symlink() => {
+                    return e.path().strip_prefix(folder).ok().map(Into::into);
+                }
+                Ok(t) if t.is_dir() => todo.push(e.path()),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// `~` for the player's own folder. The worker does that when it ends by
+/// itself; a render folder may be handed on after a hard stop too.
+fn clean_log(log: &Path) {
+    let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) else {
+        return;
+    };
+    let Ok(bytes) = fs::read(log) else { return };
+    let text = String::from_utf8_lossy(&bytes);
+    let clean = without_home(&text, &home.to_string_lossy());
+    if clean != text {
+        let _ = fs::write(log, clean);
+    }
+}
+
+/// However its slashes are written, and in any case of letters.
+fn without_home(text: &str, home: &str) -> String {
+    let parts: Vec<&str> = home.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+    if parts.len() < 2 {
+        return text.to_owned();
+    }
+    let mut out = text.to_owned();
+    for slash in ["\\\\", "\\", "/"] {
+        let lead = if home.starts_with('/') { "/" } else { "" };
+        let own = format!("{lead}{}", parts.join(slash)).to_ascii_lowercase();
+        let mut from = 0;
+        while let Some(at) = out[from..].to_ascii_lowercase().find(&own) {
+            out.replace_range(from + at..from + at + own.len(), "~");
+            from += at + 1;
+        }
+    }
+    out
 }
 
 /// Clear a half-made import. A worker that ends normally does that itself;
@@ -132,12 +184,34 @@ fn keep_own_handles() {
     }
 }
 
+fn say(folder: &Path, run: &Option<String>, status: &str, message: &str) -> std::io::Result<()> {
+    write_whole(
+        &folder.join("progress.json"),
+        &json!({"format": "sightline-blender-progress", "version": 1, "status": status,
+            "step": "Starting", "message": message, "run": run, "pid": std::process::id()}),
+    )
+}
+
 impl Run {
     /// Take the folder and say so, within the second Sightline waits for.
     fn begin(folder: &Path) -> Result<Self, u8> {
         keep_own_handles();
         if !folder.join("shot").join("shot.json").is_file() {
             return Err(NOT_UNDERSTOOD);
+        }
+        if let Some(link) = link_in(folder) {
+            // Written beside its place and renamed, so not through a link.
+            let why = format!(
+                "{} in this render folder is a link that leads somewhere else. Remove it and try again.",
+                link.display()
+            );
+            let _ = say(
+                folder,
+                &std::env::var("SIGHTLINE_ADDON_RUN").ok(),
+                "failed",
+                &why,
+            );
+            return Err(FAILED);
         }
         let lock = fs::File::create(folder.join(".busy")).map_err(|_| FAILED)?;
         let old = read_json(&folder.join("progress.json")).unwrap_or_default();
@@ -161,11 +235,7 @@ impl Run {
     }
 
     fn tell(&self, status: &str, message: &str) -> std::io::Result<()> {
-        write_whole(
-            &self.folder.join("progress.json"),
-            &json!({"format": "sightline-blender-progress", "version": 1, "status": status,
-                "step": "Starting", "message": message, "run": self.id, "pid": std::process::id()}),
-        )
+        say(&self.folder, &self.id, status, message)
     }
 
     fn fail(&self, why: &str) -> u8 {
@@ -383,10 +453,24 @@ mod tests {
         #[cfg(not(windows))]
         let linked = std::os::unix::fs::symlink(&elsewhere, dir.join(".work-13")).is_ok();
         assert!(linked);
+        assert_eq!(link_in(&dir), Some(PathBuf::from(".work-13")));
         clear_half_made(&dir);
+        assert_eq!(link_in(&dir), None);
         let has = |n: &str| dir.join(n).symlink_metadata().is_ok();
         assert!(!has(".work-12") && !has(".work-13"));
         assert!(has("versions/001") && has(".imported") && has("elsewhere/mine"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_players_own_folder_is_not_named() {
+        let text =
+            r"a C:\Users\Some One\x b c:/users/some one/y C:\\Users\\Some One\\z é C:\Users\Other";
+        assert_eq!(
+            without_home(text, r"C:\Users\Some One"),
+            r"a ~\x b ~/y ~\\z é C:\Users\Other"
+        );
+        assert_eq!(without_home("/home/me/x /homes", "/home/me"), "~/x /homes");
+        assert_eq!(without_home("C:\\x", "C:\\"), "C:\\x");
     }
 }

@@ -109,7 +109,9 @@ def rest_of(model, cli, packages, folder):
     glb = Path(folder) / Path(model).with_suffix(".glb")
     for package in packages:
         try:
-            if not glb.is_file() or glb.stat().st_mtime < Path(package).stat().st_mtime:
+            if glb.is_file() and glb.stat().st_mtime < max(Path(p).stat().st_mtime for p in packages):
+                glb.unlink()                               # from before the game's update
+            if not glb.is_file():
                 subprocess.run([cli, "-i", str(package), "-f", model + "_c", "-o", str(folder), "--gltf_export_format", "glb",
                                 "--gltf_export_animations"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
             return resting(glb.read_bytes())
@@ -121,9 +123,9 @@ def rest_of(model, cli, packages, folder):
 
 def left(doors, known, frames, near=1.0):
     """The map's doors the shot doesn't move: [(the map's door, [(1, 0.0)], when it is gone)]. A shot that tells of doors leaves out the ones that
-    were broken all along, so those are gone. When it doesn't tell, or an entry is odd, nobody knows, and they stand shut."""
-    listed = isinstance(doors, list) and len(doors) <= MOST_DOORS and all(fits(d, frames) for d in doors)
+    were broken all along, so those are gone. When it doesn't tell, or an entry is odd or fits no door here, nobody knows, and they stand shut."""
     told = [door for door, _, _ in moves(doors, known, frames, near)]
+    listed = isinstance(doors, list) and len(doors) == len(told)
     return [(k, [(1, 0.0)], [[1, frames]] if listed else None) for k in known if k not in told]
 
 

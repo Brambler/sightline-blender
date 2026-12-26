@@ -27,7 +27,10 @@ def take_out(parts,place,near=.02):
 def listing(cli,vpk,folder):
     """The map's own list of its parts, as text; None if it can't be read. Made once and again when the game updates the map."""
     name=os.path.splitext(os.path.basename(vpk))[0]; e=f'maps/{name}/entities/default_ents.vents'; f=os.path.join(folder,e)
-    if not os.path.exists(f) or os.path.getmtime(f)<os.path.getmtime(vpk): os.makedirs(folder,exist_ok=True); subprocess.run([cli,'-i',vpk,'-o',folder,'-d','-f',e+'_c'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=600)
+    if not os.path.exists(f) or os.path.getmtime(f)<os.path.getmtime(vpk):
+        os.makedirs(folder,exist_ok=True)
+        try: subprocess.run([cli,'-i',vpk,'-o',folder,'-d','-f',e+'_c'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=600)
+        except (OSError,subprocess.TimeoutExpired): return None
     return open(f,encoding='utf8',errors='replace').read() if os.path.exists(f) else None
 def apply(cli,vpk,folder,place):
     text=listing(cli,vpk,folder)

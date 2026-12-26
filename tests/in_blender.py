@@ -451,11 +451,13 @@ def saved_look(folder, addon, job):
     assert [f.name for f in own.glob("*/my-plain*")] == ["my-plain.json"]
     assert read_json(own / "mood" / "my-plain.json")["with"] == {"camera": "film"}
     (own / "mood" / "my-torn.json").write_text("{", encoding="utf-8")
-    # The render's own tools hold copies of the looks, not of the damaged one, and work beside the user's own.
+    # The render's own tools hold copies of the looks, of the user's own only those its versions wear, and work beside the user's own.
     again = Folder(OUT, addon, own)
     again.guide()
     have = {f.stem for f in (OUT / "tools" / "presets").glob("*/*.json")}
-    assert {"my-own-sky", "my-plain", "night"} <= have and "my-torn" not in have, have
+    assert {"my-own-sky", "my-own-sky-camera", "night"} <= have and not {"my-torn", "my-plain", "my-own-sky-twice"} & have, have
+    told = (OUT / "START_HERE.md").read_text(encoding="utf-8")
+    assert "my-own-sky" in told and "my-plain" not in told
     assert (OUT / "tools" / "presets" / "mood" / "my-own-sky.blend").is_file()
     beside = Folder(OUT, OUT / "tools", own)
     assert (beside.new(["my-own-sky"], by="test") / "sky.blend").is_file()
@@ -568,8 +570,9 @@ def main():
     for k, name in enumerate(("old map/a.glb", "b.png", "c.png")):
         (cache / name).write_bytes(b"x" * 1000)
         os.utime(cache / name, (k + 1, k + 1))
+    (cache / world.MARK).write_bytes(b"")
     world.trim_cache(cache, 2e-6)
-    assert sorted(p.name for p in cache.iterdir()) == ["b.png", "c.png"], list(cache.iterdir())
+    assert sorted(p.name for p in cache.iterdir()) == ["b.png", "c.png", world.MARK], list(cache.iterdir())
     shutil.rmtree(cache)
 
     # Asking again for a version that has no frames yet gives the same one; one with frames is left alone.

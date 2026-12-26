@@ -169,6 +169,18 @@ def files_used(root):
     return used
 
 
+def writes_inside(root):
+    """A scene somebody else made could write its pictures over the user's own files: its output nodes keep to the render folder."""
+    root = Path(root).resolve()
+    for t in trees(bpy.context.scene):
+        for n in t.nodes:
+            if n.bl_idname == "CompositorNodeOutputFile" and not n.mute:
+                names = [n.file_name, *(i.name for i in n.file_output_items)]
+                into = Path(bpy.path.abspath(n.directory)).resolve()
+                if not into.is_relative_to(root) or any(re.search(r"(^|[\\/])\.\.([\\/]|$)|^[\\/]|:", name) for name in names):
+                    raise Stop(f"The scene's node {n.name} writes files outside this render's folder. Point it into the folder, or mute it.")
+
+
 def check_scene(root, allowed):
     """The open scene reads only `allowed` files, writes none of its own and brings no code."""
     if missing := sorted(files_used(root) - set(allowed)):

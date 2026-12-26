@@ -7,6 +7,7 @@ player bones are worked out here from Sightline's clips, in the same form a CS2 
 import csv
 import json
 import math
+import re
 
 import numpy as np
 
@@ -36,6 +37,12 @@ def rounded(a):
     return np.round(np.asarray(a, float), 5).tolist()
 
 
+def inside(file):
+    """A model's name leads to a file under the models folder: no other drive or computer, and no way up."""
+    parts = re.split(r"[\\/]", str(file))
+    return ":" not in str(file) and all(p not in ("", ".", "..") for p in parts)
+
+
 def write_take(shot_dir, models_dir, out, say=print):
     """Write the take folder. Returns how many players it holds."""
     shot = json.loads((shot_dir / "shot.json").read_text(encoding="utf-8"))
@@ -55,8 +62,10 @@ def write_take(shot_dir, models_dir, out, say=print):
 
     def model(file):
         if file not in loaded:
-            path = models_dir / file
-            loaded[file] = Model(path) if path.is_file() else None
+            loaded[file] = None
+            if inside(file):
+                path = models_dir / file
+                loaded[file] = Model(path) if path.is_file() else None
         return loaded[file]
 
     def asset(file, bones):
