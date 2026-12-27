@@ -1071,6 +1071,11 @@ def grey(n, value):
     return c.outputs[0]
 
 
+def rough(s):
+    """Draft: small and grainy, to check the camera and timing. A little wrong blur on a gun matters less there than twice the wait."""
+    return s["scale"] <= 50 and s["samples"] <= 8
+
+
 def quality(scene, shot, s, stored=False, stormy=False, again=False):
     """`again`: the look is already on. The scene then says itself whether the map's stored light is used and how haze is drawn, and both stay."""
     was = scene.cycles.diffuse_bounces, scene.cycles.volume_biased
@@ -1088,6 +1093,7 @@ def quality(scene, shot, s, stored=False, stormy=False, again=False):
     r.use_stamp = False
     c = scene.cycles
     scene["sightline_card"] = s["card"]     # render.use_gpu reads it, also on another computer
+    scene["sightline_rough"] = rough(s)     # and render.nothing_kept this
     c.samples, c.max_bounces = s["samples"], s["bounces"]
     c.glossy_bounces = s["bounces"]
     c.diffuse_bounces = 0 if stored else s["bounces"]     # the stored light holds them all
@@ -1102,7 +1108,7 @@ def quality(scene, shot, s, stored=False, stormy=False, again=False):
     c.use_light_tree = shot.doc["kind"] != "pov"
     c.use_adaptive_sampling, c.adaptive_threshold = True, 0.02
     c.use_denoising, c.denoiser = s["denoise"], "OPENIMAGEDENOISE"
-    c.denoising_use_gpu = True      # on the processor it takes longer than drawing the frame
+    c.denoising_use_gpu = True      # on a PC's processor it took longer than drawing the frame; render.use_gpu turns it off on a Mac
     # The noise changes per frame but is the same for a frame on every machine.
     c.seed, c.use_animated_seed = 0, True
     c.sample_clamp_indirect = 8.0

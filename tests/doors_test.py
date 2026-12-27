@@ -1,8 +1,10 @@
 """Doors from shot.json. In plain Python: what is let through, and the way round. In Blender also: python tests' doors in a made-up scene."""
 import json
 import math
+import os
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon" / "worker"))
@@ -50,7 +52,7 @@ def model(pose, bind, keys=1, bones=1):
 for pose, bind, turned in ((0, 90, 90), (-90, 90, 0), (20, 0, 20)):       # the first is Nuke's door, with the numbers in its file
     assert abs(doors.resting(model(pose, bind)) - turned) < 1e-3, (pose, bind, doors.resting(model(pose, bind)))
 assert doors.resting(model(0, 90, keys=2)) == 0 == doors.resting(model(0, 90, bones=2))
-assert doors.rest_of("a/none.vmdl", "no-such-program", ["no-such-file"], "no-such-folder") == 0
+assert doors.rest_of("a/none.vmdl", "no-such-program", ["no-such-file"], os.path.join(tempfile.gettempdir(), "sightline-no-such-folder")) == 0
 
 try:
     import bpy

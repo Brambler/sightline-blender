@@ -232,6 +232,37 @@ Simplify's texture limit also shrinks the map's baked light, two pictures of 819
 
 Leaving out map parts that never come into view saved nothing: this camera turns so much that, shadows counted, 3 of 4,291 could go. `pack.sh` makes the folder for another computer.
 
+### A picture could hold blur of the one drawn before it
+
+With `use_persistent_data` Blender 5.3.1 keeps a mesh's old blur when the mesh itself didn't change for the new picture, and a thing that has just appeared starts from where it was in the picture before. In "Two kills" a flying cartridge was smeared in picture 86 when 90 was drawn before it, and the gun's blur was wrong in 87 even when drawn straight through. `render.nothing_kept` turns it off for finished pictures with motion blur. On one Mac, at a quarter of the size, that costs about 3 s a picture. At full size on an RTX 3060 it is about 8 s, most of it for loading the scene's pictures again.
+
+**Previews and drafts still keep the data**, so a gun, a hand or a flying cartridge can be blurred wrongly in them, and a frame drawn alone can differ from the same one drawn in a row. Good and Best never do. Checked on two real clips (27 December, 1920x1080, Good, RTX 4070 Ti):
+"Two kills" 80 to 90 in one go against 86 and 87 drawn alone, and a clip with cartridges in the air, 64 to 73 against 66, 68 and 72 alone. In all five the largest difference was 1 of 255. Marking the meshes as changed before each picture doesn't help: with it, 12 of 24 pictures were still wrong.
+
+### Shadow work that a picture doesn't need
+
+"Two kills" (a player's view on Nuke, 1920x1080, 48 samples) took 110 s a picture on an RTX 3060, and 100 s of that was drawing. `shadows.settle` takes two needless things out just before drawing, never saved:
+
+- **Every shadow ray worked out every wall's whole material.** The importer hides a wall's back from the camera with a Transparent BSDF. That alone makes Cycles treat the wall as see-through for shadows, and a wall's material has about 250 nodes. Where that is the only see-through part, `use_transparent_shadow` goes off: 386 of 498 materials there. Fences, glass, leaves and overlays stay as they were.
+- **Every baked-lit spot sent five rays towards the sun**, indoors too, where the map's light says that no sun arrives. They now get their length only where there is sunlight to take away. A ray of no length isn't sent (`svm_raycast`).
+
+| Scene, picture | Computer | Before | After | Largest difference | Drawn twice |
+|---|---|---|---|---|---|
+| "Two kills" 86 | RTX 3060 | 109.4 s | 53.7 s | 1 | |
+| "Two kills" 90 | RTX 3060 | 110.3 s | 50.9 s | 1 | |
+| Outdoor path on Cache 226 | M1 Pro | 39.8 s | 14.8 s | 4 | 4 |
+| Outdoor path on Cache 232 | M1 Pro | 39.8 s | 14.9 s | 3 | 32 |
+| Fence in the storm 150 | M1 Pro | 27.6 s | 17.6 s | 5 | 5 |
+| Fence in daylight 150 | M1 Pro | 9.9 s | 7.4 s | 1 | 1 |
+| Smoke cloud 215 | M1 Pro | 18.8 s | 15.1 s | **22** | 9 |
+| Smoke cloud 230 | M1 Pro | 18.0 s | 14.7 s | 2 | 1 |
+
+Differences in steps of 255, whole pictures, nothing kept from the one before. RTX 3060: CUDA, held at 120 W, full size and 48 samples. M1 Pro: 16 samples, Cache and the daylight fence at 480x270, the others at 960x540.
+
+**The one real difference:** in smoke cloud 215, 17 of 518,400 pixels change by more than 2 every time, most of them at one roll-up door, and most get a little darker. It comes from the walls' switch, not from the sun rays. The cause isn't known; perhaps Cycles used to miss a wall that lies exactly where the fourth see-through surface is, because it goes on just behind that. Enlarged side by side it can't be seen. In the other pictures that were drawn twice, the new one differs by at most 1 step more than the old one from itself. No picture had a large chain-link shadow in the sun; `shadows_test` checks that case.
+
+**What didn't help:** a bounding tree of its own for every mesh (drawing got 2.5 times slower with CUDA), the finishing effects on the Mac's card, the quick haze (7 % at most). Letting Cycles stop early never happens at 48 samples: its own minimum at the limit of 0.02 is 52. With a minimum of 16 it saved 9 % on the Mac, but fine detail got softer and the picture a little darker, so all 48 are drawn.
+
 ### Draw with CUDA, not OptiX
 
 On an RTX 4070 Ti, Cycles through OptiX left out parts of a chain-link fence and the wires above it. CUDA, on the same card and from the same file, drew them, and matched a Mac. Whole frames took about as long either way (frame 117 at 960x540: 16.1 s with OptiX, 13.9 s with CUDA), but those times include preparing the scene and removing noise, and other work ran on the PC. The drawing alone may be slower with CUDA: the add-on once measured 4.5 s against 6.6 s. `graphics_card.py` picks CUDA first. Checked on one full frame of the map; the cause is unknown.
@@ -422,6 +453,58 @@ from an empty cache, a camera path of 248 frames in draft: 47 minutes, 20 of the
 
 On the disk it took 11.4 GB at most: 9.6 in the cache, which stays for the next shot on that map, and 1.8 in the render's folder. `worker.json` asks for 15 before a
 map's first import (`folder_gb`, `cache_gb` and 2 to spare), so the check in `files.room` fits. An earlier state of this change kept 3.2 GB of pictures twice.
+
+**A known map's first preview (27 December).** Everything already in the cache, a follow shot of 121 frames, 5,467 meshes with 3.7 million faces, a preview of four
+pictures: 517 seconds.
+
+| Part | Seconds |
+|---|---|
+| The importer. The grey picture is there at 118 s | 259 |
+| Of that: baked light | 59 |
+| Of that: looking for the ground below 22 moving models in every frame | 65 |
+| Of that: joining 16, light probes 22, which pictures are needed at what size 14 | 52 |
+| Mending, copying, doubled surfaces, merging, saving twice, applying the look | about 80 |
+| Drawing four pictures; the first took 157 | 164 |
+
+Two of these were waits for nothing:
+
+- **The ground below moving models.** The importer looked it up for every model in every frame, and built a list of all the map's boxes anew each time. Then the map's light
+  probes replaced what it had found. Now the probes are read first and the ground is looked up only for a model that no probe volume reaches
+  (`ready_models_for_light`, `tests/model_light_test.py`).
+- **OptiX prepares its programs before the first picture.** The same finished scene took 187 s with an empty store and 31 s with a filled one. NVIDIA's driver keeps
+  the store under LOCALAPPDATA, and a Sightline that is being tried out has that point at its own folder, so every copy waited again. The add-on now has a lasting
+  store of its own, one for each Blender and driver version (`programs.py`), for its own Blender only. One map's scene takes 13 MB. A new driver still means
+  one long wait.
+
+### Two Blenders for a first render, and the memory it needs
+
+Importing a map and drawing its first picture in one Blender promised it more than 15.3 GB (de_nuke, a follow shot, 1920x1080, OptiX) and left a PC with 32 GB
+with 1 GB to promise. What Blender asks Windows for counts, not only what it uses: a program that asks for more than there is ends, and it need not be Blender.
+
+| Drawing the same finished scene | Most memory asked for |
+|---|---|
+| In the Blender that imported the map, graphics card not prepared yet | over 15.3 GB (stopped) |
+| In a new Blender, graphics card not prepared yet | 14.6 GB |
+| In a new Blender, graphics card prepared | 11.8 to 12.5 GB |
+| The import itself | 6.5 GB |
+
+- About 5.4 GB of it is the graphics card's own memory. Windows promises that too.
+- Where nothing is kept from one picture to the next (Good and Best), Windows takes a moment to get the card's memory back. "Two kills", eleven pictures in a row, took 11 GB
+  while it drew and up to 13 GB between two pictures; twice it was briefly more than 15.
+- About 3 GB is there only while OptiX prepares its programs.
+- Blender keeps about 2.7 GB of an import after the finished scene is opened again: 4.4 GB, against 1.6 GB in a new one.
+
+So the program stops the first Blender when the version is made and lets a second one draw it (`work.rs`, `stages`; `files.Again`). The render stays `working` with the
+same `run` all along, the program holds the folder's lock, and a second Blender starts only when the first is gone.
+
+**A whole first preview through the program (27 December, `tests/first_render_test.py`):** a shot new to the add-on, on a map whose files were in the cache and with the
+card prepared: 429 seconds. The import and the look took 379 of them, the second Blender 6 to have the scene open, four pictures 44. An earlier one took 680.
+
+**Before it starts, the add-on looks at free memory** (`files.enough`), both the free RAM and what Windows can still promise, and says what is needed, what is there and to close other
+programs. Windows can make its paging file larger, so what it could still grow by counts too, as far as Microsoft describes it: up to three times the RAM, at most an
+eighth of the drive, and no more than is free there (`files.page_growth`, each file on its own drive).
+The numbers are in `worker.json`, `needs`; a preview whose OptiX programs aren't prepared yet is asked for 2 GB more. A run that draws nothing, such as packing a clip for other computers or making the video of pictures that are all there, isn't asked for
+what drawing takes.
 
 Still open: the same frame with its own surfaces a few minutes later, if the pictures of what the camera sees were read first, and what the importer does in the
 three minutes after the last surface.

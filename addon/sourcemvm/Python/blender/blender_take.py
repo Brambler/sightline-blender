@@ -3150,15 +3150,30 @@ def main(argv):
                                 scene_rows.gloved, scene_rows.bare)
         viewmodel = import_animation(scene, frames, manifest, scene_rows, assets, templates, camera_distance)
     export_progress("Preparing surface lighting and materials")
+    sampler = waiting = None    # Sightline: the light probes are read before the models get their light, not after
+    if lighting and baked_triangles and args.baked_lighting and map_path.suffix.lower() == '.vpk':
+        from blender_take_lightprobes import light_from_probes, load_probe_sampler
+        try:
+            sampler = load_probe_sampler(lighting, map_path, args.vrf.resolve(), args.cache.resolve())
+        except (OSError, RuntimeError, ValueError) as error:
+            print(f"SourceMVM: light probe volumes unavailable: {error}", flush=True)
+        else:
+            if sampler is None:
+                print("SourceMVM: no usable light probe volumes; props and models keep the light of the ground below.", flush=True)
     if assets and baked_triangles:
-        from blender_take_lightmaps import light_models_from_ground
+        from blender_take_lightmaps import light_models_from_ground, ready_models_for_light
         replayed = [obj for name in ("Players", "Weapons", "Entities")
                     if (collection := scene.collection.children.get(name)) for obj in collection.all_objects]
         arms = viewmodel.collection.children.get("Viewmodel") if viewmodel else None
         # Ground light changes slowly enough that long takes need only a few samples a second.
         step = max(1, len(frames) // 240)
-        models = light_models_from_ground(scene, replayed, bpy.data.images.load(str(baked_paths[1]), check_existing=True),
-                                          range(1, len(frames) + 1, step), arms.all_objects if arms else ())
+        ground = bpy.data.images.load(str(baked_paths[1]), check_existing=True)
+        models = 0
+        if sampler:
+            waiting = ready_models_for_light([*replayed, *(arms.all_objects if arms else ())], ground)
+        else:
+            models = light_models_from_ground(scene, replayed, ground, range(1, len(frames) + 1, step),
+                                              arms.all_objects if arms else ())
         if models:
             print(f"SourceMVM: lit {models} replayed models from the ground below them.", flush=True)
     if map_path.suffix.lower() == '.vpk' and gameinfo:
@@ -3304,15 +3319,6 @@ def main(argv):
         print(f"SourceMVM: gated {synced_arms} armature modifiers to match mesh visibility.", flush=True)
     if lighting and baked_triangles and args.baked_lighting and map_path.suffix.lower() == '.vpk':
         from blender_take_lightmaps import GROUND_LIGHT
-        from blender_take_lightprobes import light_from_probes, load_probe_sampler
-        try:
-            sampler = load_probe_sampler(lighting, map_path, args.vrf.resolve(), args.cache.resolve())
-        except (OSError, RuntimeError, ValueError) as error:
-            sampler = None
-            print(f"SourceMVM: light probe volumes unavailable: {error}", flush=True)
-        else:
-            if sampler is None:    # Sightline
-                print("SourceMVM: no usable light probe volumes; props and models keep the light of the ground below.", flush=True)
         if sampler:
             replayed = [obj for name in ("Players", "Weapons", "Entities")
                         if (collection := scene.collection.children.get(name)) for obj in collection.all_objects]
@@ -3321,10 +3327,16 @@ def main(argv):
             moving = set(replayed) | set(carried)
             props = [obj for obj in bpy.data.objects if GROUND_LIGHT in obj and obj not in moving]
             to_source = SOURCE_TO_BLENDER.transposed() * (1 / SOURCE_UNIT)
-            probed = light_from_probes(scene, sampler, props, replayed, range(1, len(frames) + 1, max(1, len(frames) // 240)),
-                                       carried, lambda place: tuple(to_source @ place))
+            steps = range(1, len(frames) + 1, max(1, len(frames) // 240))
+            missed = set()
+            probed = light_from_probes(scene, sampler, props, replayed, steps, carried,
+                                       lambda place: tuple(to_source @ place), missed)
             if probed:
                 print(f"SourceMVM: lit {probed} props and models from the map's light probe volumes.", flush=True)
+            if waiting and missed:    # Sightline: only what no volume reaches needs the ground below it
+                models = light_models_from_ground(scene, replayed, ground, steps, carried, missed, waiting)
+                print(f"SourceMVM: lit {models} replayed models outside the light probe volumes from the ground below them.",
+                      flush=True)
     if baked_triangles and "mvm_sun_shadow_channel" in scene:
         from blender_take_lightmaps import add_replay_shadows
         sun = next(obj for obj in scene.objects if obj.type == 'LIGHT' and obj.data.type == 'SUN'

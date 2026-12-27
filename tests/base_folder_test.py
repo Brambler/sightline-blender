@@ -16,7 +16,7 @@ from sightline_blender import files, look, world
 from sightline_blender.files import Job, Stop, read_json, sha256, write_json
 from sightline_blender.folder import Folder
 
-LOCAL, imports = {"made": "up"}, []
+LOCAL, imports = {"made": "up", "game": "no-game", "source2viewer": "no-tool"}, []
 
 
 def fake_import(render_dir, local, job, base, shot, scratch):
@@ -51,7 +51,7 @@ def shot(t):
     out = t / f"r{made}"
     made_up_shot.write(out / "shot")
     folder = Folder(out, HERE.parent / "addon")
-    folder.about["needs"] = {"import_gb": 1, "render_gb": 1, "folder_gb": 0, "cache_gb": 0}
+    folder.about["needs"] = {"import_gb": 1, "render_gb": 1, "render_promised_gb": 1, "folder_gb": 0, "cache_gb": 0}
     one = folder.new(["golden-hour"])
     folder.scene(one, LOCAL, Job(out))
     return folder, out, one

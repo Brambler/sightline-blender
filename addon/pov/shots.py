@@ -34,7 +34,7 @@ def add(file,space,F,G_,Z,local=None,Q=None):
         o=bpy.data.objects.new(name,data); col.objects.link(o); o.parent=space; o.rotation_mode='QUATERNION'; return o
     game=F['on'] and F['cs2']['on'] and local is not None
     if game:
-        import flash_fx,impacts,os; files=impacts.Files(os.path.join(str(local['cache']),'impacts'),local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'); turn_=(SOURCE_TO_BLENDER.to_3x3()).to_4x4()
+        import flash_fx,impacts,os; files=impacts.Files(local['impacts'],local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'); turn_=(SOURCE_TO_BLENDER.to_3x3()).to_4x4()
         def muzzle(f): return scene_transform(d['muzzle'][f-1])@turn_ if f<=min(N,len(d['muzzle'])) and d['muzzle'][f-1] else None
         def flat(n,me): o=new(n,me); o.rotation_mode='XYZ'; return o
         flash_fx.add([(f,k) for f,k in d['shots'] if f<=N],muzzle,view,files,Q or {},F['cs2'],flat,main.render.fps); main.cycles.transparent_max_bounces=max(main.cycles.transparent_max_bounces,64)

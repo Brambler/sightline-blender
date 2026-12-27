@@ -17,7 +17,7 @@ SHINE = "Lamp shine"
 
 
 def apply(scene, shot, local):
-    game, cache = str(local["game"]), os.path.join(str(local["cache"]), "map-fixes")
+    game, cache = str(local["game"]), local["map_fixes"]
     vpk = os.path.join(game, "maps", shot["map"] + ".vpk")
     tools = [str(pov.BUILDER), os.path.join(str(local["sourcemvm"]), "Python", "blender")]
     sys.path[:0] = tools

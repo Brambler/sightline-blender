@@ -160,4 +160,5 @@ def import_shot(render_dir, shot, local, job, base, importer):
     if made["frames"] != time["frames"]:
         raise Stop(f"The recording gave {made['frames']} frames and the shot has {time['frames']}.")
     print("POV scene:", json.dumps({k: v for k, v in made.items() if k != "folders"}))
-    return {k: made[k] for k in ("shots", "unpaired", "hits", "smokes", "fire") if k in made}
+    # `import_recording` looks for every name and ID of the recording in the finished scene, and stops the shot at the first. share.py asks for this note.
+    return {"names_looked_for": True, **{k: made[k] for k in ("shots", "unpaired", "hits", "smokes", "fire") if k in made}}

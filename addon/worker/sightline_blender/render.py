@@ -12,8 +12,18 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
+from . import shadows
 from .look import curves
-from .files import Stop, own, read_json, sha256, swap, write_json
+from .files import Stop, if_whole, own, patient, sha256, swap, write_json
+
+
+FLAT = 0.002        # a picture whose colours spread less than this shows nothing
+
+
+def size_of(scene):
+    """What the scene is drawn at, in pixels."""
+    r = scene.render
+    return [r.resolution_x * r.resolution_percentage // 100, r.resolution_y * r.resolution_percentage // 100]
 
 
 def use_gpu(preview=False):
@@ -36,6 +46,11 @@ def use_gpu(preview=False):
             for d in prefs.devices:
                 d.use = d.type == kind
             scene.cycles.device = "GPU"
+            if kind == "METAL":
+                # The card shares the Mac's memory. With the noise removed there too, 1920x1080 made a Mac swap. The processor takes no longer
+                # there, and the picture is the same to 1 of 255. Not saved in the scene: it is up to the computer that draws.
+                for each in bpy.data.scenes:
+                    each.cycles.denoising_use_gpu = False
             return f"{cards[0].name} ({kind.capitalize()})"
     scene.cycles.device = "CPU"
     return f"{platform.processor() or 'processor'} (no graphics card found)"
@@ -77,24 +92,19 @@ def other_way(a, b):
 
 
 def is_done(folder, frame, recipe, device=None):
-    """The frame's record, if the picture is there, whole and made by this recipe (and in `device`'s way)."""
+    """The frame's record, if the picture is there, whole and made by this recipe (and in `device`'s way). Busy if one of the two can't be read right now."""
     picture, record = folder / "frames" / f"{frame:06}.png", folder / "records" / f"{frame:06}.json"
     if not picture.is_file() or not record.is_file():
         return None
-    try:
-        r = read_json(record)
-    except Stop:
-        return None
-    ok = r.get("recipe") == recipe and r.get("size") == picture.stat().st_size and r.get("sha256") == sha256(picture)
+    r = if_whole(record)
+    ok = r.get("recipe") == recipe and patient(lambda: r.get("size") == picture.stat().st_size and r.get("sha256") == sha256(picture), picture.name)
     return r if ok and not (device and other_way(r.get("device"), device)) else None
 
 
 def drawn(folder, frame):
     """The sum the frame's record gives, however the picture was drawn."""
-    try:
-        return [read_json(folder / "records" / f"{frame:06}.json")["sha256"]]
-    except (Stop, OSError, LookupError, TypeError):
-        return []
+    found = if_whole(folder / "records" / f"{frame:06}.json").get("sha256")
+    return [found] if found else []
 
 
 def order(frames, kills):
@@ -147,12 +157,27 @@ def steady(scene):
                                                             Vector((math.cos(turn), math.sin(turn), 0.0)))
 
 
-def render(folder, frames, kills, recipe, job, device, told=None):
+def nothing_kept(scene, rough=None):
+    """Blender can keep its data from one picture to the next, which saves a few seconds each. But it doesn't clear all of the old blur: a mesh that
+    didn't change keeps the one of the picture before, and a thing that has just appeared starts from where it was then (sync_object_motion_init and
+    sync_geometry_motion in Blender 5.3's intern/cycles/blender). So a picture would depend on which one was drawn before it. Not saved in the scene.
+
+    `rough`: a draft keeps the data all the same. Left out, the scene says so itself; one that says nothing is no draft."""
+    if rough is None:
+        rough = scene.get("sightline_rough") == 1 and scene.cycles.samples <= 8      # somebody may have raised them by hand
+    if scene.render.engine == "CYCLES" and scene.render.use_motion_blur and not rough:
+        scene.render.use_persistent_data = False
+
+
+def render(folder, frames, kills, recipe, job, device, told=None, quick=False):
     """Render the frames that aren't done yet into `folder`. Returns every frame's record.
 
     `told` is called after each with the frames there are and the newest one."""
     scene = bpy.context.scene
     steady(scene)
+    shadows.settle(scene)
+    if not quick:       # a preview may be a little off for being there sooner
+        nothing_kept(scene)
     (folder / "frames").mkdir(exist_ok=True)
     (folder / "records").mkdir(exist_ok=True)
     r = scene.render
@@ -164,7 +189,7 @@ def render(folder, frames, kills, recipe, job, device, told=None):
     # Pictures would otherwise carry this PC's folders and the time.
     for note in [p.identifier for p in r.bl_rna.properties if p.identifier.startswith("use_stamp")]:
         setattr(r, note, False)
-    size = (r.resolution_x * r.resolution_percentage // 100, r.resolution_y * r.resolution_percentage // 100)
+    size = size_of(scene)
     done = {f: rec for f in frames if (rec := is_done(folder, f, recipe, device))}
     todo = [f for f in order(frames, kills) if f not in done]
     times = []
@@ -182,7 +207,7 @@ def render(folder, frames, kills, recipe, job, device, told=None):
         try:
             bpy.ops.render.render(write_still=True)
             mean, spread = look_at(part, size)
-            if spread < 0.002:
+            if spread < FLAT:
                 raise Stop(f"Frame {f} came out as one flat colour. Something hides the scene from the camera.")
             picture = folder / "frames" / f"{f:06}.png"
             passes.place(f)

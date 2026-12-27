@@ -15,11 +15,13 @@ import json
 import os
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import types
+import zlib
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -59,6 +61,7 @@ bpy.context.scene = scene
 bpy.app.version, bpy.app.version_string = (5, 3, 1), "5.3.1"
 bpy.app.build_hash = b"abc"
 bpy.data.images, bpy.data.brushes, bpy.data.libraries = [], [], []
+bpy.types.Object = Item
 sys.modules["bpy"] = bpy
 for name in ("mathutils", "mathutils.bvhtree", "mathutils.kdtree", "mathutils.noise", "gpu", "zstandard", "OpenImageIO"):
     sys.modules.setdefault(name, MagicMock())
@@ -104,6 +107,7 @@ def scene_bytes(doc):
 
 
 def save(blend):
+    assert "settled" not in OPEN, "what shadows.settle did must not be saved"
     OPEN["saved"] = OPEN.get("saved", 0) + 1
     Path(blend).write_bytes(scene_bytes(OPEN))
 
@@ -113,6 +117,7 @@ def draw(write_still=False, **_):
     frame, how = scene.frame_current, f"{scene.render.resolution_x}/{OPEN.get('samples')}"
     text = f"{sum(OPEN.get('base', []))}|{OPEN.get('values')}|{OPEN.get('hand')}|{frame}|{how}".encode()
     if write_still:
+        assert OPEN.get("settled") or scene.render.engine == "BLENDER_WORKBENCH", "a picture without shadows.settle"         # early.py draws plain grey
         Path(scene.render.filepath).write_bytes(b"PNG " + text)
     for n in NODES:
         if not n.mute:
@@ -128,7 +133,11 @@ scene.frame_set = lambda f, **_: setattr(scene, "frame_current", f)
 sys.path[:0] = [str(args.addon / "worker"), str(HERE)]
 import made_up_shot                                                                     # noqa: E402
 import run                                                                              # noqa: E402
-from sightline_blender import files, folder as folders, lifelike, look, parcel, render, world      # noqa: E402
+try:
+    import share
+except ImportError:     # an older tree
+    share = None
+from sightline_blender import early, files, folder as folders, lifelike, look, parcel, render, world      # noqa: E402
 
 os.dup2 = lambda *_: None
 
@@ -155,6 +164,8 @@ files.free_memory = lambda: 64 * 10**9
 files.free_disk = lambda folder: 500 * 10**9
 if hasattr(folders, "pictures_id"):
     folders.pictures_id = functools.lru_cache(None)(folders.pictures_id)       # it reads all the code each time
+if share:
+    share.drawing = functools.lru_cache(None)(share.drawing)
 files.open_scene = folders.open_scene = parcel.open_scene = world.open_scene = load
 
 
@@ -195,6 +206,8 @@ STOPS = []      # and then it is cancelled, or fails
 
 def imported(render_dir, local, job, base, shot, scratch):
     IMPORTS[0] += 1
+    if job.state.get("version"):        # the real one, with the stand-in drawing: its picture lies in the version until there are real ones
+        early.show(scene, [1, 2, 3], job.folder / "versions" / job.state["version"], job)
     for act in DURING:
         act()
     DURING.clear()
@@ -205,11 +218,14 @@ def imported(render_dir, local, job, base, shot, scratch):
     return {"players": 0, "players_without_a_model": []}, scratch / "kept"
 
 
+WALL = b"\x89PNG\r\n\x1a\nwall"
+
+
 def keep_textures(staged):
     f = staged / "textures" / "wall.png"
-    f.write_bytes(b"wall")
+    f.write_bytes(WALL)
     OPEN["textures"] = ["wall.png"]
-    return {"textures/wall.png": {"size": 4, "sha256": files.sha256(f)}}
+    return {"textures/wall.png": {"size": len(WALL), "sha256": files.sha256(f)}}
 
 
 def apply(shot, values, sky=None):
@@ -227,6 +243,7 @@ stand_ins = {
     world.absent: dict(leave_out=lambda *_: None), world.doors: dict(apply=lambda *_: ""), world.mapfix: dict(apply=lambda *_: None),
     world.doubles: dict(part_all=lambda: None), world.families: dict(merge=lambda: (1, 1)),
     look: dict(apply=apply, quality=quality),
+    render.shadows: dict(settle=lambda s: OPEN.update(settled=True)),
     render: dict(use_gpu=lambda *_: "a card (Cuda)", look_at=lambda path, size: (0.5, 0.1), steady=lambda s: None,
                  sheet=lambda pictures, out, *a, **k: made_of(pictures, out, *a), video=None),
     parcel: dict(reads_no_other_pc=lambda root: None, brings_no_code=lambda *_: None, check_scene=lambda *_: None,
@@ -264,6 +281,19 @@ class Cut(BaseException):
 
 class Power:
     root, left, half, dead, on, held, stuck, hits = None, None, False, False, False, {}, 0, 0
+    written, lasting = set(), {}        # files by their number on the drive: those the add-on wrote, and how each was when it was written through
+
+    def lose(self, theirs):
+        """What a drive loses when the power goes off: a file that wasn't written through keeps its name and length, and holds zeros. In place of the
+        progress, which is written all the time, there may be anything; .made may lose the lines at its end. `theirs`: what the user saved."""
+        for path in Path(self.root).rglob("*"):
+            if not path.is_file() or path.name == "log.txt" or path in theirs or (s := path.stat()).st_ino not in self.written or self.lasting.get(s.st_ino) == (s.st_size, s.st_mtime_ns):
+                continue
+            kept = min(self.lasting.get(s.st_ino, (0,))[0], s.st_size) if path.name == ".made" else 0
+            os.chmod(path, 0o666)
+            with real_open(path, "r+b") as f:
+                f.seek(kept)
+                f.write(bytes(s.st_size - kept))
 
     def about(self, path):
         try:
@@ -315,8 +345,11 @@ class Half:
 def an_open(path, mode="r", *a, **k):
     if not power.about(path):
         return real_open(path, mode, *a, **k)
-    if any(c in mode for c in "wax+"):
-        return Half(real_open(path, mode, *a, **k)) if power.write() else real_open(path, mode, *a, **k)
+    if mode != "r+b" and any(c in mode for c in "wax+"):       # that one is only opened to write the file through
+        half = power.write()
+        f = real_open(path, mode, *a, **k)
+        power.written.add(os.fstat(f.fileno()).st_ino)
+        return Half(f) if half else f
     if power.dead:
         raise Cut
     if power.held.get(name := os.path.basename(path), 0) > 0:
@@ -342,8 +375,15 @@ def guarded(name):
     return call
 
 
+def fsync(handle, sync=os.fsync):
+    sync(handle)
+    s = os.fstat(handle)
+    power.lasting[s.st_ino] = s.st_size, s.st_mtime_ns
+
+
 for name in real:
     setattr(os, name, guarded(name))
+os.fsync = fsync
 io.open = builtins.open = an_open
 
 # ---- One render folder and its user -----------------------------------------------------------------------------------------------------------
@@ -433,6 +473,8 @@ class World:
             there = sorted(p for p in v.rglob("*") if p.is_file() and p.suffix in (".png", ".mp4") and p.name[0] != "." and p.stat().st_mode & 0o200)
             if there:
                 self.put(r.choice(there), word.encode())
+        elif what == "an early picture" and v:
+            self.put(v / "early.png", word.encode())        # its name is taken by the add-on's own for as long as a map is imported
         elif what == "a frame again" and v:
             # Its picture is deleted so that it is drawn once more, and maybe what a node wrote for it was worked on before.
             n = r.randint(1, 3)
@@ -505,7 +547,34 @@ class World:
         if what == "pack":
             self.jobs += 1
             return ["pack", root, v, *local, "--job", str(self.top / f"job{self.jobs}")], False
+        if what == "hand out":
+            self.jobs += 1
+            into = self.top / f"into{self.jobs}"
+            into.mkdir()
+            return [*(["pack", root, v] if r.random() < 0.7 else ["make", root, "--preset", look_, "--quality", "draft"]), *local, "--into", str(into)], True
+        if what == "take in":
+            return ["collect", root, v, "--pictures", str(self.from_elsewhere(v, r))], True
         return ["check", root, *local], False
+
+    def from_elsewhere(self, version, r):
+        """What another computer drew of this version: some of its frames, in one of two ways, and now and then a damaged one."""
+        self.jobs += 1
+        source = self.top / f"from{self.jobs}"
+        for kind_ in ("frames", "records"):
+            (source / kind_).mkdir(parents=True)
+        try:
+            state = json.loads((next(v for v in self.versions() if v.name.startswith(version)) / "scene.json").read_text(encoding="utf-8"))
+            w, h = state["size"]
+        except (OSError, ValueError, KeyError):
+            return source
+        for f in r.sample([1, 2, 3], r.randint(1, 3)):
+            chunk = lambda kind_, body: struct.pack(">I", len(body)) + kind_ + body + struct.pack(">I", zlib.crc32(kind_ + body))
+            data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">II5B", w, h, 8, 2, 0, 0, 0)) + chunk(
+                b"IDAT", zlib.compress((b"\0" + bytes([f, self.jobs % 256, 9]) * w) * h)) + chunk(b"IEND", b"")
+            record = {"frame": f, "sha256": hashlib.sha256(data).hexdigest(), "frames_id": state["frames_id"], "drawing": share.drawing(), "drawn_with": r.choice("ab") * 64}
+            (source / f"frames/{f:06}.png").write_bytes(data[:-9] if r.random() < 0.1 else data)
+            (source / f"records/{f:06}.json").write_text(json.dumps(record))
+        return source
 
     def go(self, argv, button, cut=None, half=False, held=None, stuck=0, meanwhile=None):
         """One run of the add-on, as a process of its own. Returns its exit code, or None if the power went off."""
@@ -515,6 +584,7 @@ class World:
             os.environ["SIGHTLINE_ADDON_RUN"] = "x"
         MEANWHILE.update(meanwhile or {})
         begun = dict(self.passes)
+        power.written.clear(), power.lasting.clear()
         out, err, code = sys.stdout, sys.stderr, None
         power.root, power.left, power.half, power.dead, power.held, power.stuck, power.hits, power.on = str(self.root), cut, half, False, dict(held or {}), stuck, 0, True
         try:
@@ -536,14 +606,24 @@ class World:
             STOPS.clear()
             MEANWHILE.clear()
         if power.dead:
+            power.lose(self.theirs)
             self.cut, code = True, None
             progress = self.root / "progress.json"
             if progress.is_file():          # that process is gone; here it would be this one
                 with contextlib.suppress(ValueError):
-                    progress.write_text(json.dumps({**json.loads(progress.read_text(encoding="utf-8")), "pid": 1}))
+                    progress.write_text(json.dumps({**json.loads(progress.read_text(encoding="utf-8")), "pid": 99_999_999}))      # of nobody; 1 always runs on a Mac
         self.trouble = self.trouble or power.dead or power.hits > 0
         self.follow(argv, begun, code)
+        if code == 0 and argv[0] in ("make", "preview", "render") and not self.trouble:
+            self.no_early(argv)
         return code
+
+    def no_early(self, argv):
+        """The real pictures are there, so the add-on's grey one is gone. The user's own stays: `check` sees to that."""
+        have = self.versions()
+        of = have[-1] if argv[0] == "make" or argv[2] == "latest" else next((v for v in have if v.name.startswith(argv[2])), None)
+        if of and (of / "early.png").is_file() and of / "early.png" not in self.theirs:
+            raise Failure(f"the early picture is still there after {argv[0]}")
 
     def follow(self, argv, begun, code):
         """What a scene's nodes wrote beside a version's frames stays as it is, whatever is done with other versions, and in a preview of its own."""
@@ -600,6 +680,14 @@ class World:
                 kept = next(part for part in now_at[0].relative_to(self.root).parts if "-kept-" in part)
                 if kept.rpartition(".")[0] not in self.message() and kept not in self.message() and " more." not in self.message():
                     raise Failure(f"nobody was told that {kept} was kept")
+        for v in self.versions() if share else ():
+            try:
+                now = json.loads((v / "scene.json").read_text(encoding="utf-8"))["frames_id"]
+            except (OSError, ValueError, KeyError):
+                continue
+            ways = {share.drew(r) for r in share.have(v, 3, now).values()} - {None}
+            if len(ways) > 1:
+                raise Failure("one version holds pictures from elsewhere that were drawn in two ways")
         if not self.touched:
             kept = [p.relative_to(self.root).as_posix() for p in self.root.rglob("*-kept-*")]
             if kept:
@@ -619,8 +707,8 @@ class World:
             raise Failure("a setting that was changed isn't in the scene, though the run ended well")
 
 
-USER = ["settings", "script", "by hand", "node", "touch up", "a frame again", "add", "change a tool", "change the base", "delete", "delete the look", "an older Blender", "Windows' own"]
-ADDON = ["button"] * 3 + ["new", "new", "preview", "preview", "preview", "render", "render", "pack", "check"]
+USER = ["settings", "script", "by hand", "node", "touch up", "an early picture", "a frame again", "add", "change a tool", "change the base", "delete", "delete the look", "an older Blender", "Windows' own"]
+ADDON = ["button"] * 3 + ["new", "new", "preview", "preview", "preview", "render", "render", "pack", "check"] + (["hand out", "take in", "take in"] if share else [])
 
 NEXT = {"a frame again": "render", "settings": "preview", "script": "preview", "by hand": "preview", "node": "render"}      # what people mostly do then
 
@@ -630,7 +718,7 @@ def random_series(seed):
     calm = r.random() < 0.25         # nobody touches it: only runs, and what goes wrong with the PC
     habits = r.sample(USER, 3)       # a few things often find more than everything once
     start = r.choice(["finished", "by hand"]) if not calm and r.random() < 0.6 else None        # the rare orders all begin with one of these
-    steps = [("start", r.randrange(10**6), {"with": start})] if start else [("button", r.randrange(10**6), {"during": r.choice(["settings", "script", "add"]), "stops": r.choice(["cancel", "error"])}
+    steps = [("start", r.randrange(10**6), {"with": start})] if start else [("button", r.randrange(10**6), {"during": r.choice(["settings", "script", "add", "an early picture"]), "stops": r.choice(["cancel", "error"])}
               if not calm and r.random() < 0.15 else {})]
     if start == "finished" and r.random() < 0.7:
         habits[0] = "a frame again"
@@ -659,7 +747,7 @@ def random_series(seed):
         elif luck < 0.5:
             how = {"stuck": r.choice([1, 3, 9999])}
         elif luck < 0.65 and not calm:
-            how = {"during": r.choice(["settings", "settings", "script", "add"]), **({"stops": r.choice(["cancel", "error"])} if r.random() < 0.3 else {})}
+            how = {"during": r.choice(["settings", "settings", "script", "add", "an early picture"]), **({"stops": r.choice(["cancel", "error"])} if r.random() < 0.3 else {})}
         steps.append((r.choice(ADDON), r.randrange(10**6), how))
     return steps
 

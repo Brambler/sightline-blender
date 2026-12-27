@@ -123,6 +123,10 @@ fn own_folder(blender: &Path) -> &Path {
     blender.parent().filter(|p| p.is_dir()).unwrap_or(blender)
 }
 
+/// Set for a Blender that may stop once the scene is made, for a new one to
+/// draw it (`files.Again` in the worker).
+pub const AGAIN: &str = "SIGHTLINE_BLENDER_AGAIN";
+
 /// Blender without a window, without the player's own Blender settings and
 /// add-ons, and without running scripts found inside `.blend` files.
 pub fn background(blender: &Path, worker: &Path, args: &[OsString]) -> Command {
@@ -142,6 +146,7 @@ pub fn background(blender: &Path, worker: &Path, args: &[OsString]) -> Command {
     // (`with_its_program` in run.py). A job object can't do it:
     // the Microsoft Store's Blender isn't in the job of whoever starts it.
     .env("SIGHTLINE_BLENDER_PROGRAM", std::process::id().to_string())
+    .env_remove(AGAIN)
     .current_dir(own_folder(blender))
     // Not this program's own: Sightline takes the folder for busy while
     // anything still holds that.
@@ -173,8 +178,8 @@ pub fn window(blender: &Path, scene: &Path) -> Command {
     c
 }
 
-/// End a Blender and what it started, by its process id.
-pub fn end(child: &mut Child) {
+/// Ends a process and everything it started.
+pub fn end_all(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -182,13 +187,18 @@ pub fn end(child: &mut Child) {
         let root = std::env::var_os("SystemRoot")
             .map_or_else(|| PathBuf::from("C:/Windows"), PathBuf::from);
         let _ = Command::new(root.join("System32/taskkill.exe"))
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .args(["/T", "/F", "/PID", &pid.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
             .status();
     }
+}
+
+/// End a Blender and what it started, by its process id.
+pub fn end(child: &mut Child) {
+    end_all(child.id());
     let _ = child.kill();
     let _ = child.wait();
 }

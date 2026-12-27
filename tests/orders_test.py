@@ -2,13 +2,17 @@
 
 Orders of use that once lost something, told somebody something or led nowhere, one by one, with Blender's stand-in of random_series_test.py."""
 import contextlib
+import errno
+import importlib.util
 import json
 import os
 import shutil
 import sys
 import tempfile
 import traceback
+import types
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 only = sys.argv[1:]
@@ -318,6 +322,251 @@ def test_player_view_lost_a_picture(t):
     (w.root / "base/textures/wall.png").unlink()
     assert w("make", "--preset", "fog", "--quality", "draft", "--preview", button=True, more=False) == 2
     assert w.read("progress.json").get("needs_recording") is True and "Render it from Sightline again" in w.message(), w.message()
+
+
+def test_a_version_that_is_a_link_clears_nothing_outside(t):
+    """What a stopped job left is cleared in every version, so one that leads elsewhere has to be refused before that."""
+    w, outside = Use(t), t / "outside"
+    (outside / ".work-mine").mkdir(parents=True)
+    (outside / ".work-mine/hours.txt").write_text("hours of work")
+    link = w.root / "versions/002-elsewhere"
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(link))
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+    try:
+        assert "is a link that leads somewhere else" in str(w("render", "001")), w.message()
+        assert (outside / ".work-mine/hours.txt").read_text() == "hours of work"
+    finally:
+        os.rmdir(link) if os.name == "nt" else link.unlink()
+
+
+def test_an_early_picture_of_the_users(t):
+    """Put there while the map is imported, and before it: it is never the add-on's to clear or to write over."""
+    w = Use(t)
+    G["DURING"].append(lambda: w.put(w.v(2) / "early.png", b"mine0001"))
+    w.drop(w.root / "base")
+    assert w("make", "--preset", "fog", "--quality", "draft", "--preview", button=True) == 0, w.message()
+    w.check(0)
+    assert (w.v(2) / "early.png").read_bytes() == b"mine0001"
+    assert w("new", "--preset", "golden-hour") == 0, w.message()
+    w.put(w.v(3) / "early.png", b"mine0002")
+    w.drop(w.root / "base")
+    assert w("preview", "003") == 0, w.message()
+    w.check(0)
+    assert [p.name for p in w.has(b"mine0002")] == ["early-kept-1.png"] and "early-kept-1.png" in w.message(), w.message()
+    assert not (w.v(3) / "early.png").exists()
+
+
+def test_noise_on_a_macs_processor(t):
+    """Both scenes of a player's view, on a Mac only."""
+    spec = importlib.util.spec_from_file_location("sightline_blender.render_itself", ADDON / "worker/sightline_blender/render.py")
+    spec.loader.exec_module(itself := importlib.util.module_from_spec(spec))        # the stand-in has a use_gpu of its own
+    Item = types.SimpleNamespace
+    for here, wanted in (("METAL", False), ("CUDA", True), ("OPTIX", True), ("HIP", True), (None, True)):
+        scenes = [Item(cycles=Item(denoising_use_gpu=True, device=""), render=Item(engine="CYCLES"), get=lambda _, other: other) for _ in range(2)]
+        card = Item(type=here, name="card", use=False)
+        prefs = Item(compute_device_type="", refresh_devices=lambda: None, devices=[card, Item(type="CPU", name="processor", use=True)])
+        itself.bpy = Item(context=Item(scene=scenes[0], preferences=Item(addons={"cycles": Item(preferences=prefs)})), data=Item(scenes=scenes))
+        name = itself.use_gpu()
+        assert [s.cycles.denoising_use_gpu for s in scenes] == [wanted] * 2 and scenes[0].cycles.device == ("GPU" if here else "CPU"), (here, name)
+
+
+def test_fetched_again_after_an_update(t):
+    """What is fetched from the game for repairs and hits is kept by its sources: after an update of CS2 or of the tool it comes anew."""
+    game, tool = t / "game" / "csgo", t / "reader.exe"
+    (game / "maps").mkdir(parents=True)
+    pak, first, second = game / "pak01_dir.vpk", game / "maps" / "de_a.vpk", game / "maps" / "de_b.vpk"
+    for f in (pak, first, second, tool):
+        f.write_bytes(b"one")
+        os.utime(f, (1_000_000_000,) * 2)
+    local = {"game": str(game), "cache": str(t / "cache"), "source2viewer": str(tool)}
+    was = world.fetched(local, "de_a")
+    assert was == world.fetched(local, "de_a") and all(Path(p).parent == t / "cache" for p in was.values()) and len(set(was.values())) == 2
+    other = world.fetched(local, "de_b")
+    assert other["map_fixes"] != was["map_fixes"] and other["impacts"] == was["impacts"]
+    for changed, what in ((first, {"map_fixes"}), (pak, {"map_fixes", "impacts"}), (tool, {"map_fixes", "impacts"})):
+        os.utime(changed, (1_100_000_000,) * 2)         # as long as before, only newer
+        now = world.fetched(local, "de_a")
+        assert {k for k in now if now[k] != was[k]} == what, changed.name
+        was = now
+    pak.unlink()        # in the middle of an update; the import then says itself what is missing
+    assert world.fetched(local, "de_a") != was
+    for f in ADDON.rglob("*.py"):       # nobody goes round it
+        assert not any(w in f.read_text(encoding="utf-8") for w in ("'map-fixes'", '"map-fixes"', "'impacts')", '"impacts")')), f.name
+
+
+def test_no_blur_of_the_picture_before(t):
+    """Blender's kept data goes off for finished pictures with blur, in whatever order and however few at a time they are asked for."""
+    spec = importlib.util.spec_from_file_location("sightline_blender.render_itself", ADDON / "worker/sightline_blender/render.py")
+    spec.loader.exec_module(itself := importlib.util.module_from_spec(spec))
+
+    class Enough(Exception):
+        pass
+
+    class Out:
+        def __truediv__(self, _):
+            raise Enough
+    itself.steady = lambda scene: None
+    class Scene(dict):
+        pass
+    for engine, blur, quick, said, samples, kept in (
+            ("CYCLES", True, False, {}, 8, False), ("CYCLES", True, True, {}, 48, True), ("CYCLES", False, False, {}, 48, True),
+            ("BLENDER_EEVEE", True, False, {}, 48, True), ("CYCLES", True, False, {"sightline_rough": False}, 8, False),
+            ("CYCLES", True, False, {"sightline_rough": True}, 8, True),        # a draft
+            ("CYCLES", True, False, {"sightline_rough": True}, 64, False)):     # a draft somebody made finer in Blender
+        r = types.SimpleNamespace(engine=engine, use_motion_blur=blur, use_persistent_data=True)
+        scene = Scene(said)
+        scene.render, scene.cycles = r, types.SimpleNamespace(samples=samples)
+        itself.bpy = types.SimpleNamespace(context=types.SimpleNamespace(scene=scene))
+        with contextlib.suppress(Enough):
+            itself.render(Out(), [86], [], "", None, "", **({"quick": True} if quick else {}))
+        assert r.use_persistent_data is kept, (engine, blur, quick, said, samples)
+    for q in json.loads((ADDON / "settings.json").read_text(encoding="utf-8"))["qualities"]:
+        s = {"samples": 48, "scale": 100, **q["settings"]["quality"]}
+        assert (s["scale"] <= 50 and s["samples"] <= 8) is (q["id"] == "draft"), q["id"]        # what look.rough goes by
+
+
+def test_a_new_blender_draws(t):
+    """After an import the run may stop with the scene saved, for a new Blender to draw it: the import's memory is gone then. To Sightline it is one run."""
+    for quick in (True, False):
+        w = World(t / f"quick-{quick}", SMALL)
+        make = ["make", str(w.root), "--preset", "night", "--quality", "draft", *(["--preview"] if quick else []), "--local", str(w.local)]
+        with mock.patch.dict(os.environ, {"SIGHTLINE_BLENDER_AGAIN": "1"}):
+            w.trouble = True        # the grey picture stays until the real ones are there
+            assert w.go(make, True) == 0, w.message()
+            w.trouble = False
+        said = json.loads((w.root / "progress.json").read_text())
+        name = w.versions()[0].name
+        assert said["status"] == "working" and said["again"] is True and said["version"] == name and (w.root / "versions" / name / "scene.blend").is_file()
+        assert not list(w.root.glob("versions/*/frames/*")) and not list(w.root.glob("versions/*/preview/*"))
+        # A cancel that came just before the second one began is heard, not taken for an old one.
+        (w.root / "cancel").touch()
+        assert w.go(["preview" if quick else "render", str(w.root), name, "--local", str(w.local)], True) == 3, w.message()
+        assert not (w.root / "cancel").exists() and not list(w.root.glob("versions/*/frames/*.png"))
+        (w.root / "progress.json").write_text(json.dumps({**said, "started": 5, "recording_used": True, "kept": ["base-kept-1"]}))
+        assert w.go(["preview" if quick else "render", str(w.root), name, "--local", str(w.local)], True) == 0, w.message()
+        assert not list(w.root.glob("versions/*/early.png"))
+        end = json.loads((w.root / "progress.json").read_text())
+        assert end["status"] == "done" and end["started"] == 5 and end["recording_used"] and "again" not in end and "base-kept-1" in end["message"], end
+        assert end["result"]["status"] == ("preview" if quick else "done")
+        # With the map there already nothing is left to get rid of, so the same Blender draws.
+        with mock.patch.dict(os.environ, {"SIGHTLINE_BLENDER_AGAIN": "1"}):
+            assert w.go([*make[:4], "--quality", "good", *make[6:]], True) == 0 and len(w.versions()) == 2, w.message()
+        end = json.loads((w.root / "progress.json").read_text())
+        assert end["status"] == "done" and end["started"] != 5 and "recording_used" not in end
+
+
+def test_a_kept_import(t):
+    """The import that is kept for the next try: written through before the note that says it is there, and made again when it can't be opened."""
+    text = (ADDON / "worker/sightline_blender/world.py").read_text(encoding="utf-8")        # the stand-in has one of its own
+    real = {**world.__dict__, "import_shot": lambda *a: made.append(1) or {"players": 0}, "pov": mock.Mock(wanted=lambda shot: False)}
+    exec(compile(text[text.index("def imported("):text.index("def fetched(")], "world.imported", "exec"), real)
+    made, flushed, was = [], [], files.flush
+
+    def open_scene(blend):
+        if not blend.read_bytes().startswith(b"BLENDER"):
+            raise RuntimeError("Error: File format is not supported")
+    real["open_scene"] = open_scene
+    (t / "r/shot").mkdir(parents=True), (t / "cache").mkdir()
+    (t / "r/shot/shot.json").write_text("{}"), (t / "cache" / world.MARK).write_text("{}")
+    save = types.SimpleNamespace(save_as_mainfile=lambda filepath, **k: Path(filepath).write_bytes(b"BLENDER{}"))
+    ops = types.SimpleNamespace(wm=save, file=types.SimpleNamespace(make_paths_absolute=lambda: None))
+    real["bpy"] = types.SimpleNamespace(ops=ops, app=types.SimpleNamespace(version_string="5.3.1"))
+    (t / "game/maps").mkdir(parents=True), (t / "game/pak01_dir.vpk").write_bytes(b"1"), (t / "game/maps/de_x.vpk").write_bytes(b"1")
+    local = {"cache": str(t / "cache"), "game": str(t / "game"), "source2viewer": str(t / "cli.exe")}
+    go = lambda: real["imported"](t / "r", local, mock.Mock(), {}, {"map": "de_x"}, t)
+    with mock.patch.object(files, "flush", lambda path: (flushed.append(path.name), was(path))):
+        kept = go()[1]
+    assert flushed == ["scene.blend", "facts.json.part"] and go()[1] == kept and made == [1]
+    (kept / "scene.blend").write_bytes(bytes(9))
+    assert go()[1] == kept and made == [1, 1] and go()[1] == kept and made == [1, 1]
+    for part in ("pak01_dir.vpk", "maps/de_x.vpk"):     # an update of the game: another map
+        (t / "game" / part).write_bytes(b"newer")
+        made.clear()
+        assert go()[1] != kept and made == [1] and go() and made == [1], part
+
+
+def test_a_drive_that_cant_flush(t):
+    """Some network drives and sticks can't be asked to. A full one still is an error."""
+    def no(code):
+        def fsync(handle):
+            raise OSError(code, "no")
+        return mock.patch.object(os, "fsync", fsync)
+    w = World(t, SMALL)
+    make = ["make", str(w.root), "--preset", "night", "--quality", "draft", "--preview", "--local", str(w.local)]
+    with no(errno.EBADF):
+        assert w.go(make, True) == 0, w.message()
+    with no(errno.ENOSPC):
+        assert w.go(make, True) == 1 and "No space" not in w.message(), w.message()
+
+
+def test_too_little_memory(t):
+    gb = 2**30
+    drives = lambda **free: (lambda path: types.SimpleNamespace(total=4000 * gb if path[0] != "S" else 200 * gb, free=free.get(path[0], 0) * gb))
+    most = lambda lines: [n / gb for _, n in files.page_files(16 * gb, lines, drives())]
+    assert most(["?:\\pagefile.sys"]) == most([r"C:\pagefile.sys 0 0"]) == [48] and most([r"S:\pagefile.sys"]) == [25] and most([]) == most([""]) == []
+    assert most([r"C:\pagefile.sys 1024 8192", r"D:\my files\pagefile.sys 16 1024"]) == [8, 1]
+    # What a page file can still grow by is a matter of its own drive, not of Windows' one.
+    size = {r"C:\pagefile.sys": 2 * gb, r"D:\pagefile.sys": 4 * gb}.__getitem__
+    grow = lambda lines, there=4, size=size, **free: files.page_growth(16 * gb, there * gb, lines, drives(**free), size) / gb
+    assert grow([r"D:\pagefile.sys 0 0"], C=3, D=1000) == 44 and grow([r"D:\pagefile.sys 0 0"], C=1000, D=3) == 2 and grow([r"D:\pagefile.sys 0 0"], C=900) == 0
+    assert grow([r"C:\pagefile.sys 0 0", r"D:\pagefile.sys 4096 8192"], 6, C=11, D=900) == 14 and grow([]) == 0
+    assert grow([r"C:\pagefile.sys 0 5120", r"c:\b\pagefile.sys 0 5120"], 3, lambda path: 2 * gb if path[0] == "C" else gb, C=6) == 5
+
+    def hidden(path):
+        raise OSError
+    assert grow([r"D:\pagefile.sys 0 0"], 4, hidden, D=1000) == 44 and grow([r"C:\pagefile.sys 0 5120", r"D:\pagefile.sys 0 5120"], 4, hidden, C=90, D=90) == 6
+    if os.name == "nt":
+        assert files.promised_memory() > 0
+    w = World(t, SMALL)
+    make = ["make", str(w.root), "--preset", "night", "--quality", "draft", "--preview", "--local", str(w.local)]
+    for name, free, says in (("promised_memory", 5 * 10**9, "can give programs only 5.0 GB more"), ("free_memory", 3 * 10**9, "3.0 GB is free")):
+        with mock.patch.object(files, name, lambda: free):
+            assert w.go(make, True) == 2 and says in w.message() and "Close other programs" in w.message(), w.message()
+    with mock.patch.object(files, "promised_memory", lambda: 15 * 10**9), mock.patch.object(folders.programs, "to_prepare", lambda: True):
+        assert w.go(make, True) == 2 and "about 16 GB" in w.message(), w.message()
+        for card, preview, code in (("cuda", True, 0), ("auto", False, 0), ("optix", False, 2)):       # who draws with OptiX prepares it
+            assert w.go([a for a in make if preview or a != "--preview"] + ["--set", f"quality.card={card}"], True) == code, (card, w.message())
+    assert w.go(make, True) == 0, w.message()
+
+
+def test_no_memory_asked_for_what_draws_nothing(t):
+    """A PC with too little to draw still gets a clip ready for other computers, and makes the video of what they drew."""
+    needs = json.loads((ADDON / "worker.json").read_text())["needs"]
+    little = lambda: (needs["import_gb"] + needs["render_promised_gb"]) / 2 * 1e9
+    w = World(t, SMALL)
+    look, local = ["--preset", "night", "--quality", "draft"], ["--local", str(w.local)]
+    with mock.patch.object(files, "promised_memory", little):
+        assert w.go(["make", str(w.root), *look, "--job", str(t / "job"), *local], True) == 0, w.message()
+        name = w.versions()[0].name
+        draw = ["render", str(w.root), name, *local]
+        assert w.go(draw, True) == 2 and "can give programs only" in w.message(), w.message()
+    assert w.go([*draw, "--no-video"], True) == 0 and not (w.root / "versions" / name / "clip.mp4").exists(), w.message()
+    with mock.patch.object(files, "promised_memory", little):
+        assert w.go(draw, True) == 0 and (w.root / "versions" / name / "clip.mp4").exists(), w.message()
+        assert w.go(["preview", str(w.root), name, *local], True) == 2, w.message()
+        # A picture that is there but isn't this version's has to be drawn, which only shows once the scene is open.
+        next((w.root / "versions" / name / "frames").glob("*.png")).write_bytes(b"another")
+        said = (w.root / "versions" / name / "receipt.json").read_bytes()
+        assert w.go(draw, True) == 2 and "can give programs only" in w.message(), w.message()
+        assert (w.root / "versions" / name / "receipt.json").read_bytes() == said       # and it doesn't look empty for that
+
+
+def test_again_is_told(t):
+    """Without that word a whole import would count as a failure."""
+    w = World(t, SMALL)
+    was, tried, w.trouble = files.write_json, [], True      # the grey picture stays until the real ones are there
+
+    def held(path, data, **more):
+        if data.get("again") and len(tried) < 3:
+            tried.append(1)
+            raise files.Busy(path)
+        return was(path, data, **more)
+    with mock.patch.dict(os.environ, {"SIGHTLINE_BLENDER_AGAIN": "1"}), mock.patch.object(files, "write_json", held):
+        assert w.go(["make", str(w.root), "--preset", "night", "--quality", "draft", "--local", str(w.local)], True) == 0
+    assert len(tried) == 3 and json.loads((w.root / "progress.json").read_text())["again"] is True
 
 
 failed = 0

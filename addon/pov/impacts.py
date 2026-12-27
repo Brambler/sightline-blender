@@ -376,7 +376,7 @@ def add(file,Q,S,local,extras=None,W=None,X=None):
     where the picture's middle points and there are no scorch marks. Returns {frame: (eye, direction, where it landed or None)}."""
     from blender_take import source_position,SOURCE_TO_BLENDER
     from hits import aim
-    scene=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); bpy.context.window.scene=scene; d=json.load(open(file)); E=json.load(open(extras)) if extras else {}; files=Files(os.path.join(str(local['cache']),'impacts'),local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'); at=camera_path(scene); t=time.time()
+    scene=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); bpy.context.window.scene=scene; d=json.load(open(file)); E=json.load(open(extras)) if extras else {}; files=Files(local['impacts'],local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'); at=camera_path(scene); t=time.time()
     skip={o.name for n in('First person in the map','Effects','Viewmodel') for c in [bpy.data.collections.get(n)] if c for o in c.all_objects}; found,off=match(scene,d['shots'],E,source_position,SOURCE_TO_BLENDER) if E else ([None]*len(d['shots']),1); B=[]
     for (f,_),b in zip(d['shots'],found):
         M=at(f); B.append(b or dict(frame=f,dir=-(M.to_3x3().col[2]).normalized(),**{'from':M.translation.copy()}))

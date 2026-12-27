@@ -38,7 +38,7 @@ A path starts with `inputs/`, uses `/`, and each part is letters, digits, `.`, `
 3. Every file it reads is a listed input; the one that isn't is named.
 4. File Output and Script nodes, cameras with code of their own and Freestyle scripts are refused. Files are found by walking everything the scenes use for properties that name one, so light profiles, mesh caches, libraries and file-importing nodes count too. A picture sequence brings only its own numbered pictures, and links are refused. The compositor stays on: the looks use it for contrast, bloom, lens, vignette and grain. The sequencer is off.
 5. Size and engine are as `job.json` says. No graphics card, or a software one, is refused.
-6. There is enough free memory.
+6. There is enough free memory, and Windows can still promise enough (`files.enough`; the numbers are in `worker.json`, `needs`).
 
 ## A finished frame
 
@@ -54,7 +54,27 @@ blender --background --factory-startup --disable-autoexec --python-exit-code 1 -
 run collect <render folder> <version> --job <job folder>
 ```
 
-In one go, as Sightline does it: `run make <render folder> … --job <new folder>` makes a version and packs it without drawing, and `run render <render folder> <version> --job <job folder>` takes the pictures in, draws what is still missing and makes the video.
+## Through Sightline
+
+Sightline's `docs/addons.md`, "Sharing a render", says how a renderer hands a render over and takes it back; `worker/share.py` is our half; it lies outside `sightline_blender` because nothing in it changes a picture. The program's tasks `pack` and `collect` start
+
+```
+run make <render folder> … --into <empty folder>          a new version, packed and not drawn
+run pack <render folder> <version> --into <empty folder>
+run collect <render folder> <version> --pictures <folder>
+```
+
+`<empty folder>` gets `job\` as above and `packed.json`: `drawing`, a sum of all code in `sightline_blender` (`share.drawing`; the program that draws works it out alike, and `tests/drawing-sample` holds a folder both are tested with), and `missing`, the frames to draw. What is different from the commands above:
+
+- The version goes by its number, `inputs/versions/001/`, and the scene as it is, byte for byte. Packed again it gives the same `job.json`.
+- **Not every scene leaves the PC.** Refused with a sentence of its own: one worked on by hand; one that reads anything but `.png`, `.jpg`, `.exr` and `.hdr`, or a file of another version; one drawn larger than the shot; one that names a SteamID, the shot or a folder of this PC; and a player's view without `names_looked_for` in `base/info.json`, which the import writes after it searched the scene for every name in the recording.
+- `<folder>` holds `frames/` and `records/`, each record with `frame`, `sha256`, `frames_id`, `drawing` and `drawn_with`. Everything else in one is ignored. A picture has to be one plain PNG of the job's size, and only its colours' notes are kept. What doesn't fit is counted and left.
+- A version never holds pictures from elsewhere with two `drawn_with`. This PC's own stay.
+- `collect` leaves the receipt at `partial`, also with every frame there. `finish` makes the clip.
+
+## In one go, without it
+
+`run make <render folder> … --job <new folder>` makes a version and packs it without drawing, and `run render <render folder> <version> --job <job folder>` takes the pictures in, draws what is still missing and makes the video.
 
 `job` ends with code 0 (done), 1 or 2 (failed; the reason is in `progress.json`), 3 (cancelled), 4 (out of memory).
 

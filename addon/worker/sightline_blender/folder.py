@@ -14,8 +14,8 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from . import files, lifelike, look, pace, parcel, pov, render, world
-from .files import NoRecording, Stop, enough, from_sightline, open_scene, peak_memory, read_json, sha256, write_json, write_text
+from . import files, lifelike, look, pace, parcel, pov, programs, render, world
+from .files import Busy, Cancelled, NoRecording, Stop, enough, from_sightline, if_whole, open_scene, patient, peak_memory, read_json, sha256, write_json, write_text
 from .settings import BadSetting, Schema, differences, load_presets
 
 MOST_FRAMES = 200_000        # more than half an hour at 100 frames a second
@@ -226,7 +226,7 @@ class Folder:
         self.addon = addon
         self.own_presets = Path(own_presets) if own_presets and Path(own_presets).is_dir() else None
         self.schema = Schema(addon / "settings.json")
-        self.left_out = {}
+        self.left_out, self.built, self.draws = {}, False, 0
         self.presets = load_presets(self.schema, addon / "presets", self.own_presets, self.left_out, strict=addon != root / "tools")
         if not (root / "shot" / "shot.json").is_file():
             raise Stop("This isn't a render folder: shot/shot.json is missing.")
@@ -250,7 +250,7 @@ class Folder:
 
     # The guide and the tools kept with the render
 
-    def guide(self):
+    def guide(self, job=None):
         """Keep START_HERE.md and tools/ beside the render, so the folder can be worked on by itself."""
         tools = self.root / "tools"
         own = files.own(self.root)
@@ -276,8 +276,9 @@ class Folder:
             for name in ("run.cmd", "run.ps1", "run.sh"):
                 own.copy(self.addon / "folder" / name, tools / name)
             self.keep_own(self.worn())
+        self.mend(job)
         doc, have, worn = self.shot_doc, self.versions(), self.worn()
-        finished = [v for v in have if (v / "receipt.json").is_file() and read_json(v / "receipt.json").get("status") == "done"] or have
+        finished = [v for v in have if if_whole(v / "receipt.json").get("status") == "done"] or have
         text = (self.addon / "folder" / "START_HERE.md").read_text(encoding="utf-8")
         for key, value in {
                 "name": doc["name"], "map": doc["map"], "frames": doc["time"]["frames"], "fps": doc["time"]["fps"],
@@ -290,6 +291,41 @@ class Folder:
                 "settings": self.schema.listing()}.items():
             text = text.replace("{" + key + "}", str(value))
         own.write_text(self.root / "START_HERE.md", text)
+
+    def mend(self, job=None):
+        """A receipt that was damaged, by a PC that went off before the add-on had them written through, is made anew from the version's pictures: Sightline
+        goes by it. One with every picture isn't `done`: only a render says that, once it has made the clip, and with every picture there it only does that."""
+        for v in self.versions():
+            if not (v / "receipt.json").is_file() or if_whole(v / "receipt.json"):
+                continue
+            print(f"{v.name}/receipt.json was damaged, so it is made anew", flush=True)
+            try:
+                (v / "receipt.json").chmod(0o666)       # one that is read-only can't be replaced
+                self.recount(v, job=job)
+            except (Busy, Cancelled):
+                raise
+            except (Stop, OSError, ValueError, LookupError, TypeError, AttributeError) as error:       # another version can still be worked with
+                print(f"{v.name}: {type(error).__name__}: {error}", flush=True)
+
+    def recount(self, version, there=None, job=None):
+        """The receipt of a version nobody draws now, from the pictures it holds. `there`: those frames, if they are known."""
+        every, ident = list(range(1, self.shot_doc["time"]["frames"] + 1)), if_whole(version / "scene.json").get("frames_id")
+        if there is None:
+            there, told = set(), 0.0
+            for f in every if ident else ():
+                if job and (now_ := time.monotonic()) - told > 1:       # a long clip takes a while
+                    told = now_
+                    job.step("open", "Counting the finished pictures", done=f - 1, total=len(every))
+                if render.is_done(version, f, ident):
+                    there.add(f)
+        seen = if_whole(version / "preview" / "preview.json") if (version / "preview" / "sheet.png").is_file() else {}
+        if there:
+            shown = next(f for f in render.order(every, [k["frame"] for k in self.shot_doc["kills"]]) if f in there)
+            self.receipt(version, len(there), picture=f"frames/{shown:06}.png")
+        elif seen:
+            self.receipt(version, 0, "preview", picture="preview/sheet.png", clip=seen.pop("video", None), **{k: v for k, v in seen.items() if k != "made"})
+        else:
+            self.receipt(version)
 
     def renew(self, source, to, theirs=False):
         """One of the add-on's files into tools/. A look the user changed there goes out of the presets' folder, or it would be a second one of its name.
@@ -308,7 +344,7 @@ class Folder:
 
     def worn(self):
         """The looks this folder's versions are made with."""
-        return {i for v in self.versions() if (v / "version.json").is_file() for i in (read_json(v / "version.json").get("presets") or {}).values()}
+        return {i for v in self.versions() for i in (if_whole(v / "version.json").get("presets") or {}).values()}
 
     def keep_own(self, ids):
         """The user's own looks go along where a version wears them; the others are nobody else's business."""
@@ -337,8 +373,8 @@ class Folder:
         return found[0]
 
     def new(self, presets=(), quality=None, changes=(), parent=None, change=None, name=None, by="Sightline", note="",
-            copy_scene=False):
-        """Make the next version's folder: values only, nothing rendered. Returns it.
+            copy_scene=False, no_scene=False):
+        """Make the next version's folder: values only, nothing rendered. Returns it. `no_scene`: it doesn't go on with an unused one that has its scene.
 
         `presets` are names, at most one of each kind. A kind that isn't named keeps the parent's values.
         """
@@ -409,7 +445,8 @@ class Folder:
         about = {"name": label, "by": by, "from": source.name if source else None, "presets": looks, "quality": quality,
                  "note": note}
         have = self.versions()
-        if by == "Sightline" and script is None and not copy_scene and have and self.unused(have[-1], values, about):
+        if by == "Sightline" and script is None and not copy_scene and have and self.unused(have[-1], values, about) \
+                and not (no_scene and (have[-1] / "scene.blend").exists()):
             return have[-1]    # the button pressed again after a stop: go on with that one
         last = max((int(d.name[:3]) for d in have), default=0)
         place = versions / f"{last + 1:03}-{slug(label) or 'version'}"
@@ -438,6 +475,8 @@ class Folder:
                     {i: t for i, t in read_json(source / "version.json").get("labels", {}).items() if i in looks.values()} if source else {}),
                 "changed": differences(self.schema, before, values) if source else []})
             for name_ in ("settings.json", "change.py", "version.json", SKY_FILE, "scene.blend"):       # a scene the user worked on stays theirs in the copy
+                if (folder / name_).is_file():
+                    files.flush(folder / name_)
                 if (folder / name_).is_file() and not (name_ == "scene.blend" and self.by_hand(folder)):
                     files.own(self.root).note(f"versions/{place.name}/{name_}", sha256(folder / name_))
             if copy_scene:      # taken as it is, so these are the settings it goes with, whatever became of the base scene it was made from
@@ -464,10 +503,22 @@ class Folder:
                "frames": {"done": done, "of": self.shot_doc["time"]["frames"]}, **have,
                "name": about["name"][:60], "by": "" if about["by"] == "Sightline" else about["by"][:40], "note": note[:300],
                "look": {kind: {"id": i, "label": labels.get(i, i)} for kind, i in about["presets"].items()},
-               "actions": ["edit", "save-look"] if (folder / "scene.blend").is_file() else ["save-look"],
-               "made": now(), "details": more}
+               **self.scene_facts(folder), "made": now(), "details": more}
         write_json(folder / "receipt.json", doc)
         return doc
+
+    @staticmethod
+    def scene_facts(folder):
+        """What a receipt says about the version's scene."""
+        there = (folder / "scene.blend").is_file()
+        return {"actions": ["edit", "save-look"] if there else ["save-look"], **({"scene": "scene.blend"} if there else {})}
+
+    def tell_scene(self, folder):
+        """The version has its scene now, and Sightline is told at once: its first picture may be far off, or never come."""
+        file = folder / "receipt.json"
+        said = if_whole(file)
+        if said and said.get("status") != "done" and "scene" not in said:
+            write_json(file, {**said, **self.scene_facts(folder)})
 
     def save_look(self, version, name, ident, into, local, job):
         """A version's look as a mood for other shots, in the empty folder `into`. Returns what to tell the user."""
@@ -483,6 +534,8 @@ class Folder:
             info, had = read_json(folder / "version.json"), read_json(folder / "settings.json")
             if (folder / "scene.json").is_file() and not Folder.fits(read_json(folder / "scene.json")):
                 return False
+        except Busy:        # no reason to make another one
+            raise
         except Stop:
             return False
         return (had == values and all(info.get(k) == v for k, v in about.items()) and not (folder / "change.py").exists()
@@ -513,9 +566,12 @@ class Folder:
             raise Stop("This folder has no base scene yet. Start it from Sightline once: only that PC has the game's map.")
         if pov.wanted(self.shot_doc) and not local.get("recording"):
             raise NoRecording(pov.NOT_HERE)
-        enough(self.root, self.about["needs"]["import_gb"], 2)      # and `room`, once it is known what the map needs
-        return world.build(self.root, local, job, settings or {"texture_size": 1024},
-                           self.about["needs"])
+        needs = self.about["needs"]
+        # What draws the scene in a moment needs more than the import does; one that is only packed doesn't. And `room`, once it is known what the map needs.
+        enough(self.root, needs["import_gb"], 2, self.draws or needs["import_gb"])
+        made = world.build(self.root, local, job, settings or {"texture_size": 1024}, needs)
+        self.built = True
+        return made
 
     @staticmethod
     def fits(info):
@@ -538,18 +594,17 @@ class Folder:
     @staticmethod
     def by_hand(folder):
         """Did the user work on this version's scene, or can't that be known? Its `scene.json` says so once they were seen to."""
-        try:
-            state = read_json(folder / "scene.json")
-            return bool(state.get("by_hand", True)) or sha256(folder / "scene.blend") != state["sha256"]
-        except (Stop, OSError, LookupError, AttributeError):
+        state, blend = if_whole(folder / "scene.json"), folder / "scene.blend"
+        if state.get("by_hand", True) or not blend.is_file():
             return True
+        return patient(lambda: sha256(blend), f"The scene of {folder.name}") != state.get("sha256")
 
     @staticmethod
     def clip_of(folder):
         """The sum of the clip the version's receipt tells of."""
         try:
-            return [read_json(folder / "receipt.json")["details"]["video"]["sha256"]]
-        except (Stop, OSError, LookupError, TypeError):
+            return [if_whole(folder / "receipt.json")["details"]["video"]["sha256"]]
+        except (LookupError, TypeError):
             return []
 
     @staticmethod
@@ -570,7 +625,7 @@ class Folder:
     def scene(self, folder, local, job):
         """Open the version's scene, making it when it is missing or its settings changed. Returns its state."""
         state_file = folder / "scene.json"
-        state = read_json(state_file) if state_file.is_file() else None
+        state = if_whole(state_file) or None        # a damaged one is as good as none: the scene is made anew, unless there are pictures of it
         blend, own = folder / "scene.blend", files.own(self.root)
         values = self.schema.merge(self.schema.defaults(), read_json(folder / "settings.json"))
         frames = any((folder / "frames").glob("*.png")) if (folder / "frames").is_dir() else False
@@ -600,8 +655,11 @@ class Folder:
                 parcel.still(blend, found)
                 if by_hand:         # the file stays as the user saved it, to the last byte
                     state.update(sha256=found, by_hand=True, frames_id=pictures_id(found))
-                if by_hand or "chosen" not in state:
+                size = render.size_of(bpy.context.scene)
+                if by_hand or "chosen" not in state or state.get("size") != size:
+                    state["size"] = size
                     write_json(state_file, {"chosen": chosen, **state})
+                self.tell_scene(folder)
                 world.done_with_recording(local, job)       # not needed for this one
                 return state, values
         if frames:
@@ -629,14 +687,17 @@ class Folder:
             # Versions made before this was kept are drawn as they always were: up to 7% brighter indoors with the map's own light.
             look.quality(bpy.context.scene, shot, values["quality"], again=read_json(folder / "version.json").get("keeps_light", False))
         job.step("save", "Saving this version's scene")
+        bpy.context.scene.pop("sightline_shot", None)       # the shot's name in the player's words, in base scenes from before: this one may go to other computers
+        size = render.size_of(bpy.context.scene)
         part = folder / f".scene-{os.getpid()}.blend"
         world.save(part)
         found = own.put(part, blend, [state["sha256"]] if state and not state.get("by_hand", True) else [])
         # Written down before anything else: the user may have this scene open and save it from here on, and then it isn't the add-on's any more.
         state = {"format": "sightline-render-scene", "version": 1, "recipe": recipe, "chosen": chosen, "sha256": found,
                  "frames_id": pictures_id(found), "by_hand": False, "blender": bpy.app.version_string,
-                 "blender_build": bpy.app.build_hash.decode()}
+                 "blender_build": bpy.app.build_hash.decode(), "size": size}
         write_json(state_file, state)
+        self.tell_scene(folder)
         for old in folder.glob(".scene-*.blend*"):
             old.unlink()
         # Blender still thinks it has the temporary name; textures are found from the right one.
@@ -646,12 +707,14 @@ class Folder:
         return state, values
 
     @staticmethod
-    def go_on(folder, frames):
+    def go_on(folder, frames, code=None):
         """Before more pictures of a version are drawn. A half-drawn one from before an update would become a clip of two kinds of
-        pictures, so its older ones don't count any more and are drawn again. A finished version stays as it is."""
+        pictures, so its older ones don't count any more and are drawn again. A finished version stays as it is.
+        `code`: one that has every picture, but some from another computer that drew them with other code than this, isn't finished either."""
         state = read_json(folder / "scene.json")
         now = pictures_id(state["sha256"])
-        if state["frames_id"] != now and not all(render.is_done(folder, f, state["frames_id"]) for f in range(1, frames + 1)):
+        if state["frames_id"] != now and not all((r := render.is_done(folder, f, state["frames_id"])) and code in (None, r.get("drawing", code))
+                                                 for f in range(1, frames + 1)):
             state["frames_id"] = now
             write_json(folder / "scene.json", state)
         return state
@@ -660,8 +723,8 @@ class Folder:
         """version.json says what was changed by hand since the version was made, too."""
         info = read_json(folder / "version.json")
         parent = next((v for v in self.versions() if v.name == info.get("from")), folder) / "settings.json"
-        if parent.parent != folder and parent.is_file():
-            changed = differences(self.schema, self.schema.merge(self.schema.defaults(), read_json(parent)), values)
+        if parent.parent != folder and (was := if_whole(parent)):
+            changed = differences(self.schema, self.schema.merge(self.schema.defaults(), was), values)
             if changed != info.get("changed"):
                 write_json(folder / "version.json", {**info, "changed": changed})
 
@@ -690,15 +753,25 @@ class Folder:
 
     # Rendering
 
+    def drawing_takes(self, folder, preview):
+        """GB of memory Blender asks Windows for while it draws this version. OptiX (`render.use_gpu`) may have its programs to prepare first."""
+        q = self.schema.merge(self.schema.defaults(), read_json(folder / "settings.json"))["quality"]
+        optix = q["engine"] == "cycles" and (q["card"] == "optix" or q["card"] == "auto" and preview)
+        return self.about["needs"]["render_promised_gb"] + (2 if optix and programs.to_prepare() else 0)
+
     def make(self, folder, local, job, preview=False, frames=None, make_video=True):
         """Render a version, or a quick preview of it. Returns its receipt."""
         started = time.time()
-        if (self.root / "base" / "info.json").is_file():
-            enough(self.root, self.about["needs"]["render_gb"], 2)
+        needs, self.draws = self.about["needs"], self.drawing_takes(folder, preview)
+        pictures = lambda: all((folder / "frames" / f"{f:06}.png").is_file() for f in frames or range(1, self.shot_doc["time"]["frames"] + 1))
+        if (asked := (self.root / "base" / "info.json").is_file() and (preview or not pictures())):     # with every picture there it may be only the video
+            enough(self.root, needs["render_gb"], 2, self.draws)
         job.pace = timing = self.pace(folder, local, preview, frames)
         state, values = self.scene(folder, local, job)
         if timing:
             timing.keep()
+        if self.built and os.environ.get("SIGHTLINE_BLENDER_AGAIN"):
+            raise files.Again
         if lost := world.lost_textures(self.root):
             raise Stop(f"{len(lost)} textures of this scene are missing from the render's folder, among them {lost[0]}. Make a new version on the PC "
                        "that has the game: that brings back the map's own.")
@@ -712,6 +785,8 @@ class Folder:
         clip = self.clip_of(folder)         # before the receipt is written anew
         wanted = frames or every
         before = {f for f in every if f not in wanted and render.is_done(folder, f, state["frames_id"], device)}
+        if not asked and not self.built and not all(f in before or render.is_done(folder, f, state["frames_id"], device) for f in wanted):
+            enough(self.root, needs["render_gb"], 2, self.draws)        # and the receipt keeps what it says
         self.receipt(folder, len(before))
 
         have, latest, last = set(before), None, 0.0
@@ -736,7 +811,7 @@ class Folder:
         done = [r for f in every if (r := render.is_done(folder, f, state["frames_id"], device))]
         whole = len(done) == len(every)
         more = {"fps": shot.fps, "scene": state["sha256"], "edited_by_hand": state["by_hand"], "blender": bpy.app.version_string,
-                   "device": device, "seconds_rendering": round(sum(r["seconds"] for r in done), 1),
+                   "device": device, "seconds_rendering": round(sum(r.get("seconds", 0) for r in done), 1),
                    "seconds_this_run": round(time.time() - started, 1), "peak_memory_gb": peak_memory(), "odd_frames": render.odd_frames(done)}
         shown = next((f for f in [*kills, *wanted] if any(r["frame"] == f for r in done)), None)
         picture = f"frames/{shown:06}.png" if shown else None
@@ -784,7 +859,7 @@ class Folder:
         look.quality(scene, shot, quick, again=True)
         picks = frames or pick(shot.frames, kills, 4)
         render.quiet(scene)     # a preview's passes would take the place of the finished frames' own
-        records = render.render(out, picks, kills, state["frames_id"] + "-preview", job, device)
+        records = render.render(out, picks, kills, state["frames_id"] + "-preview", job, device, quick=True)
         pictures = [out / "frames" / f"{f:06}.png" for f in picks]
         times = [r["seconds"] for r in records]
         each = statistics.median(sorted(times)[:-1] or times)       # the slowest, the first one, also loads the textures
@@ -800,6 +875,7 @@ class Folder:
         tries, small = [], (quick["scale"], min(4, q["samples"]))
         for i, (scale, samples) in enumerate((small, small, (q["scale"], min(8, q["samples"])))):
             look.quality(scene, shot, dict(q, samples=samples, scale=scale), again=True)
+            render.nothing_kept(scene, look.rough(q))      # as for the finished frames
             scene.frame_set((picks[0] + i) % shot.frames + 1)       # another moment, set up anew
             started = time.monotonic()
             bpy.ops.render.render()

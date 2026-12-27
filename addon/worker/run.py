@@ -13,6 +13,9 @@ Commands
     job      render a job's folder (the machine at the other end; <render folder> is the job)
     collect  put a job's finished frames into the version they are of
 
+Through Sightline (docs/addons.md there, "Sharing a render"), into and from folders of its own:
+    make --into <empty folder>, pack <version> --into <empty folder>, collect <version> --pictures <folder>
+
 The result is in <render folder>/progress.json; everything printed goes to <render folder>/log.txt.
 """
 
@@ -126,7 +129,8 @@ def arguments(argv):
     p.add_argument("--job", type=Path, help="with pack and collect: the job's folder; with make: a new folder to pack the version "
                                              "into, not drawn here; with render: take that job's frames in first")
     p.add_argument("--id", help="with save-look: what its file is called")
-    p.add_argument("--into", type=Path, help="with save-look: the empty folder it is written to")
+    p.add_argument("--into", type=Path, help="with save-look, make and pack: the empty folder it is written to")
+    p.add_argument("--pictures", type=Path, help="with collect: the folder Sightline put the checked pictures in")
     p.add_argument("--no-video", action="store_true")
     return p.parse_args(argv)
 
@@ -181,28 +185,31 @@ def main(argv):
           flush=True)
     if os.environ.get("SIGHTLINE_BLENDER_STACKS"):    # for finding out what a slow step does
         faulthandler.dump_traceback_later(20, repeat=True, file=log)
-    from sightline_blender.files import Cancelled, Job, NoRecording, Stop, enough, peak_memory, read_json
+    from sightline_blender.files import Again, Busy, Cancelled, Job, NoRecording, Stop, enough, if_whole, peak_memory, read_json
     from sightline_blender.settings import parse_set
-    progress = root / "progress.json"
+    progress, before = root / "progress.json", None
     if progress.is_file():
         try:
-            old = read_json(progress)
-        except Stop:
-            old = {}
+            old = if_whole(progress)
+        except Busy as error:       # whether another job works here can't be known
+            print(error, flush=True)
+            return 5
         mine = old.get("run") and old["run"] == os.environ.get("SIGHTLINE_ADDON_RUN")    # by the program that started this one
         if old.get("status") == "working" and not mine and old.get("pid") != os.getpid() and running(old.get("pid", 0)):
             print("Another job is working in this folder.", flush=True)
             return 5
+        before = old if mine and old.get("again") else None
     for left in [*root.glob(".work-*"), *root.glob("versions/*/.work-*")]:    # a job that was stopped halfway
         shutil.rmtree(left, ignore_errors=True)
-    job, made = Job(root), None
+    job, made = Job(root, before), None
     try:
         if any(root.glob(".base-before*")):
             from sightline_blender import world
             world.settle(root)
         if args.command == "job":    # a job's own folder: no versions, no shot
             from sightline_blender import parcel
-            enough(root, read_json(HERE.parent / "worker.json")["needs"]["render_gb"], 2)
+            needs = read_json(HERE.parent / "worker.json")["needs"]
+            enough(root, needs["render_gb"], 2, needs["render_promised_gb"])
             records = parcel.run(root, frame_list(args.frames, 10**7) if args.frames else None, job)
             job.finish("done", f"Rendered {len(records)} frames.", peak_memory_gb=peak_memory())
             return 0
@@ -212,18 +219,22 @@ def main(argv):
             local.update(recording=str(args.recording.resolve()), recording_ahead=args.recording_ahead)
         folder = Folder(root, HERE.parent, local.get("presets") or own_looks())
         folder.blender_fits()
-        folder.guide()
+        folder.guide(job)
         frames = frame_list(args.frames, folder.shot_doc["time"]["frames"]) if args.frames else None
         if args.command == "check":
             from sightline_blender.check import check
             return finish_check(job, check(folder))
+        shared = args.into if args.command in ("make", "pack") else None
+        if shared:
+            import share
+            share.may_leave(folder, shared)
         if args.command in ("make", "new"):
             changes = [read_json(args.settings)] if args.settings else []
             changes += [parse_set(folder.schema, text) for text in args.set]
             by = args.by or ("Sightline" if args.command == "make" else "you")
             had = folder.versions()
             version = folder.new(args.preset, args.quality, changes, args.parent, args.change, args.name, by, args.note,
-                                 args.copy_scene)
+                                 args.copy_scene, no_scene=bool(shared))
             job.tell(version=version.name)
             made = version if args.command == "make" and version not in had else None
             if args.command == "new" and args.copy_scene:
@@ -251,6 +262,19 @@ def main(argv):
             folder.measure(version, local, job, args.change)
             early.done_with(version, root)
             job.finish("done", "The script ran; what it printed is at the end of log.txt. Nothing was saved.")
+            return 0
+        if shared:
+            packed = share.pack(folder, version, shared, local, job)
+            early.done_with(version, root)
+            size = sum(i["size"] for i in packed["inputs"])
+            job.finish("done", f"{version.name} is ready for the other computers: {len(packed['inputs'])} files, {size / 1e9:.2f} GB.", version=version.name)
+            return 0
+        if args.command == "collect" and args.pictures:
+            import share
+            new, odd = share.take_in(folder, version, args.pictures, job)
+            early.done_with(version, root)
+            job.finish("done", f"Took in {new} pictures from the other computers." + (f" {odd} didn't fit and will be drawn again." if odd else ""),
+                       version=version.name)
             return 0
         if args.command == "render" and args.job:
             from sightline_blender import parcel
@@ -288,6 +312,16 @@ def main(argv):
             message += (". The shots couldn't be matched to the demo's bullets for certain, so bullet marks are where "
                         "the player aimed")
         job.finish("done", message, version=version.name, result=receipt)
+        return 0
+    except Again:
+        print("The scene is saved. A new Blender draws it.", flush=True)
+        for left in reversed(range(10)):       # without this word the program would call a whole import a failure
+            try:
+                job.tell(again=True, kept=job.moved_aside(), message="Opening the scene")
+                break
+            except Busy:
+                if not left:
+                    raise
         return 0
     except Cancelled:
         unmake(made, root)
@@ -359,11 +393,13 @@ def finish_check(job, found):
 if __name__ == "__main__":
     with_its_program()
     keep_together()
+    import bpy
+    from sightline_blender import programs
+    programs.keep(bpy.app.version_string)      # before Cycles looks for cards
     asked = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     code = main(asked)
     sys.stdout.flush()
     tidy(arguments(asked).folder.resolve() / "log.txt")
-    import bpy
     mine = Path(bpy.app.tempdir)        # Blender's own for this run; ended like this it would stay behind
     if mine.name.startswith("blender_"):
         shutil.rmtree(mine, ignore_errors=True)

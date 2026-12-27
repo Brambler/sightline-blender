@@ -49,4 +49,4 @@ def leave_out(shot,local):
     import numpy as np
     from mathutils import Vector
     from .coords import to_blender
-    apply(str(local['source2viewer']),os.path.join(str(local['game']),'maps',shot['map']+'.vpk'),os.path.join(str(local['cache']),'map-fixes'),lambda at:Vector(to_blender(np.array(at,float))))
+    apply(str(local['source2viewer']),os.path.join(str(local['game']),'maps',shot['map']+'.vpk'),local['map_fixes'],lambda at:Vector(to_blender(np.array(at,float))))

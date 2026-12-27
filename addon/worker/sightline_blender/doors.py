@@ -186,7 +186,7 @@ def apply(shot, local):
     from mathutils import Vector
 
     from .coords import to_blender
-    game, folder, cli = Path(local["game"]), Path(local["cache"]) / "map-fixes", str(local["source2viewer"])
+    game, folder, cli = Path(local["game"]), Path(local["map_fixes"]), str(local["source2viewer"])
     vpk = game / "maps" / f"{shot['map']}.vpk"
     text = listing(cli, str(vpk), str(folder))
     if text is None:

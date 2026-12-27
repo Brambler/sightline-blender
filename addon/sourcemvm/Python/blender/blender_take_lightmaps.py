@@ -812,13 +812,28 @@ def light_props_from_ground(scene, objects, image):
     return len(samples)
 
 
-def light_models_from_ground(scene, objects, image, frames, held=()):
+def ready_models_for_light(objects, image):    # Sightline
+    """Give the materials of replayed models their place for the baked light, without looking for the ground below yet.
+
+    The light probes take that place over later (`light_from_probes`); looking for the ground of every model in every
+    frame first took a minute on a big map, for values nothing read. Returns the node group."""
+    group = ground_irradiance_group(image, 'OBJECT')
+    for material in {slot.material for obj in objects if obj.type == 'MESH' and obj.data.polygons
+                     for slot in obj.material_slots if slot.material}:
+        apply_irradiance(material, group)
+    return group
+
+
+def light_models_from_ground(scene, objects, image, frames, held=(), only=None, group=None):
     """Give players, weapons and other replayed models the baked irradiance of the ground below
     them, following them over `frames`.
 
     The game lights them from light probes; with only the Sun their shaded sides turn black.
     Parts that share a root are lit together. `held` models, the first-person arms and weapon,
-    take the ground below the scene camera. Returns the number of lit models."""
+    take the ground below the scene camera. Returns the number of lit models.
+
+    `only` names the objects to light when the others have their light already, and `group` the node
+    group their materials got from `ready_models_for_light`."""
     models = {}
     for obj in objects:
         if obj.type != 'MESH' or not obj.data.polygons:
@@ -830,6 +845,8 @@ def light_models_from_ground(scene, objects, image, frames, held=()):
     carried = [obj for obj in held if obj.type == 'MESH' and obj.data.polygons]
     if carried:
         models[None] = carried
+    if only is not None:
+        models = {root: parts for root, parts in models.items() if any(obj in only for obj in parts)}
     if not models:
         return 0
     current = scene.frame_current
@@ -875,6 +892,8 @@ def light_models_from_ground(scene, objects, image, frames, held=()):
     materials = set()
     for root, entries in recorded.items():
         for obj in models[root]:
+            if only is not None and obj not in only:
+                continue
             for frame, value in entries:
                 obj[GROUND_LIGHT] = value
                 obj.keyframe_insert(data_path=f'["{GROUND_LIGHT}"]', frame=frame)
@@ -887,7 +906,7 @@ def light_models_from_ground(scene, objects, image, frames, held=()):
                             for key in curve.keyframe_points:
                                 key.interpolation = 'CONSTANT'
             materials.update(slot.material for slot in obj.material_slots if slot.material)
-    group = ground_irradiance_group(image, 'OBJECT')
+    group = group or ground_irradiance_group(image, 'OBJECT')
     for material in materials:
         apply_irradiance(material, group)
     return len(recorded)

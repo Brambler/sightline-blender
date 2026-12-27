@@ -55,11 +55,11 @@ def arrange(main):
     for o in [o for o in (g.objects if g else []) if o.name.lower().startswith('casing')]: g.objects.unlink(o); K['Casings'].objects.link(o)
     return {c.name:len(c.all_objects) for c in ([g] if g else [])+list(K.values())}
 def finish(q,shot_file,local,extras=None,journal=None,tell=None):
-    """`local`: game (.../game/csgo), cache, source2viewer. `extras`: the demo's bullets and grenades (JSON). Returns what was built."""
+    """`local`: game (.../game/csgo), cache, source2viewer, and the folders map_fixes and impacts (world.fetched). `extras`: the demo's bullets and grenades (JSON). Returns what was built."""
     main=next(s for s in bpy.data.scenes if 'mvm_demo_in_tick' in s); FP=bpy.data.scenes['First-person models']
     if any(q['map'][k] for k in('tint_masks','second_layer','steam','metal','overlay_tint','no_tint','self_lit')):
         import map_fixes; bpy.context.window.scene=main; G=str(local['game']); M_=main.get('mvm_map_asset','')
-        map_fixes.apply(q['map'],os.path.join(str(local['cache']),'map-fixes'),str(local['source2viewer']),G+'/pak01_dir.vpk',[x for x in [G+'/maps/'+os.path.splitext(M_)[0]+'.vpk'] if os.path.exists(x)])
+        map_fixes.apply(q['map'],local['map_fixes'],str(local['source2viewer']),G+'/pak01_dir.vpk',[x for x in [G+'/maps/'+os.path.splitext(M_)[0]+'.vpk'] if os.path.exists(x)])
     lamps=bpy.data.collections.get('Stationary light highlights'); n=0   # the importer's lamps for shine only; Cycles ignores the way it says so, and they lit walls and smoke as well
     for o in (lamps.all_objects if lamps else []): o.visible_diffuse=o.visible_volume_scatter=o.visible_transmission=False; n+=1
     print('LIGHT lamps kept to highlights',n)
@@ -77,7 +77,7 @@ def finish(q,shot_file,local,extras=None,journal=None,tell=None):
             import hits,impacts; landed=impacts.add(shot_file,q['impacts'],q['scorch'],local,extras,q['blood'],q['explosion']); hits.add(shot_file,bpy.data.objects['Gun space'],q['tracer'],q['blood'],landed,extras)
     cube_=None
     if journal and os.path.exists(journal) and q['fire']['on'] and q['fire']['cs2']:
-        import fire,impacts,smoke_shape; cube_=impacts.light_at(local,main); fire.add(main,journal,impacts.Files(os.path.join(str(local['cache']),'impacts'),local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'),q['impacts'],q['fire'],extras,tell,smoke_shape.near_at(cube_,q['smoke']) if cube_ else None)
+        import fire,impacts,smoke_shape; cube_=impacts.light_at(local,main); fire.add(main,journal,impacts.Files(local['impacts'],local['source2viewer'],str(local['game'])+'/pak01_dir.vpk'),q['impacts'],q['fire'],extras,tell,smoke_shape.near_at(cube_,q['smoke']) if cube_ else None)
     E_=main.collection.children.get('Effects')
     for c in (E_.children_recursive if E_ else []):
         print('ONE effects',c.name,len(c.all_objects)); n=c.name.lower()

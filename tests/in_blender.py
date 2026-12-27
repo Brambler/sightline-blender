@@ -4,6 +4,7 @@ blender --background --factory-startup --python tests/in_blender.py -- <new fold
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,13 +23,14 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "addon" / "worker")]
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 import made_up_shot  # noqa: E402
-from sightline_blender import doubles, families, look, parcel, pov, render, world  # noqa: E402
+import share  # noqa: E402
+from sightline_blender import doubles, families, files, look, parcel, pov, render, world  # noqa: E402
 from sightline_blender.check import check  # noqa: E402
 from sightline_blender.files import Job, NoRecording, Stop, read_json, sha256, write_json  # noqa: E402
 from sightline_blender.folder import Folder  # noqa: E402
 
 
-HERE_LOCAL = {"made": "up"}
+HERE_LOCAL = {"made": "up", "game": "no-game", "source2viewer": "no-tool"}
 
 
 def fake_import(render_dir, local, job, base, shot, scratch):
@@ -556,6 +558,48 @@ def in_one_go(away):
     shutil.rmtree(away)
 
 
+def through_sightline(away):
+    """The same through Sightline: into and from folders of its own, with records of five fields. Real pictures, so nothing in them is refused by mistake."""
+    shutil.rmtree(away, ignore_errors=True)
+    (away / "into").mkdir(parents=True)
+    local = away / "local.json"
+    local.write_text(json.dumps({**HERE_LOCAL, "presets": str(away / "no-presets")}), encoding="utf-8")
+    had = {p.name for p in (OUT / "versions").iterdir()}
+    code = worker("make", OUT, "--local", local, "--preset", "night", "--quality", "draft", "--into", away / "into")
+    told = read_json(OUT / "progress.json")
+    assert code == 0 and told["status"] == "done", told
+    made, = {p.name for p in (OUT / "versions").iterdir()} - had
+    about, out = read_json(away / "into" / "packed.json"), away / "into" / "job"
+    packed, receipt = read_json(out / "job.json"), read_json(OUT / "versions" / made / "receipt.json")
+    assert told["version"] == made and about["missing"] == packed["frames"] and (receipt["scene"], receipt["status"]) == ("scene.blend", "partial"), (told, receipt)
+    scene = out / packed["scene"]
+    assert packed["scene"] == "inputs/versions/001/scene.blend".replace("001", made[:3]) and sha256(scene) == sha256(OUT / "versions" / made / "scene.blend")
+    texts = re.compile(b"|".join(re.escape(s.encode()) for s in (str(OUT), OUT.as_posix(), made, "sightline_shot")))
+    assert not files.texts_in(scene, texts), files.texts_in(scene, texts)
+    (away / "again").mkdir()
+    assert worker("pack", OUT, made, "--local", local, "--into", away / "again") == 0
+    assert (away / "again" / "job" / "job.json").read_bytes() == (out / "job.json").read_bytes(), "another job.json for the same version"
+
+    records = parcel.run(out, None, Job(out))
+    back = away / "from"
+    for kind in ("frames", "records"):
+        (back / kind).mkdir(parents=True)
+    for r in records:
+        shutil.copyfile(out / "frames" / f"{r['frame']:06}.png", back / "frames" / f"{r['frame']:06}.png")
+        write_json(back / "records" / f"{r['frame']:06}.json", {
+            "frame": r["frame"], "sha256": r["sha256"], "frames_id": packed["frames_id"], "drawing": about["drawing"], "drawn_with": "a" * 64})
+    assert worker("collect", OUT, made, "--local", local, "--pictures", back) == 0, read_json(OUT / "progress.json")
+    receipt = read_json(OUT / "versions" / made / "receipt.json")
+    assert (receipt["status"], receipt["frames"]["done"]) == ("partial", len(packed["frames"])), receipt
+    there = OUT / "versions" / made / "frames"
+    was = {p.name: p.read_bytes() for p in there.iterdir()}
+    assert all((pixels(there / n) == pixels(back / "frames" / n)).all() for n in was) and len(was) == len(records)
+    assert worker("render", OUT, made, "--local", local) == 0, read_json(OUT / "progress.json")
+    receipt = read_json(OUT / "versions" / made / "receipt.json")
+    assert receipt["status"] == "done" and (OUT / "versions" / made / receipt["clip"]).is_file() and was == {p.name: p.read_bytes() for p in there.iterdir()}
+    shutil.rmtree(away)
+
+
 def after_an_update(folder, finished, fast, job):
     """No clip of two kinds of pictures: a half-drawn version draws its older ones again, and a finished one stays as it is."""
     from sightline_blender import folder as module
@@ -663,7 +707,7 @@ def main():
     made_up_shot.write(OUT / "shot")
     addon = HERE.parent / "addon"
     folder, job = Folder(OUT, addon), Job(OUT)
-    folder.about["needs"] = {"import_gb": 3, "render_gb": 3, "folder_gb": 0, "cache_gb": 0}    # the made-up shot is small
+    folder.about["needs"] = {"import_gb": 3, "render_gb": 3, "render_promised_gb": 3, "folder_gb": 0, "cache_gb": 0}    # the made-up shot is small
     fast = {"quality": {"samples": 4}}
 
     one = folder.new(["golden-hour"], changes=[fast])
@@ -845,6 +889,7 @@ def main():
     assert parcel.collect(OUT, five, away) == 1 and render.is_done(five, 1, id_)
     refused("frames of another version", lambda: parcel.collect(OUT, one, away))
     in_one_go(away.with_name("job-in-one"))
+    through_sightline(away.with_name("shared"))
     stray = away / "inputs" / "extra.png"
     stray.write_bytes(b"x")
     refused("a file that isn't listed", lambda: parcel.run(away, [2], away_job))

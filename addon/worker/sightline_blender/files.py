@@ -2,6 +2,7 @@
 
 import contextlib
 import ctypes
+import errno
 import gc
 import hashlib
 import json
@@ -15,6 +16,7 @@ import time
 from pathlib import Path
 
 LOW_MEMORY = 2 * 2**30
+LOW_PROMISED = 2**30
 LOW_SECONDS = 10
 
 
@@ -30,11 +32,43 @@ class NoRecording(Stop):
     """The shot's scene has to be made from a CS2 recording, and none came with the request."""
 
 
+class Busy(Stop):
+    """A file is there but can't be read right now. That says nothing about what is in it."""
+
+
 class Cancelled(Stop):
     pass
 
 
-def swap(part, path):
+class Again(Exception):
+    """The scene is made and saved. The add-on's program starts a new Blender that draws it: this one still holds gigabytes of what the import needed."""
+
+
+def sync(f):
+    """An open file's contents onto the drive. Some network drives and sticks can't be asked for that; then it goes on without. Windows says so with
+    EBADF whatever went wrong, but a drive that is full has said it when the file was written."""
+    try:
+        os.fsync(f.fileno())
+    except OSError as error:
+        if error.errno in (errno.ENOSPC, errno.EIO):
+            raise
+
+
+def flush(path):
+    """Have the drive hold what is in the file. Without that, a PC that goes off can leave a file of the right length and name with nothing but zeros in it."""
+    for wait in (0, .2, 1):
+        time.sleep(wait)
+        with contextlib.suppress(PermissionError):      # a virus scanner has it: worth a wait, but not the work that is in the file
+            with path.open("r+b") as f:
+                sync(f)
+            return
+
+
+def swap(part, path, lasting=True):
+    """Give a finished file its place. After a power cut there is then the old one or the new one, whole. `lasting`: not for one that is only looked at
+    while it is new."""
+    if lasting:
+        flush(part)
     for wait in (0, .05, .2, .5, 1):
         time.sleep(wait)
         try:
@@ -45,19 +79,23 @@ def swap(part, path):
     raise last
 
 
-def write_text(path, text):
+def write_text(path, text, lasting=True):
     """For the add-on's own notes. What the user may change goes through `Own`."""
     part = path.with_name(path.name + ".part")
-    part.write_text(text, encoding="utf-8", newline="\n")
-    swap(part, path)
+    try:
+        part.write_text(text, encoding="utf-8", newline="\n")
+        swap(part, path, lasting)
+    except PermissionError as error:
+        raise Busy(f"{path.name} can't be written right now ({type(error).__name__}). Another program may have it open. Nothing was lost. "
+                   "Start this again in a minute.") from None
 
 
 def as_text(value):
     return json.dumps(value, indent=1, ensure_ascii=False) + "\n"
 
 
-def write_json(path, value):
-    write_text(path, as_text(value))
+def write_json(path, value, lasting=True):
+    write_text(path, as_text(value), lasting)
 
 
 PROGRAM = ""        # the number of the program that started this Blender, set by run.py
@@ -123,8 +161,10 @@ class Own:
 
     def note(self, name, digest):
         if digest not in self.sums.setdefault(name, set()):
-            with self.file.open("a", encoding="utf-8", newline="\n") as f:
+            with patient(lambda: self.file.open("a", encoding="utf-8", newline="\n"), ".made in the render's folder") as f:
                 f.write(f"{'' if self.whole else chr(10)}{digest} {name}\n")
+                f.flush()
+                sync(f)        # before the file it tells of gets its place
             self.whole = True
             self.sums[name].add(digest)
 
@@ -140,7 +180,7 @@ class Own:
             except OSError as error:
                 why = type(error).__name__
         else:
-            raise Stop(f"{self.name(path)} can't be read right now ({why}). Another program may have it open. Nothing was lost. Start this again in a minute.")
+            raise Busy(f"{self.name(path)} can't be read right now ({why}). Another program may have it open. Nothing was lost. Start this again in a minute.")
         return found in self.sums.get(name or self.name(path), ()) or found in also
 
     def aside(self, path, like=None):
@@ -228,13 +268,39 @@ def own(root):
 
 
 def read_json(path):
+    """What the file says. Stop if it is missing or damaged, Busy if it can't be read right now."""
+    def look():
+        try:
+            return small(path).read_text(encoding="utf-8-sig")
+        except FileNotFoundError:
+            raise Stop(f"{path.name} is missing from {path.parent.name}.") from None
     try:
-        small(path)
-        return json.loads(path.read_text(encoding="utf-8-sig"))
-    except FileNotFoundError:
-        raise Stop(f"{path.name} is missing from {path.parent.name}.") from None
+        return json.loads(patient(look, path.name))
     except ValueError as error:
         raise Stop(f"{path.name} can't be read: {error}") from None
+
+
+def if_whole(path):
+    """What a note of the add-on's own says, or {} if it is missing or damaged. For what the add-on can do without, or write anew. Still Busy if it can't
+    be read right now: that says nothing about what is in it."""
+    try:
+        found = read_json(path)
+    except Busy:
+        raise
+    except Stop:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def patient(read, name):
+    """What `read()` returns. While Windows doesn't let it, it is tried again for a few seconds; then Busy."""
+    for wait in (0, .2, 1, 3):
+        time.sleep(wait)
+        try:
+            return read()
+        except OSError as error:
+            why = type(error).__name__
+    raise Busy(f"{name} can't be read right now ({why}). Another program may have it open. Nothing was lost. Start this again in a minute.")
 
 
 def small(path):
@@ -288,15 +354,61 @@ def sha256(path):
     return h.hexdigest()
 
 
+def memory_status():
+    """What Windows says about its memory (MEMORYSTATUSEX), or None."""
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+            (n, ctypes.c_ulonglong) for n in ("total", "free", "limit", "promised", "tv", "fv", "fe")]
+    s = Status()
+    s.length = ctypes.sizeof(Status)
+    return s if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+
+
+def page_files(ram, wanted=None, disk=None):
+    """Windows' page files as [(path, how large each may become, in bytes)]. One it looks after itself: three times the RAM or 4 GB, whichever is more, but no
+    more than an eighth of the drive (Microsoft, "How to determine the appropriate page file size"). `wanted`: its setting, one line a file: path, least and
+    most MB."""
+    if wanted is None:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management") as key:
+            wanted = winreg.QueryValueEx(key, "PagingFiles")[0]
+    found = []
+    for line in filter(str.strip, wanted):
+        path, _, last = line.rsplit(None, 2) if re.search(r"\s\d+\s+\d+$", line) else (line.strip(), "0", "0")
+        if not path[:1].isalpha():      # "?:": Windows chooses the drive
+            path = os.environ.get("SystemDrive", "C:") + path[2:]
+        found.append((path, int(last) * 2**20 or min(max(3 * ram, 4 * 2**30), (disk or shutil.disk_usage)(path[:2] + "\\").total // 8)))
+    return found
+
+
+def page_growth(ram, there, wanted=None, disk=None, size=os.path.getsize):
+    """How much larger the page files can still become, in bytes, each on its own drive with 1 GB left over there. `there`: how large they are in all."""
+    grow, left = {}, there
+    for path, most in page_files(ram, wanted, disk):
+        try:
+            now = size(path)
+        except OSError:         # it can't be asked, or isn't made yet: then it is what the others aren't
+            now = left
+        left = max(0, left - now)
+        grow[path[:2].upper()] = grow.get(path[:2].upper(), 0) + max(0, most - now)
+    return sum(min(more, max(0, (disk or shutil.disk_usage)(drive + "\\").free - 2**30)) for drive, more in grow.items())
+
+
+def promised_memory():
+    """How much more memory Windows can promise to programs, in bytes, with its page files grown as far as they may; None where that isn't known. A graphics
+    card's memory counts in it too. Beyond it a program gets none, and Blender then ends without a word, with RAM still free."""
+    try:
+        if os.name != "nt" or not (s := memory_status()):
+            return None
+        return s.promised + page_growth(s.total, max(0, s.limit - s.total))
+    except (OSError, ValueError):
+        return None
+
+
 def free_memory():
     """Free RAM in bytes (on a Mac, with what the system gives back when asked), or None where it can't be read."""
     if os.name == "nt":
-        class Status(ctypes.Structure):
-            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
-                (n, ctypes.c_ulonglong) for n in ("total", "free", "tp", "fp", "tv", "fv", "fe")]
-        s = Status()
-        s.length = ctypes.sizeof(Status)
-        return s.free if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+        return s.free if (s := memory_status()) else None
     if sys.platform == "darwin":
         try:
             told = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, timeout=10).stdout
@@ -338,9 +450,12 @@ def free_disk(folder):
         return None
 
 
-def enough(folder, memory_gb, disk_gb):
-    """Stops before a job this machine has no room for."""
-    free = free_memory()
+def enough(folder, memory_gb, disk_gb, promised_gb=0):
+    """Stops before a job this machine has no room for. `promised_gb`: what Blender asks Windows for in all, the graphics card's part included."""
+    free, more = free_memory(), promised_memory()
+    if more is not None and more < promised_gb * 1e9:
+        raise Stop(f"This needs about {promised_gb} GB of memory, and Windows can give programs only {more / 1e9:.1f} GB more. Close other programs and try "
+                   "again. If that isn't enough, let Windows manage the size of its paging file, or make room on its drive.")
     if free is not None and free < memory_gb * 1e9:
         raise Stop(f"This needs about {memory_gb} GB of free memory, and {free / 1e9:.1f} GB is free. "
                    "Close other programs and try again.")
@@ -422,7 +537,8 @@ def file_of(item):
 class Job:
     """What Sightline watches while Blender works: `progress.json` here, and `cancel` it may create."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, before=None):
+        """`before`: what this run said last in an earlier Blender (`Again`)."""
         self.folder = folder
         self.file = folder / "progress.json"
         self.cancel_file = folder / "cancel"
@@ -431,6 +547,10 @@ class Job:
             self.cancel_file.unlink(missing_ok=True)
         self.state = {"format": "sightline-blender-progress", "version": 1, "pid": os.getpid(), "run": self.run,
                       "status": "working", "step": "Starting", "message": "Starting Blender", "started": time.time()}
+        for said in ("started", "version", "recording_used", "kept") if before else ():
+            if said in before:
+                self.state[said] = before[said]
+        self.kept = self.state.pop("kept", [])      # what the earlier Blender moved aside
         self.places = [folder]      # whose drives must not fill up
         self.pace = None            # pace.Pace, until the frames tell the time left themselves
         self.lock = threading.Lock()
@@ -442,7 +562,11 @@ class Job:
             if "message" in changes:
                 changes["message"] = homeless(changes["message"])
             self.state.update(changes, updated=time.time())
-            write_json(self.file, self.state)
+            try:
+                write_json(self.file, self.state, lasting=False)
+            except Busy:        # the next one says it, and hours of drawing don't end for it; how a run ended has to be told
+                if self.state["status"] != "working" or "again" in changes:
+                    raise
 
     def step(self, step, message, **more):
         print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
@@ -459,8 +583,13 @@ class Job:
         if self.cancel_file.exists():
             raise Cancelled("Cancelled.")
 
+    def moved_aside(self):
+        """Only what this run kept: the list of all files may be what can't be read."""
+        known = _OWN.get(Path(self.folder))
+        return [*self.kept, *(known.kept if known else ())]
+
     def finish(self, status, message, **more):
-        if (known := _OWN.get(Path(self.folder))) and (kept := known.kept):      # only what this run kept: the list may be what can't be read
+        if kept := self.moved_aside():
             message += f" What wasn't as Sightline made it was kept: {', '.join(kept[:3])}{f' and {len(kept) - 3} more' if len(kept) > 3 else ''}."
         print(f"[{time.strftime('%H:%M:%S')}] {status}: {message}", flush=True)
         self.tell(status=status, message=message, **more)
@@ -472,13 +601,13 @@ class Job:
         low = cancel = None
         while self.state["status"] == "working":
             time.sleep(1)
-            now, free = time.time(), free_memory()
+            now, free, more = time.time(), free_memory(), promised_memory()
             try:
                 if (pace := self.pace) and now - self.state["updated"] > 5:
                     self.tell(seconds_left=round(pace.left()))
             except Exception:       # only a number to look at, and this thread watches over the PC's memory and disk
                 pass
-            low = None if free is None or free >= LOW_MEMORY else low or now
+            low = low or now if free is not None and free < LOW_MEMORY or more is not None and more < LOW_PROMISED else None
             cancel = cancel or now if self.cancel_file.exists() else None
             why = None
             if low and now - low > LOW_SECONDS:

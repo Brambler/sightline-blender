@@ -10,9 +10,11 @@ use crate::schema;
 
 #[derive(Debug, PartialEq)]
 pub enum Task {
-    /// A new version: every frame, or a few quick ones.
+    /// A new version: every frame, or a few quick ones, or, with `into`, none
+    /// here: it is written into that empty folder for other computers.
     Make {
         quick: bool,
+        into: Option<PathBuf>,
         /// Preset ids, in the order of the kinds.
         look: Vec<String>,
         quality: Option<String>,
@@ -20,6 +22,10 @@ pub enum Task {
     },
     /// The frames this version lacks, as it was made.
     Finish(String),
+    /// This version, as it was made, written into that empty folder.
+    Pack { version: String, into: PathBuf },
+    /// The pictures other computers drew for this version, in that folder.
+    Collect { version: String, from: PathBuf },
 }
 
 #[derive(Debug, PartialEq)]
@@ -78,6 +84,57 @@ pub fn read_json(file: &Path) -> Result<Value, String> {
     serde_json::from_slice(bytes).map_err(|e| format!("{}: {e}", file.display()))
 }
 
+/// A new version's look, quality and settings, and what becomes of it.
+fn new_version(
+    r: &Value,
+    home: &Path,
+    data: Option<&Path>,
+    quick: bool,
+    into: Option<PathBuf>,
+) -> Result<Task, String> {
+    let doc = read_json(&home.join("settings.json"))?;
+    let mut look = Vec::new();
+    let picked = r["look"].as_object().cloned().unwrap_or_default();
+    if !(r["look"].is_null() || r["look"].is_object()) {
+        return Err("The look isn't a list.".into());
+    }
+    for (kind, id) in &picked {
+        let id = id.as_str().filter(|i| is_id(i));
+        let id = id.ok_or_else(|| format!("The look's {kind} isn't a preset's name."))?;
+        let own = data.map(|d| d.join("presets"));
+        let there = |d: &Path| d.join(kind).join(format!("{id}.json")).is_file();
+        if !schema::has(&doc, "kinds", kind)
+            || !(there(&home.join("presets")) || own.as_deref().is_some_and(there))
+        {
+            return Err(format!("There is no {kind} called {id}."));
+        }
+        look.push(id.to_owned());
+    }
+    let quality = match &r["quality"] {
+        Value::Null => None,
+        Value::String(q) if schema::has(&doc, "qualities", q) => Some(q.clone()),
+        q => return Err(format!("There is no quality {q}.")),
+    };
+    let settings = match &r["settings"] {
+        Value::Null => serde_json::json!({}),
+        s => s.clone(),
+    };
+    schema::check(&doc, &settings)?;
+    Ok(Task::Make {
+        quick,
+        into,
+        look,
+        quality,
+        settings,
+    })
+}
+
+/// A folder of Sightline's that a task names.
+fn full_path(v: &Value, what: &str) -> Result<PathBuf, String> {
+    let path = v.as_str().map(PathBuf::from).filter(|p| p.is_absolute());
+    path.ok_or_else(|| format!("{what} isn't a full path."))
+}
+
 /// `home` is the add-on's folder, `data` the player's own presets' parent.
 pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, String> {
     if !r.is_object() || r["format"] != "sightline-render-request" || r["request"] != 1 {
@@ -126,44 +183,31 @@ pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, 
     };
     let task = match &r["task"] {
         Value::String(t) if t == "make" || t == "preview" => {
-            let doc = read_json(&home.join("settings.json"))?;
-            let mut look = Vec::new();
-            let picked = r["look"].as_object().cloned().unwrap_or_default();
-            if !(r["look"].is_null() || r["look"].is_object()) {
-                return Err("The look isn't a list.".into());
-            }
-            for (kind, id) in &picked {
-                let id = id.as_str().filter(|i| is_id(i));
-                let id = id.ok_or_else(|| format!("The look's {kind} isn't a preset's name."))?;
-                let own = data.map(|d| d.join("presets"));
-                let there = |d: &Path| d.join(kind).join(format!("{id}.json")).is_file();
-                if !schema::has(&doc, "kinds", kind)
-                    || !(there(&home.join("presets")) || own.as_deref().is_some_and(there))
-                {
-                    return Err(format!("There is no {kind} called {id}."));
-                }
-                look.push(id.to_owned());
-            }
-            let quality = match &r["quality"] {
-                Value::Null => None,
-                Value::String(q) if schema::has(&doc, "qualities", q) => Some(q.clone()),
-                q => return Err(format!("There is no quality {q}.")),
-            };
-            let settings = match &r["settings"] {
-                Value::Null => serde_json::json!({}),
-                s => s.clone(),
-            };
-            schema::check(&doc, &settings)?;
-            Task::Make {
-                quick: t == "preview",
-                look,
-                quality,
-                settings,
-            }
+            new_version(r, home, data, t == "preview", None)?
         }
-        t @ Value::Object(_) => {
-            only(t, "The task", &["finish"])?;
-            only(&t["finish"], "finish", &["version"])?;
+        Value::Object(t)
+            if t.len() == 1 && t.contains_key("pack") && t["pack"]["version"].is_null() =>
+        {
+            let pack = &t["pack"];
+            only(pack, "pack", &["version", "into"])?;
+            if pack.get("version").is_none() {
+                return Err("pack doesn't say which version.".into());
+            }
+            let into = full_path(&pack["into"], "pack's folder")?;
+            new_version(r, home, data, false, Some(into))?
+        }
+        Value::Object(t) if t.len() == 1 => {
+            let (name, about) = t.iter().next().expect("one");
+            only(
+                about,
+                name,
+                match name.as_str() {
+                    "finish" => &["version"],
+                    "pack" => &["version", "into"],
+                    "collect" => &["version", "from"],
+                    _ => return Err(format!("This add-on doesn't know the task {name}.")),
+                },
+            )?;
             if !(empty(&r["look"]) && empty(&r["settings"]) && r["quality"].is_null()) {
                 return Err(
                     "A version is finished as it was made, without a look of its own.".into(),
@@ -174,8 +218,20 @@ pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, 
                     "A version is finished from its own scene, without a recording.".into(),
                 );
             }
-            let version = t["finish"]["version"].as_str().filter(|v| is_version(v));
-            Task::Finish(version.ok_or("finish names no version.")?.to_owned())
+            let version = about["version"].as_str().filter(|v| is_version(v));
+            let version = version.ok_or_else(|| format!("{name} names no version."))?;
+            let version = version.to_owned();
+            match name.as_str() {
+                "finish" => Task::Finish(version),
+                "pack" => Task::Pack {
+                    version,
+                    into: full_path(&about["into"], "pack's folder")?,
+                },
+                _ => Task::Collect {
+                    version,
+                    from: full_path(&about["from"], "collect's folder")?,
+                },
+            }
         }
         t => return Err(format!("This add-on doesn't know the task {t}.")),
     };
@@ -210,6 +266,7 @@ mod tests {
         assert_eq!(a.paths["game"], "C:\\game\\csgo");
         let Task::Make {
             quick,
+            into,
             mut look,
             quality,
             settings,
@@ -219,6 +276,7 @@ mod tests {
         };
         look.sort();
         assert_eq!((quick, look), (false, vec!["film".into(), "night".into()]));
+        assert_eq!(into, None);
         assert_eq!(
             (quality.as_deref(), settings),
             (Some("good"), json!({"light": {"height": 10}}))
@@ -288,6 +346,79 @@ mod tests {
             "--preview",
         ] {
             assert!(ask(finish(json!({}), bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_version_goes_to_other_computers_and_its_pictures_come_back() {
+        let folder = "C:\\Sightline\\part-1\\into";
+        let ask = |r: &Value| understand(r, &addon(), None);
+        // A new one, as make begins it: with a look, and maybe a recording.
+        let mut r = good();
+        r["task"] = json!({"pack": {"version": null, "into": folder}});
+        r["recording"] = json!("C:\\Sightline\\recordings\\ab\\view-1");
+        r["recording_ahead"] = json!(56);
+        let a = ask(&r).unwrap();
+        assert!(a.recording.is_some());
+        let Task::Make {
+            quick: false,
+            into: Some(into),
+            look,
+            ..
+        } = a.task
+        else {
+            panic!()
+        };
+        assert_eq!((into, look.len()), (folder.into(), 2));
+        // One that is there, and what came back for it: as it was made.
+        let plain = |task: Value| {
+            json!({"format": "sightline-render-request", "request": 1, "task": task,
+                "folder": "C:\\Renders\\one", "look": {}, "quality": null, "settings": {}, "paths": {}})
+        };
+        let version = || "001-night".to_owned();
+        assert_eq!(
+            ask(&plain(
+                json!({"pack": {"version": "001-night", "into": folder}})
+            ))
+            .map(|a| a.task),
+            Ok(Task::Pack {
+                version: version(),
+                into: folder.into()
+            })
+        );
+        assert_eq!(
+            ask(&plain(
+                json!({"collect": {"version": "001-night", "from": folder}})
+            ))
+            .map(|a| a.task),
+            Ok(Task::Collect {
+                version: version(),
+                from: folder.into()
+            })
+        );
+        for bad in [
+            json!({"pack": {"version": "001-night"}}),
+            json!({"pack": {"into": folder}}),
+            json!({"pack": {"version": "../x", "into": folder}}),
+            json!({"pack": {"version": 1, "into": folder}}),
+            json!({"pack": {"version": null, "into": "into"}}),
+            json!({"pack": {"version": null, "into": folder, "also": 1}}),
+            json!({"pack": null}),
+            json!({"collect": {"version": null, "from": folder}}),
+            json!({"collect": {"version": "001-night", "into": folder}}),
+            json!({"collect": {"version": "001-night", "from": "from"}}),
+            json!({"collect": {"version": "001-night", "from": folder}, "finish": {"version": "001-night"}}),
+            json!({}),
+        ] {
+            assert!(ask(&plain(bad.clone())).is_err(), "{bad}");
+        }
+        for (key, v) in [
+            ("look", json!({"mood": "night"})),
+            ("quality", json!("good")),
+        ] {
+            let mut r = plain(json!({"collect": {"version": "001-night", "from": folder}}));
+            r[key] = v;
+            assert!(ask(&r).is_err(), "{key}");
         }
     }
 

@@ -374,12 +374,12 @@ def add_back_light(material, node):
     return True
 
 
-def light_from_probes(scene, sampler, props, models, frames, held=(), to_source=None):
+def light_from_probes(scene, sampler, props, models, frames, held=(), to_source=None, missed=None):
     """Give `props` one ambient cube each and `models` one that follows them over `frames`.
 
     `held` models, the first-person arms and weapon, take the cube at the scene camera.
     `to_source` turns a Blender world position into the map's own coordinates.
-    Returns the number of lit objects.
+    Returns the number of lit objects. `missed`, a set, gets the shown models no volume reaches in any frame.
     """
     import bpy
     from mathutils import Vector
@@ -431,6 +431,8 @@ def light_from_probes(scene, sampler, props, models, frames, held=(), to_source=
                     cube_cache[spot] = sampler.cube(to_source(place))
                 faces = cube_cache[spot]
                 if faces is None:
+                    if missed is not None:
+                        missed.add(obj)
                     continue
                 previous[obj] = spot
                 recorded.setdefault(obj, []).append((frame, faces))
@@ -439,6 +441,8 @@ def light_from_probes(scene, sampler, props, models, frames, held=(), to_source=
             for frame, faces in entries:
                 store(obj, faces, frame)
             lit.append(obj)
+    if missed is not None:
+        missed.difference_update(lit)
     if not lit:
         return 0
     group = probe_irradiance_group()

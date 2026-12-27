@@ -301,13 +301,73 @@ impl Run {
         })?;
         args.extend(["--local".into(), local.into()]);
         let worker = home.join("worker").join("run.py");
-        let child = blender::background(&found.program, &worker, &args).spawn();
-        let mut child =
-            child.map_err(|e| self.fail(&format!("Blender couldn't be started: {e}.")))?;
-        self.follow(&mut child)
+        self.stages(args, |args, may_stop| {
+            let mut c = blender::background(&found.program, &worker, args);
+            if may_stop {
+                c.env(blender::AGAIN, "1");
+            }
+            c.spawn()
+                .map_err(|e| self.fail(&format!("Blender couldn't be started: {e}.")))
+        })
     }
 
-    fn follow(&self, child: &mut Child) -> Result<Value, u8> {
+    /// One Blender, or one that makes the scene and then one that draws it,
+    /// both this program's own children: ended by force, it takes them along.
+    /// It holds its own standard input all the while, so to Sightline the
+    /// folder is busy in between too.
+    fn stages(
+        &self,
+        args: Vec<OsString>,
+        start: impl Fn(&[OsString], bool) -> Result<Child, u8>,
+    ) -> Result<Value, u8> {
+        let said = self.follow(&mut start(&args, true)?, true)?;
+        self.gone(&said);
+        if said["status"] == "done" {
+            return Ok(said);
+        }
+        let cancel = self.folder.join("cancel");
+        if cancel.exists() {
+            let _ = self.tell("cancelled", "Cancelled.");
+            let _ = fs::remove_file(&cancel);
+            return Err(FAILED);
+        }
+        let said = self.follow(&mut start(&self.drawing(args, &said)?, false)?, false)?;
+        self.gone(&said);
+        Ok(said)
+    }
+
+    /// Wait for the Blender that said this. What was started may be a
+    /// launcher, which could end before it. One that has said its last word
+    /// and doesn't go is ended: two would share the folder and the memory.
+    fn gone(&self, said: &Value) {
+        let pid = said["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+        let since = Instant::now();
+        while pid.is_some_and(is_ours) && since.elapsed() < CLOSE {
+            std::thread::sleep(POLL);
+        }
+        if let Some(pid) = pid.filter(|p| is_ours(*p)) {
+            blender::end_all(pid);
+        }
+    }
+
+    /// What draws the version whose scene a `make` left behind. Everything
+    /// else it was asked for is in the version by now.
+    fn drawing(&self, made: Vec<OsString>, said: &Value) -> Result<Vec<OsString>, u8> {
+        let version = said["version"].as_str().unwrap_or("");
+        let mut names = Path::new(version).components();
+        if !matches!(names.next(), Some(std::path::Component::Normal(_))) || names.next().is_some()
+        {
+            return Err(self.fail("The version whose scene was made isn't in this folder."));
+        }
+        let quick = made.iter().any(|a| a == "--preview" || a == "preview");
+        let mut args = of(self, if quick { "preview" } else { "render" }, version)?.to_vec();
+        args.extend(made.into_iter().skip_while(|a| a != "--local"));
+        Ok(args)
+    }
+
+    /// To Blender's last word: `done`, or with `may_stop` that a new Blender
+    /// is to draw what this one made.
+    fn follow(&self, child: &mut Child, may_stop: bool) -> Result<Value, u8> {
         let cancel = self.folder.join("cancel");
         let (mut asked, mut over) = (None, None);
         loop {
@@ -332,6 +392,9 @@ impl Run {
                 };
             }
             if let Some(code) = ended {
+                if let Some(said) = said.as_ref().filter(|p| may_stop && p["again"] == true) {
+                    return Ok(said.clone());
+                }
                 return Err(self.fail(&stopped(said.is_some(), code.code())));
             }
             if cancel.exists() {
@@ -367,12 +430,21 @@ fn with(run: Result<Run, u8>, work: impl FnOnce(&Run) -> Result<u8, u8>) -> u8 {
     }
 }
 
+/// A command for a version that has to be there.
+fn of(run: &Run, command: &str, version: &str) -> Result<[OsString; 3], u8> {
+    if !run.folder.join("versions").join(version).is_dir() {
+        return Err(run.fail(&format!("{version} isn't in this folder any more.")));
+    }
+    Ok([command.into(), run.folder.clone().into(), version.into()])
+}
+
 pub fn render(asked: &Asked) -> u8 {
     with(Run::begin(&asked.folder), |run| {
         let mut args: Vec<OsString> = Vec::new();
         match &asked.task {
             Task::Make {
                 quick,
+                into,
                 look,
                 quality,
                 settings,
@@ -393,16 +465,22 @@ pub fn render(asked: &Asked) -> u8 {
                 if *quick {
                     args.push("--preview".into());
                 }
+                if let Some(into) = into {
+                    args.extend(["--into".into(), into.into()]);
+                }
                 if let Some((dir, ahead)) = &asked.recording {
                     args.extend(["--recording".into(), dir.into()]);
                     args.push(format!("--recording-ahead={ahead}").into());
                 }
             }
-            Task::Finish(version) => {
-                if !asked.folder.join("versions").join(version).is_dir() {
-                    return Err(run.fail(&format!("{version} isn't in this folder any more.")));
-                }
-                args.extend(["render".into(), asked.folder.clone().into(), version.into()]);
+            Task::Finish(version) => args.extend(of(run, "render", version)?),
+            Task::Pack { version, into } => {
+                args.extend(of(run, "pack", version)?);
+                args.extend(["--into".into(), into.into()]);
+            }
+            Task::Collect { version, from } => {
+                args.extend(of(run, "collect", version)?);
+                args.extend(["--pictures".into(), from.into()]);
             }
         }
         run.blender(args, &json!(asked.paths)).map(|_| DONE)
@@ -459,6 +537,114 @@ pub fn save_look(folder: &Path, version: &str, name: &str, id: &str, into: &Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_blender_draws_the_version_that_was_made() {
+        let dir =
+            std::env::temp_dir().join(format!("sightline-blender-again-{}", std::process::id()));
+        fs::create_dir_all(dir.join("shot")).unwrap();
+        fs::create_dir_all(dir.join("versions/001-night")).unwrap();
+        fs::write(dir.join("shot/shot.json"), "{}").unwrap();
+        let run = Run::begin(&dir).unwrap();
+        let made = |quick: bool| -> Vec<OsString> {
+            let mut a: Vec<OsString> = ["make", "x", "--recording", "r"].map(Into::into).into();
+            a.extend(quick.then(|| "--preview".into()));
+            a.extend(["--local".into(), "l.json".into()]);
+            a
+        };
+        let folder = dir.to_str().unwrap();
+        for (quick, command) in [(true, "preview"), (false, "render")] {
+            let args = run.drawing(made(quick), &json!({"version": "001-night"}));
+            assert_eq!(
+                args.unwrap(),
+                [command, folder, "001-night", "--local", "l.json"]
+            );
+        }
+        for bad in ["", "..", "../shot", "001-night/..", "002-gone", "C:/"] {
+            assert_eq!(
+                run.drawing(made(true), &json!({"version": bad})),
+                Err(FAILED),
+                "{bad}"
+            );
+        }
+        drop(run);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What a Blender says, and one that ends at once.
+    fn says(dir: &Path, v: Value) -> Result<Child, u8> {
+        fs::write(dir.join("progress.json"), v.to_string()).unwrap();
+        let (shell, flag) = if cfg!(windows) {
+            ("cmd", "/C")
+        } else {
+            ("sh", "-c")
+        };
+        let mut c = std::process::Command::new(shell);
+        Ok(c.args([flag, "exit 0"]).spawn().unwrap())
+    }
+
+    #[test]
+    fn between_two_blenders() {
+        let dir =
+            std::env::temp_dir().join(format!("sightline-blender-gap-{}", std::process::id()));
+        fs::create_dir_all(dir.join("shot")).unwrap();
+        fs::create_dir_all(dir.join("versions/001-night")).unwrap();
+        fs::write(dir.join("shot/shot.json"), "{}").unwrap();
+        let run = Run::begin(&dir).unwrap();
+        let args = || -> Vec<OsString> {
+            ["make", "x", "--preview", "--local", "l"]
+                .map(Into::into)
+                .into()
+        };
+        let again =
+            || json!({"status": "working", "again": true, "version": "001-night", "pid": 1});
+        let done = || json!({"status": "done", "pid": 1});
+        let seen = std::cell::RefCell::new(Vec::new());
+        let note = |a: &[OsString], may_stop: bool| {
+            seen.borrow_mut()
+                .push((a[0].to_str().unwrap().to_owned(), may_stop));
+            seen.borrow().len()
+        };
+        let both = [("make".to_owned(), true), ("preview".to_owned(), false)];
+
+        let end = run.stages(args(), |a, m| {
+            says(&dir, if note(a, m) == 1 { again() } else { done() })
+        });
+        assert_eq!(end.unwrap()["status"], "done");
+        assert_eq!(seen.take(), both);
+
+        // One that needs no second, as every `pack`.
+        assert!(
+            run.stages(args(), |a, m| says(&dir, {
+                note(a, m);
+                done()
+            }))
+            .is_ok()
+        );
+        assert_eq!(seen.take(), both[..1]);
+
+        // The second may not ask for a third.
+        assert_eq!(
+            run.stages(args(), |a, m| says(&dir, {
+                note(a, m);
+                again()
+            })),
+            Err(FAILED)
+        );
+        assert_eq!(seen.take(), both);
+
+        // A cancel that comes while neither is there: no second one starts.
+        let end = run.stages(args(), |a, m| {
+            note(a, m);
+            fs::write(dir.join("cancel"), "").unwrap();
+            says(&dir, again())
+        });
+        assert_eq!((end, seen.take()), (Err(FAILED), both[..1].to_vec()));
+        let said = read_json(&dir.join("progress.json")).unwrap();
+        assert!(said["status"] == "cancelled" && !dir.join("cancel").exists());
+        drop(run);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_half_made_import_goes_and_nothing_else() {

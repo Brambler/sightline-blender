@@ -1,6 +1,6 @@
 """Compares a render's files with their records."""
 
-from .files import Stop, inside, read_json, sha256
+from .files import Stop, if_whole, inside, sha256
 from .render import is_done
 from .world import info_of
 
@@ -27,8 +27,11 @@ def check(folder):
         state, receipt = v / "scene.json", v / "receipt.json"
         if not state.is_file():
             continue
-        state = read_json(state)
+        state = if_whole(state)
         files += 1
+        if not {"sha256", "frames_id"} <= state.keys():
+            problems.append(f"{v.name}/scene.json is damaged")
+            continue
         if not (v / "scene.blend").is_file() or sha256(v / "scene.blend") != state["sha256"]:
             problems.append(f"{v.name}/scene.blend was changed or is missing")
         for picture in sorted((v / "frames").glob("[0-9]*.png")):
@@ -39,13 +42,13 @@ def check(folder):
                 continue
             # From before the add-on was updated, in a clip that isn't finished (folder.go_on): it is drawn again.
             old = v / "records" / f"{picture.stem}.json"
-            of = read_json(old).get("recipe") if old.is_file() else None
-            finished = receipt.is_file() and read_json(receipt).get("status") == "done"
+            of = if_whole(old).get("recipe")
+            finished = if_whole(receipt).get("status") == "done"
             if of and not finished and is_done(v, int(picture.stem), of):
                 older += 1
             else:
                 problems.append(f"{v.name}/frames/{picture.name} doesn't match its record")
-        if receipt.is_file() and (video := (made := read_json(receipt)).get("video") or made.get("details", {}).get("video")):
+        if (video := (made := if_whole(receipt)).get("video") or made.get("details", {}).get("video")):
             files += 1
             try:
                 path = inside(v, video["file"])

@@ -20,7 +20,7 @@ from mathutils import Matrix, Vector
 
 from . import lifelike, look
 from .coords import to_source
-from .files import Stop, inside, read_json, write_json
+from .files import Stop, flush, inside, read_json, write_json
 from .settings import MINE
 
 SKY = "Saved sky"
@@ -184,6 +184,7 @@ def write_sky(blend, world, more, light):
     if foreign or notes_of_this_pc(blend):
         blend.unlink()
         raise Stop("This sky holds something of the shot or of this PC, so it wasn't saved.")
+    flush(blend)
 
 
 def turned(world, degrees):

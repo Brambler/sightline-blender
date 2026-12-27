@@ -1,6 +1,9 @@
 //! The rows under Settings > Add-ons: Blender, what the recorder needs, and
 //! the map files kept.
 
+use std::fs;
+use std::path::Path;
+
 use serde_json::json;
 
 use crate::{DONE, NOT_UNDERSTOOD, blender, cache, given, home, recorder};
@@ -70,5 +73,87 @@ pub fn undo() -> u8 {
     if let Some(data) = given("SIGHTLINE_ADDON_DATA") {
         blender::forget(&data);
     }
+    // What the graphics card's driver prepared for Blender (`programs.py`). A
+    // Sightline being tried out has a LOCALAPPDATA of its own and leaves it be.
+    if let Some(local) = given("LOCALAPPDATA") {
+        forget_programs(&local.join("Sightline").join("blender-programs"));
+    }
     list()
+}
+
+/// Only OptiX's own files go, as in `programs.py`, and what is empty then.
+fn forget_programs(place: &Path) {
+    let folder = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir());
+    let inside = |p: &Path| fs::read_dir(p).into_iter().flatten().flatten();
+    if !folder(place) {
+        return;
+    }
+    for each in inside(place).map(|e| e.path()).filter(|p| folder(p)) {
+        let name = each.file_name().unwrap_or_default().to_string_lossy();
+        if !(name.starts_with("blender-") && name.contains("-driver-")) {
+            continue;
+        }
+        for file in inside(&each) {
+            let name = file.file_name().to_string_lossy().to_lowercase();
+            if name.starts_with("optix") && name.contains("cache.db") {
+                let _ = fs::remove_file(file.path());
+            }
+        }
+        let _ = fs::remove_dir(&each);
+    }
+    let _ = fs::remove_dir(place);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_prepared_programs_go() {
+        let place = std::env::temp_dir().join(format!("sightline-programs-{}", std::process::id()));
+        let (one, two) = ("blender-5.3.1-driver-1", "blender-5.3.1-driver-2");
+        for name in [one, two, "mine"] {
+            fs::create_dir_all(place.join(name)).unwrap();
+            fs::write(place.join(name).join("optix7cache.db"), "x").unwrap();
+        }
+        fs::write(place.join(two).join("mine.txt"), "x").unwrap();
+        forget_programs(&place);
+        assert!(!place.join(one).exists());
+        assert!(!place.join(two).join("optix7cache.db").exists());
+        assert!(place.join(two).join("mine.txt").exists());
+        assert!(place.join("mine").join("optix7cache.db").exists());
+        fs::remove_file(place.join(two).join("mine.txt")).unwrap();
+        fs::remove_dir_all(place.join("mine")).unwrap();
+        // One that a Blender has open stays, as does what a link leads to.
+        fs::write(place.join(two).join("optix7cache.db"), "x").unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut open = fs::OpenOptions::new();
+            let held = open
+                .read(true)
+                .share_mode(1)
+                .open(place.join(two).join("optix7cache.db"));
+            forget_programs(&place);
+            assert!(held.is_ok() && place.join(two).join("optix7cache.db").exists());
+            drop(held);
+            let away = place.with_extension("away");
+            fs::create_dir_all(&away).unwrap();
+            fs::write(away.join("optix7cache.db"), "x").unwrap();
+            let link = place.join("blender-5.3.1-driver-3");
+            let made = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(&link)
+                .arg(&away)
+                .output();
+            assert!(made.is_ok_and(|m| m.status.success()));
+            forget_programs(&place);
+            assert!(away.join("optix7cache.db").exists());
+            fs::remove_dir(&link).unwrap();
+            fs::remove_dir_all(&away).unwrap();
+        }
+        forget_programs(&place);
+        assert!(!place.exists());
+        forget_programs(&place);
+    }
 }

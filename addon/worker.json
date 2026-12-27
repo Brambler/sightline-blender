@@ -1,6 +1,6 @@
 {
   "format": "sightline-blender-worker",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "shot_versions": [
     1,
     2
@@ -13,6 +13,7 @@
   "needs": {
     "import_gb": 8,
     "render_gb": 6,
+    "render_promised_gb": 14,
     "folder_gb": 2,
     "cache_gb": 11
   }

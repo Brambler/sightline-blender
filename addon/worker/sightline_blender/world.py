@@ -15,7 +15,7 @@ import bpy
 import zstandard
 
 from . import absent, doors, doubles, early, eyes, families, files, mapfix, pictures, pov, take
-from .files import Stop, file_of, open_scene, read_json, room, sha256, write_json
+from .files import Stop, file_of, if_whole, open_scene, read_json, room, sha256, write_json
 
 CACHE_GB = 12      # one map takes 5 to 11
 PATHS = re.compile(r"[A-Za-z]:[\\/]|/(?:home|Users|mnt|tmp)/")
@@ -92,29 +92,56 @@ def imported(render_dir, local, job, base, shot, scratch):
     """`import_shot`, or what it left when the last try stopped after it. The import is most of the wait."""
     if pov.wanted(shot):    # nothing is left behind: its smoke is in files beside it, and the recording is still there
         return pov.import_shot(render_dir, shot, local, job, base, importer), render_dir / ".imported"
-    made = digest(json.dumps(base, sort_keys=True), "stored light, eyes", *(sha256(f) for f in sorted((render_dir / "shot").iterdir())),
-                  bpy.app.version_string)
+    made = digest(json.dumps(base, sort_keys=True), "stored light, eyes, probes first", *map(stamp, game_files(local, shot["map"])),
+                  *(sha256(f) for f in sorted((render_dir / "shot").iterdir())), bpy.app.version_string)
     # It names this PC's folders, so it stays out of the render folder where there is another place.
     ours = local.get("cache") and (Path(local["cache"]) / MARK).is_file()
     kept = Path(local["cache"]) / f"imported-{digest(str(render_dir), made)[:16]}" if ours else render_dir / ".imported"
     if ours:
         shutil.rmtree(render_dir / ".imported", ignore_errors=True)
-    try:
-        note = read_json(kept / "facts.json")
-    except Stop:
-        note = {}
+    note = if_whole(kept / "facts.json")
     if note.get("made") == made and (kept / "scene.blend").is_file():
         job.step("map", "Opening the map as it was imported before")
-        open_scene(kept / "scene.blend")
-        return note["facts"], kept
+        try:
+            open_scene(kept / "scene.blend")
+            return note["facts"], kept
+        except RuntimeError as error:       # Blender's word for a damaged file
+            print(f"The kept import can't be opened, so the map is imported again: {str(error).strip()[:200]}", flush=True)
     facts = import_shot(render_dir, local, job, base, shot, scratch)
     shutil.rmtree(kept, ignore_errors=True)
     kept.mkdir()
     # A path written relative to the importer's own file would point nowhere once the scene is saved here.
     bpy.ops.file.make_paths_absolute()
     bpy.ops.wm.save_as_mainfile(filepath=str(kept / "scene.blend"), compress=True, relative_remap=False)
+    files.flush(kept / "scene.blend")       # before the note that says it is there
     write_json(kept / "facts.json", {"made": made, "facts": facts})
     return facts, kept
+
+
+def game_files(local, name):
+    """What a map's scene is read from: the game's own package, the tool that reads it, and the map."""
+    if not local.get("game") or not local.get("source2viewer"):
+        raise Stop("This scene has to be made from CS2's own files first, and Sightline didn't say where they are. Check CS2 and Source2Viewer under "
+                   "Settings > Paths.")
+    game = Path(local["game"])
+    return [game / "pak01_dir.vpk", local["source2viewer"], game / "maps" / f"{name}.vpk"]
+
+
+def stamp(file):
+    """Changes when an update writes the file anew."""
+    try:
+        s = Path(file).stat()
+    except OSError:
+        return f"{Path(file).name} none"
+    return f"{Path(file).name} {s.st_size} {s.st_mtime_ns}"
+
+
+def fetched(local, name):
+    """Where what is fetched from the game besides the import is kept: {"map_fixes": …, "impacts": …}. What lies there is never fetched again, so
+    each folder is called after the files its contents come from, and an update of CS2 or of the tool that reads it begins a new one."""
+    cache, files_of = Path(local["cache"]), game_files(local, name)
+    sources = {"impacts": files_of[:2], "map_fixes": files_of}
+    return {what: str(cache / f"{what.replace('_', '-')}-{digest(*map(stamp, files))[:16]}") for what, files in sources.items()}
 
 
 def build(render_dir, local, job, base, needs):
@@ -136,6 +163,7 @@ def build(render_dir, local, job, base, needs):
         had = any(d.is_dir() for d in cache.glob(f"{shot['map']}-*"))        # exported before, so little is added
         room([(render_dir, needs["folder_gb"]), (cache, 0 if had else needs["cache_gb"])])
         job.places.append(cache)
+        local = {**local, **fetched(local, shot["map"])}
     recording = Path(local["recording"]) if pov.wanted(shot) and local.get("recording") else None
     if recording:
         job.places.append(recording)
@@ -156,7 +184,6 @@ def build(render_dir, local, job, base, needs):
         job.step("textures", "Merging materials that look the same")
         doubles.part_all()
         materials = families.merge()
-        bpy.context.scene["sightline_shot"] = shot["name"]
         job.step("save", "Saving the scene")
         blend = staged / "scene.blend"
         save(blend)
@@ -201,7 +228,7 @@ def info_of(base):
         except OSError as error:
             why = type(error).__name__
     else:
-        raise Stop(f"base/info.json can't be read right now ({why}). Close whatever has it open and start this again.")
+        raise files.Busy(f"base/info.json can't be read right now ({why}). Close whatever has it open and start this again.")
     try:
         info = json.loads(text)
         texts = [info["scene"]["sha256"], info["blender"], *(t["sha256"] for t in info["textures"].values()), *info.get("earlier", []), *info.get("notes", [])]
@@ -230,6 +257,7 @@ def replace(render_dir, staged):
     before = render_dir / (BEFORE if not out.exists() or own.whole_folder(out) else THEIRS)
     for f in staged.rglob("*"):
         if f.is_file():
+            files.flush(f)          # once this is in place, a player's recording is deleted: nothing could make it again
             own.note(f"base/{f.relative_to(staged).as_posix()}", sha256(f))
     try:
         if out.exists():
@@ -348,6 +376,13 @@ def without_homes(data):
                 data[begin:m.end()] = (b"\0" if ends else b" ") * (m.end() - begin)
 
 
+def without_place(data, saved):
+    """Blank where the scene was saved, on any drive: a render's folder is called after the shot, which the player named."""
+    for name in {str(saved).encode(), saved.as_posix().encode()}:
+        for at in files.places(data, name):
+            data[at:at + len(name)] = b"\0" * len(name)
+
+
 def put_path(item, name, path):
     """Blender leaves the end of a longer path that stood there behind the new one, in the saved file too."""
     setattr(item, name, "x" * 1023)
@@ -372,6 +407,7 @@ def save(blend):
             raise Stop("Blender couldn't save the scene. Is the disk full?")
         with raw.open("r+b") as f, mmap.mmap(f.fileno(), 0) as data:
             without_homes(data)
+            without_place(data, raw)
         with raw.open("rb") as f, blend.open("wb") as out:
             zstandard.ZstdCompressor(level=3, threads=-1).copy_stream(f, out)
     finally:
