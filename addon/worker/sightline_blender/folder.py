@@ -206,8 +206,8 @@ class Tools:
 
 
 # A base scene stays as it is when the add-on gets better, and what was wrong in the import stays in it. `parted` in its info came with 0.3.3, too.
-BEFORE_033 = ("Imported before 0.3.3: a player can look see-through while they are killed. To import it anew, move this shot's folder elsewhere and "
-               "render it again. CS2 then records it once more, so the demo must still play.")
+BEFORE_033 = ("Imported before 0.3.3: a player can look see-through while they are killed. To import it anew, press Prepare this shot again, "
+               "or render it in another folder. CS2 may have to record it again.")
 
 
 def pictures_id(scene, way=None):
@@ -233,6 +233,7 @@ class Folder:
         self.own_presets = Path(own_presets) if own_presets and Path(own_presets).is_dir() else None
         self.schema = Schema(addon / "settings.json")
         self.left_out, self.built, self.draws = {}, False, 0
+        self.anew = False       # the user wants the shot imported again, though there is a base scene
         self.presets = load_presets(self.schema, addon / "presets", self.own_presets, self.left_out, strict=addon != root / "tools")
         if not (root / "shot" / "shot.json").is_file():
             raise Stop("This isn't a render folder: shot/shot.json is missing.")
@@ -558,14 +559,14 @@ class Folder:
     # Making the scene
 
     def base(self, local, job, settings=None):
-        """The base scene, built if it isn't there yet, or is gone, or was made by another Blender. Leaves it open."""
+        """The base scene, built if it isn't there yet, or is gone, or was made by another Blender, or is wanted `anew`. Leaves it open."""
         found, blend = world.info_of(self.root / "base"), self.root / "base" / "scene.blend"
         if found and not local:
             self.same_blender(found)
         whole = (found and blend.is_file() and sha256(blend) == found["scene"]["sha256"]
                  and all((self.root / "base" / name).is_file() for name in found["textures"]))
         again = local and (local.get("recording") or not pov.wanted(self.shot_doc))      # can it be made again here? What was changed is kept then
-        if found and (not local or blend.is_file() and self.fits(found) and (whole or not again)):
+        if found and not self.anew and (not local or blend.is_file() and self.fits(found) and (whole or not again)):
             if not whole and local and pov.wanted(self.shot_doc):
                 raise NoRecording("This shot's scene lost a picture or was changed, and its CS2 recording isn't here any more. Render it from Sightline again.")
             if not whole:
@@ -584,7 +585,7 @@ class Folder:
         # What draws the scene in a moment needs more than the import does; one that is only packed doesn't. And `room`, once it is known what the map needs.
         enough(self.root, needs["import_gb"], 2, self.draws or needs["import_gb"])
         made = world.build(self.root, local, job, settings or {"texture_size": 1024}, needs)
-        self.built = True
+        self.built, self.anew = True, False
         return made
 
     @staticmethod
@@ -733,7 +734,14 @@ class Folder:
             return state
         way = state.get("way")
         if card:        # `shared`: other computers may be drawing it that way, though nothing came back yet
-            way = card(way if (there or state.get("shared")) and state["frames_id"] == pictures_id(state["sha256"], way) else None)
+            kept = way if (there or state.get("shared")) and state["frames_id"] == pictures_id(state["sha256"], way) else None
+            try:
+                way = card(kept)
+            except files.CardFailed:
+                # Sent to a Mac, and none came: what this PC draws now is a clip of its own kind, and late ones don't fit it. Not where this PC's own card is
+                # only away for now, as while its driver is updated.
+                if there or kept != "metal" or (way := card(None)) == "cpu":
+                    raise
         now = pictures_id(state["sha256"], way)
         if (state["frames_id"], state.get("way")) != (now, way):
             state["frames_id"] = now
@@ -873,7 +881,7 @@ class Folder:
     def pace(self, folder, local, preview, frames):
         """The time this run takes, as far as it can be known before it starts; None for a player view that still needs its scene."""
         base = world.info_of(self.root / "base")
-        has_base = bool(base) and self.fits(base) and (self.root / "base" / "scene.blend").is_file()
+        has_base = bool(base) and not self.anew and self.fits(base) and (self.root / "base" / "scene.blend").is_file()
         if pov.wanted(self.shot_doc) and not has_base:
             return None
         q = self.schema.merge(self.schema.defaults(), read_json(folder / "settings.json"))["quality"]

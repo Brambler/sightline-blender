@@ -605,13 +605,14 @@ def transfer_decal_irradiance(scene, decals, materials):
         normals = matrix.to_3x3().inverted_safe().transposed()
         mask = mesh.attributes.get(FACE_MASK)
         samples = {}
+        near = rays.around(obj, 0.5)    # Sightline: decal_surface_uv looks no further than 0.4 aside and 0.09 down
         for polygon in mesh.polygons:
             if mask and mask.data[polygon.index].value > 0.5:
                 continue
             normal = (normals @ polygon.normal).normalized()
             if not normal.length_squared:
                 continue
-            coords = decal_surface_uv(rays, depsgraph, matrix @ polygon.center, normal)
+            coords = decal_surface_uv(near, depsgraph, matrix @ polygon.center, normal)
             if coords is not None:
                 samples[polygon.index] = coords
         if not samples:

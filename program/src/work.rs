@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::request::{Asked, Task, is_id, read_json};
+use crate::request::{Asked, Away, Task, is_id, read_json};
 use crate::{BUSY, DONE, FAILED, NOT_UNDERSTOOD, blender, cache, given, home};
 
 const POLL: Duration = Duration::from_millis(200);
@@ -438,6 +438,11 @@ fn of(run: &Run, command: &str, version: &str) -> Result<[OsString; 3], u8> {
     Ok([command.into(), run.folder.clone().into(), version.into()])
 }
 
+fn away(to: &Away) -> [OsString; 4] {
+    let folder = to.folder.clone().into();
+    ["--into".into(), folder, "--way".into(), to.way.into()]
+}
+
 pub fn render(asked: &Asked) -> u8 {
     with(Run::begin(&asked.folder), |run| {
         let mut args: Vec<OsString> = Vec::new();
@@ -448,6 +453,7 @@ pub fn render(asked: &Asked) -> u8 {
                 look,
                 quality,
                 settings,
+                anew,
             } => {
                 args.extend(["make".into(), asked.folder.clone().into()]);
                 for preset in look {
@@ -465,8 +471,11 @@ pub fn render(asked: &Asked) -> u8 {
                 if *quick {
                     args.push("--preview".into());
                 }
+                if *anew {
+                    args.push("--anew".into());
+                }
                 if let Some(into) = into {
-                    args.extend(["--into".into(), into.into()]);
+                    args.extend(away(into));
                 }
                 if let Some((dir, ahead)) = &asked.recording {
                     args.extend(["--recording".into(), dir.into()]);
@@ -476,7 +485,7 @@ pub fn render(asked: &Asked) -> u8 {
             Task::Finish(version) => args.extend(of(run, "render", version)?),
             Task::Pack { version, into } => {
                 args.extend(of(run, "pack", version)?);
-                args.extend(["--into".into(), into.into()]);
+                args.extend(away(into));
             }
             Task::Collect { version, from } => {
                 args.extend(of(run, "collect", version)?);

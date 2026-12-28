@@ -283,7 +283,7 @@ De_nuke holds many pairs of surfaces in exactly the same place: the two sides of
 
 | What | What it does | How it knows which is in front |
 |---|---|---|
-| Two sides of one card, one material | each moves 0.2 mm to its own front | the way each side faces |
+| Two sides of one card, one material (or the importer's "(prop)" copy of it on one side, since 0.3.4) | each moves 0.2 mm to its own front | the way each side faces |
 | An overlay on a wall or floor | the overlay moves up 0.4 mm, because what it lies on can rise by 0.2 mm as one side of a card. Around an edge it goes so far along the middle direction that each of its faces rises by that much | an overlay is put on something |
 | Two overlays | the higher one moves up 0.2 mm more | `m_nOverlayRenderOrder` in the map's world node (`blender_take_clutter.parse_overlay_orders`) |
 | The marks a fire leaves | each lies above the ground, the overlays that were lifted there and the earlier marks it can touch. Under an overlay that lay further in front it stays, as before | the order the importer has them in |
@@ -353,9 +353,21 @@ On an RTX 4070 Ti, Cycles through OptiX left out parts of a chain-link fence and
 
 - A clip has one way of drawing (`render.WAYS`), decided with its first finished picture and kept in the version, also when it is continued another day. A computer that can't draw that way stops and says so. If OptiX can't draw the very first picture, CUDA draws the clip and the result says so; not when memory was short, because CUDA needs as much.
 - OptiX prepares its programs once for each mix of features in a scene, driver and Blender. Ours come in two: with and without blur of what moves. The progress line says it when that takes longer than 4 seconds (`render.Preparing`).
-- Other computers draw with CUDA or Metal, never OptiX, and a clip that was packed for them stays that way, whatever the version's setting says. `job.json` can't say yet which of the two, so a shared clip can hold pictures of both. Whether that shows in motion hasn't been measured: share a clip among NVIDIA computers only until it is.
+- Other computers draw with CUDA or Metal, never OptiX, and a clip that was packed for them stays that way, whatever the version's setting says. Never both in one clip: since 0.3.4 a job says which (`way`, `docs/job-folder.md`). Whether a mix would show in motion hasn't been measured.
 - "Two kills", Good, 1920x1080, RTX 4070 Ti (27 December, 80 to 90 and 122 to 126): 11 s a picture with OptiX, 14 to 29 with CUDA. Mean difference 0.06 of 255, the largest single pixel 56, no patch of 40x40 pixels more than 2 apart.
-- **It isn't always the same picture** (same day, scenes made with 0.3.3). Storm with fire, 138: a thin railing far behind the chain-link fence is there with CUDA and gone with OptiX (364 pixels over 30 of 255); 60 and 139 differ by 6 and 7 such pixels. Mirage, 20 views close to fences and crates: 18 without such a pixel, two where OptiX shows another one of two surfaces in one place, or its light. Smoke cloud: the shadow of a thin cable stops halfway with CUDA and is whole with OptiX, as before. In the storm a picture took 16 to 19 s against 20 to 23, on Mirage 7 against 7.7. So "auto" stays CUDA. Next to look at: the railing, first whether the number of see-through surfaces a ray passes has to do with it.
+- **It isn't always the same picture** (same day, scenes made with 0.3.3). Storm with fire, 138: a thin railing far behind the chain-link fence is there with CUDA and gone with OptiX (364 pixels over 30 of 255); 60 and 139 differ by 6 and 7 such pixels. Mirage, 20 views close to fences and crates: 18 without such a pixel, two where OptiX shows another one of two surfaces in one place, or its light. Smoke cloud: the shadow of a thin cable stops halfway with CUDA and is whole with OptiX, as before. In the storm a picture took 16 to 19 s against 20 to 23, on Mirage 7 against 7.7. So "auto" stays CUDA.
+- **The railing, solved** (28 December, for 0.3.4). Its two sides lie in the same place, but one had the importer's own copy of the material, "… (prop)", so they weren't taken for one card and weren't parted (`stacked.ink_of`). OptiX met the back first, which the camera doesn't see, and then missed the front. CUDA was wrong too: it showed the front, but black, because the back lay on it and shaded it. Parted, CUDA, OptiX and the processor all draw a thin light railing: CUDA and OptiX 1.05 of 255 apart on average in that crop, no pixel over 30.
+- **What else the parting changes: nothing that shows** (28 December, 0.3.3's scene against the same with 0.3.4's parting, CUDA, Good). Cache, eight pictures in two places with leaves, grass and railings: 0.36 of 255 apart on average, three pixels over 30 in all, and from one picture to the next as calm as before (4.71 against 4.72). The storm's chain-link fence, eight in a row: the same, but for the railing.
+- **A jump, beside CS2's own pictures** (28 December): 19 pictures of a player's view with a knife stroke and two jumps, every sixth. Each fits CS2's picture of its own tick best and no other one's, and hand, knife and view lie on each other. Every picture in between wasn't looked at. Two differences, not looked into (Draft): a glass door is white where CS2 shows turquoise, and a floor grating shines less.
+- **Where a picture's seconds go** (28 December, RTX 4070 Ti, Good, 1920x1080, the second picture of each):
+
+| | Storm, CUDA | Storm, OptiX | Mirage, CUDA | Mirage, OptiX |
+|---|---|---|---|---|
+| Drawing | 17.3 | 13.1 | 3.6 | 2.9 |
+| Reading the textures again | 1.5 | 1.4 | 1.6 | 1.6 |
+| Sorting the surfaces for the rays | 1.1 | 1.6 | 0.3 | 0.3 |
+
+OptiX helps only with the first line. In the storm the haze is about half of it: at half size, drawing took 5.6 s with CUDA and 4.2 with OptiX, without the haze 3.0 and 2.0. Without rain, fire, fences, lamps, noise removal or further bounces hardly less.
 - When OptiX can't start, Blender raises an error with and without `write_still`, and CUDA draws in the same Blender right after. Tried with a copy of Blender without `kernel_optix*`.
 
 The noise removal is OpenImageDenoise (prefilter Fast), because every computer has it. OptiX's own needs an NVIDIA card, and `denoise_test.py` showed no difference in smoke, flame or gun.

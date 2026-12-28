@@ -5,6 +5,7 @@ import os
 import platform
 import re
 import shutil
+import sys
 import threading
 import time
 from pathlib import Path
@@ -21,6 +22,7 @@ from .files import CardFailed, Stop, if_whole, own, patient, sha256, swap, write
 FLAT = 0.002        # a picture whose colours spread less than this shows nothing
 WAYS = ("optix", "cuda", "hip", "metal", "oneapi")      # Cycles' names for the kinds of card, in small letters
 NAMES = {"optix": "NVIDIA's OptiX", "cuda": "NVIDIA's CUDA", "hip": "AMD's HIP", "metal": "Apple's Metal", "oneapi": "Intel's oneAPI", "eevee": "Eevee"}
+MAKERS = {"cuda": ("nvidia", "geforce", "quadro"), "metal": ("apple",), "hip": ("amd", "radeon"), "oneapi": ("intel",)}     # in a card's name
 HELPS = ("A clip goes on with the kind it was begun with, because two can differ a little. Go on with it on the computer it was begun on, or update the graphics driver. "
          "A new version starts again with what works here.")
 AUTO_OPTIX = False      # finished pictures of scenes whose doubled surfaces are parted (stacked.py), when the user chose nothing
@@ -35,25 +37,31 @@ def size_of(scene):
 
 def optix_first(card, parted, preview=False):
     """On an NVIDIA card, is OptiX what these settings ask for? It is up to twice as fast. It can lose thin things
-    far away, such as railings, which CUDA draws, above all in a scene whose doubled surfaces weren't parted when it was made."""
+    far away, such as railings, in a scene whose doubled surfaces weren't all parted when it was made (before 0.3.4)."""
     return card == "optix" or card == "auto" and (preview or AUTO_OPTIX and bool(parted))
 
 
 def way_of(device):
-    """How a device draws, one of WAYS, "eevee" or "cpu", from the name that `use_gpu` gave it. None for another computer's."""
+    """How a device draws, one of WAYS or "cpu", from the name that `use_gpu` gave it. None for another computer's. With Eevee it is the kind of
+    card too, so that a clip isn't drawn half on a Mac ("eevee" where the card isn't known)."""
     name = str(device).rpartition("(")[2].rstrip(")").lower()
+    if name == "eevee":
+        return next((way for way, words in MAKERS.items() if any(w in str(device).lower() for w in words)), name)
     return name if name in (*WAYS, "eevee") else "cpu" if name == "no graphics card found" else None
 
 
-def use_gpu(preview=False, way=None, careful=False):
-    """The device Cycles draws with here. Returns its name. `way`: only this one of `way_of` will do, because a clip has pictures drawn in it; a
-    CardFailed without it. `careful`: never OptiX, whatever the user chose."""
+def use_gpu(preview=False, way=None):
+    """The device that draws here. Returns its name. `way`: only this one of `way_of` will do, because a clip has pictures drawn in it; a
+    CardFailed without it."""
     scene = bpy.context.scene
     if scene.render.engine != "CYCLES":
-        return eevee_card()
+        device = eevee_card()
+        if way and way_of(device) != way:
+            raise cant(way)
+        return device
     prefs = bpy.context.preferences.addons["cycles"].preferences
-    first = not careful and optix_first(scene.get("sightline_card", "auto"), scene.get("sightline_parted"), preview)
-    for kind in ((way,) if way else WAYS[1:] if careful else WAYS if first else ("cuda", "optix", *WAYS[2:])):
+    first = optix_first(scene.get("sightline_card", "auto"), scene.get("sightline_parted"), preview)
+    for kind in ((way,) if way else WAYS if first else ("cuda", "optix", *WAYS[2:])):
         if way == "cpu":
             break
         kind = kind.upper()
@@ -74,22 +82,47 @@ def use_gpu(preview=False, way=None, careful=False):
                     each.cycles.denoising_use_gpu = False
             return f"{cards[0].name} ({kind.capitalize()})"
     if way and way != "cpu":
-        raise CardFailed(f"This clip was begun with {NAMES.get(way, way)}, and this computer can't draw with it now. {HELPS}")
+        raise cant(way)
     scene.cycles.device = "CPU"
     return f"{platform.processor() or 'processor'} (no graphics card found)"
 
 
+def cant(way):
+    """`short`: for a clip that others go on with, where it is said among other things."""
+    if way == "metal" and sys.platform != "darwin":
+        error = CardFailed("This clip was begun on a Mac, with Apple's Metal, and one clip is never drawn by two kinds of graphics card. Go on with it under Render on with a Mac "
+                           "chosen, or make a new version to draw it here.")
+    else:
+        error = CardFailed(f"This clip was begun with {NAMES.get(way, way)}, and this computer can't draw with it now. {HELPS}")
+    error.short = f"This clip is drawn with {NAMES.get(way, way)}, and this computer can't do that now."
+    return error
+
+
 def eevee_card():
-    """The card Eevee draws with; Stop when it is really the processor pretending to be one."""
+    """The card Eevee draws with; Stop when it is really the processor pretending to be one. Where the system doesn't name it, by what Cycles finds,
+    because `way_of` needs its kind."""
     import gpu
+    card = "unknown"
     try:
         gpu.init()
-        card = gpu.platform.renderer_get()
+        card = gpu.platform.renderer_get() or card
     except (AttributeError, SystemError, RuntimeError):
-        return "unknown (Eevee)"
+        pass
     if any(w in card.lower() for w in ("llvmpipe", "lavapipe", "softpipe", "software", "swiftshader", "basic render")):
         raise Stop(f"Eevee has no graphics card here, only {card}. Use the Cycles renderer, or fix the graphics driver.")
+    if way_of(f"{card} (Eevee)") == "eevee":
+        card += f": {'Apple' if sys.platform == 'darwin' else nvidia_card() or 'no known maker'}"
     return f"{card} (Eevee)"
+
+
+def nvidia_card():
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    try:
+        prefs.compute_device_type = "CUDA"
+    except TypeError:
+        return None
+    prefs.refresh_devices()
+    return next((f"NVIDIA {d.name}" for d in prefs.devices if d.type == "CUDA"), None)
 
 
 def look_at(path, size):

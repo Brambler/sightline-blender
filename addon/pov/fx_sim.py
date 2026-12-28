@@ -25,6 +25,9 @@ def num(v,R=None,x=0.,p=None,i=0):
             return S[-1]['y']
         a,b=v.get('m_flInput0',0),v.get('m_flInput1',1); return lerp(v.get('m_flOutput0',0),v.get('m_flOutput1',1),min(max((x-a)/((b-a) or 1),0),1))
     return float(v.get('m_flLiteralValue',0))
+def texture(R_):
+    """The picture a renderer draws, or None."""
+    return next((t.get('m_hTexture') for t in (R_.get('m_vecTexturesInput') or []) if t.get('m_hTexture') and not t.get('m_nTextureType') and t.get('m_bEnabled',True)),None)
 def wisps(R_,age,rnd,scale=1.,shift=0.):
     """The second picture that eats holes into smoke as the effect gets older, for a renderer: (picture, True when it's taken away and False when it's multiplied,
     how much, scale, turn, offsets) or None. scale, shift: the particle's two numbers for the shader."""
@@ -163,7 +166,7 @@ class Burst:
                 elif k=='LerpScalar' and o.get('m_nFieldOutput',3)==TRAIL: trail=lerp(trail,num(o.get('m_flOutput',1)),min(max((u-o.get('m_flStartTime',0))/max(o.get('m_flEndTime',1)-o.get('m_flStartTime',0),1e-6),0),1))
                 elif k=='ColorInterpolate' and s.fades: t0,t1=o.get('m_flFadeStartTime',0),o.get('m_flFadeEndTime',1); t=min(max((u-t0)/(t1-t0 if s.full and t1<t0 else max(t1-t0,1e-6)),0),1); col=tuple(lerp(a_,(255 if b_ is None else b_)/255,t) for a_,b_ in zip(col,(o.get('m_ColorFade') or [255]*3)[:3]))
             for R_,(c,rs,al) in zip(s.rend,p['look']):
-                k=R_['_class'][5:]; bloom=bool(R_.get('m_bOnlyRenderInEffectsBloomPass')); add='_ADD' in R_.get('m_nOutputBlendMode','') or bloom and 'LIGHTEN' in R_.get('m_nOutputBlendMode',''); tex=next((t.get('m_hTexture') for t in (R_.get('m_vecTexturesInput') or []) if t.get('m_hTexture') and not t.get('m_nTextureType') and t.get('m_bEnabled',True)),None)
+                k=R_['_class'][5:]; bloom=bool(R_.get('m_bOnlyRenderInEffectsBloomPass')); add='_ADD' in R_.get('m_nOutputBlendMode','') or bloom and 'LIGHTEN' in R_.get('m_nOutputBlendMode',''); tex=texture(R_)
                 ramp=next(([(q['m_flPosition'],tuple(z/255 for z in q['m_Color'][:3])) for q in t['m_Gradient']['m_Stops']] for t in (R_.get('m_vecTexturesInput') or []) if t.get('m_bReplaceTextureWithGradient') and 'COLOR_LOOKUP' in t.get('m_nTextureType','') and (t.get('m_Gradient') or {}).get('m_Stops')),None)
                 ctl=next((t.get('m_TextureControls') or {} for t in (R_.get('m_vecTexturesInput') or []) if t.get('m_hTexture')),{}); lum=any('RGBALPHA' in t.get('m_nTextureChannels','') for t in (R_.get('m_vecTexturesInput') or [])[:1]); add=add or bloom and (lum or s.full); own=1.
                 if s.full and ramp: ramp,own=ramps(R_,s.clock)

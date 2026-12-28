@@ -30,6 +30,10 @@ Nothing a user made or changed in a render folder is ever written over or delete
 | `settings.json`, `change.py`, `sky.blend` of a version | - | written once, into `.work-version-*`, which gets its place once it is whole | - |
 | `version.json` | - | read, one entry changed, written | broken: the run stops |
 
+**A shot prepared again.** With `"anew": true` in a request (`run.py make --anew`) the shot is imported again although its scene is fine, for a new version. `base/` is then replaced as in the table. The versions that
+are there don't change: each has a whole scene of its own, and the pictures it reads are carried over into the new `base/`. A player's view needs its recording for this; without one the run ends as it does
+when a first import has none, and nothing is touched. `"anew": 1` in `addon.json` tells Sightline that the add-on knows the field.
+
 ## The add-on's own notes, by their names
 
 These hold nothing a user would work on, and are written over whatever is in them: `progress.json`, `receipt.json`, `scene.json`, `records/*.json`, `log.txt` (cut at 64 MB, and this user's folders taken out), `cancel`, `.busy`, whatever ends in `.part`, `.part.png` or `.part.mp4`, `.scene-*.blend`, `.work-*`, `.imported`.

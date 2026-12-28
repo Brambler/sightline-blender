@@ -12,7 +12,7 @@ import bpy
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "addon/worker"), str(HERE)]
 import made_up_shot
-from sightline_blender import files, look, world
+from sightline_blender import files, folder as folders, look, world
 from sightline_blender.files import Job, Stop, read_json, sha256, write_json
 from sightline_blender.folder import Folder
 
@@ -138,6 +138,35 @@ def test_not_kept(t):
         pictures = now
     folder.scene(one, LOCAL, Job(out))
     assert not world.lost_textures(out)
+
+
+def test_anew(t):
+    """Asked for, the shot is imported again though its scene is fine: for a version of its own, once, and the versions there are stay as they were."""
+    folder, out, one = shot(t)
+    info, were = out / "base/info.json", {f: f.read_bytes() for f in one.rglob("*") if f.is_file() and f.name != "receipt.json"}
+    first = read_json(info)["scene"]["sha256"]
+    folder.anew = True
+    two = folder.new(["golden-hour"], no_scene=True)        # the very same look
+    count = len(imports)
+    folder.scene(two, LOCAL, Job(out))
+    assert two != one and len(imports) == count + 1 and read_json(info)["earlier"] == [first] and left(out) == ["base"]
+    for f, data in were.items():
+        assert f.read_bytes() == data, f
+    folder.scene(one, LOCAL, Job(out))
+    folder.scene(folder.new(["night"]), LOCAL, Job(out))
+    assert len(imports) == count + 1 and not world.lost_textures(out), "imported once more, or a picture of the first version is gone"
+    # A player's view whose recording is gone: nothing is touched, and Sightline is told that it takes one.
+    wanted, folder.anew, now = folders.pov.wanted, True, sha256(out / "base/scene.blend")
+    folders.pov.wanted = lambda shot: True
+    try:
+        folder.scene(folder.new(["night"], no_scene=True), LOCAL, Job(out))
+    except folders.NoRecording:
+        pass
+    else:
+        raise AssertionError("it went on without a recording")
+    finally:
+        folders.pov.wanted = wanted
+    assert sha256(out / "base/scene.blend") == now and left(out) == ["base"]
 
 
 def test_changed_scene_with_this_blender(t):

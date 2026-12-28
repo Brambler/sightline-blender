@@ -23,6 +23,7 @@ def add(shots,muzzle,view,files,Q,ALL,new,fps,slow=1.):
     """shots: [(frame, gun)]. muzzle(frame): the muzzle's matrix with +x along the barrel, or None. view(frame): (camera matrix, picture width at 1 m).
     new(name, mesh): makes the object. Returns frames drawn."""
     R=random.Random(ALL['seed']); G=random.Random(ALL['seed']+1); H=random.Random(ALL['seed']+2); mats={}; n=0; dt=1/fps/slow; steps=max(1,math.ceil(dt*480)); most=0
+    files.ahead([effect(k,files) for k in dict.fromkeys(k for _,k in shots)],skip=('smoke','fakelight','_empty.'))
     for num,(f0,kind) in enumerate(shots):
         F_={**ALL,**ALL['guns'].get(kind,{})}; E_=effect(kind,files); L=[f for f in F.choice(E_,files.read,R,('smoke','fakelight','_empty.'),kind in F_['always']) if files.read(f).get('m_Renderers')]; B=[F.Burst(files.read(f),[0,0,0],[1,0,0],[1,0,0],R,{0:F.along([1,0,0])},True,F_['first_pistol' if '_pist' in E_ else 'first']) for f in L]
         for b,g in zip(B,L):

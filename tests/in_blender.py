@@ -587,7 +587,7 @@ def through_sightline(away):
     for r in records:
         shutil.copyfile(out / "frames" / f"{r['frame']:06}.png", back / "frames" / f"{r['frame']:06}.png")
         write_json(back / "records" / f"{r['frame']:06}.json", {
-            "frame": r["frame"], "sha256": r["sha256"], "frames_id": packed["frames_id"], "drawing": about["drawing"], "drawn_with": "a" * 64})
+            "frame": r["frame"], "sha256": r["sha256"], "frames_id": packed["frames_id"], "drawing": about["drawing"], "drawn_with": "a" * 64, "way": about["way"]})
     assert worker("collect", OUT, made, "--local", local, "--pictures", back) == 0, read_json(OUT / "progress.json")
     receipt = read_json(OUT / "versions" / made / "receipt.json")
     assert (receipt["status"], receipt["frames"]["done"]) == ("partial", len(packed["frames"])), receipt
@@ -865,7 +865,7 @@ def main():
     shutil.rmtree(away, ignore_errors=True)
     five = folder.new(["night"], changes=[fast])
     folder.make(five, HERE_LOCAL, job, preview=True)
-    share.begin(folder, five, False)        # as run.py does: the kind of card is part of what the job's pictures have to fit
+    share.begin(folder, five, "cuda", False)        # as run.py does: the kind of card is part of what the job's pictures have to fit
     packed = parcel.pack(folder, five, away)
     assert packed["frames"][0] == 9 and len(packed["frames"]) == 16, packed["frames"]    # the kill first
     assert not world.notes_of_this_pc(away / packed["scene"]), world.notes_of_this_pc(away / packed["scene"])

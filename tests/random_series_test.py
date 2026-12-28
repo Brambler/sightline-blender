@@ -12,6 +12,7 @@ import functools
 import hashlib
 import io
 import json
+import operator
 import os
 import random
 import shutil
@@ -115,11 +116,11 @@ def save(blend):
 CARD = {"finished": "cuda", "there": ("optix", "cuda"), "breaks": (), "now": None}      # what `use_gpu` finds in this PC
 
 
-def use_gpu(preview=False, way=None, careful=False):
+def use_gpu(preview=False, way=None):
     if way and way not in CARD["there"]:
         raise files.CardFailed(f"This computer can't draw with {way} now.")
-    CARD["now"] = way or (CARD["finished"] if not careful else "cuda")
-    return f"a card ({CARD['now'].capitalize()})"
+    CARD["now"] = way or CARD["finished"]
+    return "a processor (no graphics card found)" if CARD["now"] == "cpu" else f"a card ({CARD['now'].capitalize()})"
 
 
 def draw(write_still=False, **_):
@@ -152,6 +153,7 @@ except ImportError:     # an older tree
 from sightline_blender import early, files, folder as folders, lifelike, look, parcel, render, world      # noqa: E402
 
 os.dup2 = lambda *_: None
+RUN = Path(run.__file__).read_text(encoding="utf-8")        # an older tree may not know every word
 
 
 class Clock:
@@ -549,7 +551,8 @@ class World:
         local = ["--local", str(self.local)]
         root = str(self.root)
         if what == "button":
-            return ["make", root, "--preset", look_, "--quality", "draft", *local, *(["--preview"] if r.random() < 0.5 else [])], True
+            return ["make", root, "--preset", look_, "--quality", "draft", *local, *(["--preview"] if r.random() < 0.5 else []),
+                    *(["--anew"] if "--anew" in RUN and r.random() < 0.2 else [])], True
         if v is None:
             return None, False
         if what == "new":
@@ -563,8 +566,11 @@ class World:
             self.jobs += 1
             into = self.top / f"into{self.jobs}"
             into.mkdir()
-            return [*(["pack", root, v] if r.random() < 0.7 else ["make", root, "--preset", look_, "--quality", "draft"]), *local, "--into", str(into)], True
+            return [*(["pack", root, v] if r.random() < 0.7 else ["make", root, "--preset", look_, "--quality", "draft"]), *local, "--into", str(into),
+                    "--way", "metal" if r.random() < 0.2 else "cuda"], True
         if what == "take in":
+            out = [x.name[:3] for x in self.versions() if (files.if_whole(x / "scene.json") or {}).get("shared")]
+            v = r.choice(out) if out and r.random() < 0.8 else v
             return ["collect", root, v, "--pictures", str(self.from_elsewhere(v, r))], True
         return ["check", root, *local], False
 
@@ -583,7 +589,8 @@ class World:
             chunk = lambda kind_, body: struct.pack(">I", len(body)) + kind_ + body + struct.pack(">I", zlib.crc32(kind_ + body))
             data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">II5B", w, h, 8, 2, 0, 0, 0)) + chunk(
                 b"IDAT", zlib.compress((b"\0" + bytes([f, self.jobs % 256, 9]) * w) * h)) + chunk(b"IEND", b"")
-            record = {"frame": f, "sha256": hashlib.sha256(data).hexdigest(), "frames_id": state["frames_id"], "drawing": share.drawing(), "drawn_with": r.choice("ab") * 64}
+            record = {"frame": f, "sha256": hashlib.sha256(data).hexdigest(), "frames_id": state["frames_id"], "drawing": share.drawing(), "drawn_with": r.choice("ab") * 64,
+                      "way": state.get("way") if r.random() < 0.9 else r.choice(("cuda", "metal", None))}
             (source / f"frames/{f:06}.png").write_bytes(data[:-9] if r.random() < 0.1 else data)
             (source / f"records/{f:06}.json").write_text(json.dumps(record))
         return source
@@ -694,12 +701,14 @@ class World:
                     raise Failure(f"nobody was told that {kept} was kept")
         for v in self.versions() if share else ():
             try:
-                now = json.loads((v / "scene.json").read_text(encoding="utf-8"))["frames_id"]
+                now, way = operator.itemgetter("frames_id", "way")(json.loads((v / "scene.json").read_text(encoding="utf-8")))
             except (OSError, ValueError, KeyError):
                 continue
-            ways = {share.drew(r) for r in share.have(v, 3, now).values()} - {None}
-            if len(ways) > 1:
-                raise Failure("one version holds pictures from elsewhere that were drawn in two ways")
+            there = share.have(v, 3, now).values()
+            if len({share.drew(r) for r in there} - {None}) > 1:
+                raise Failure("one version holds pictures from elsewhere that two kinds of code drew")
+            if odd := {r.get("way") or render.way_of(r["device"]) for r in there} - {way}:
+                raise Failure(f"a version drawn with {way} holds a picture drawn with {odd}")
         if not self.touched:
             kept = [p.relative_to(self.root).as_posix() for p in self.root.rglob("*-kept-*")]
             if kept:
@@ -761,6 +770,8 @@ def random_series(seed):
         elif luck < 0.65 and not calm:
             how = {"during": r.choice(["settings", "settings", "script", "add", "an early picture"]), **({"stops": r.choice(["cancel", "error"])} if r.random() < 0.3 else {})}
         steps.append((r.choice(ADDON), r.randrange(10**6), how))
+        if steps[-1][0] == "hand out" and not how:
+            steps += [("take in", r.randrange(10**6), {}) for _ in range(r.randint(0, 2))]
     return steps
 
 
@@ -829,7 +840,8 @@ def play(steps, tell=None):
             if tell:
                 tell(f"  at the end, {argv[0]} {argv[2]}: {code} {w.message()[:170]}")
             w.check(code)
-            if code != 0 and not (argv[2] != "latest" and "Make a new version from it" in w.message()):
+            others = "can't draw with metal" in w.message()       # it has a Mac's pictures: only Macs go on with it
+            if code != 0 and not (argv[2] != "latest" and ("Make a new version from it" in w.message() or others)):
                 raise Failure(f"no way on after it: {argv[0]} ends with {w.message()[:200]}")
         for v in w.versions():      # a scene made by hand can always be gone on with, if only as a copy
             blend = v / "scene.blend"

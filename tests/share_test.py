@@ -60,13 +60,13 @@ class Shared(Use):
         World.__init__(self, where, SMALL)
         self.more, self.n_into = more, 0
 
-    def pack(self, version=None, code=0, **k):
+    def pack(self, version=None, code=0, way="cuda", **k):
         """Returns the folder it was packed into."""
         self.n_into += 1
         into = self.top / f"into-{self.n_into}"
         into.mkdir()
         what = ["pack", version] if version else ["make", "--preset", "night", "--quality", "draft"]
-        assert self(*what, "--into", str(into), button=True, **k) == code, self.message()
+        assert self(*what, "--into", str(into), "--way", way, button=True, **k) == code, self.message()
         return into
 
     def told(self, version=1):
@@ -82,7 +82,7 @@ class Shared(Use):
         for f in frames:
             data = other.get("data") or png(state["size"], shade=f * 20 + int(by[0], 16))
             (source / f"frames/{f:06}.png").write_bytes(data)
-            record = {"frame": f, "sha256": hashlib.sha256(data).hexdigest(), "frames_id": state["frames_id"], "drawing": share.drawing(), "drawn_with": by}
+            record = {"frame": f, "sha256": hashlib.sha256(data).hexdigest(), "frames_id": state["frames_id"], "drawing": share.drawing(), "drawn_with": by, "way": state.get("way")}
             (source / f"records/{f:06}.json").write_text(json.dumps({**record, **other.get("record", {})}))
         return source
 
@@ -108,10 +108,11 @@ def test_the_whole_way(t):
     DRAWN.clear()           # the grey picture while the map was imported
     about, job = packed(into)
     v = w.v(1)
-    assert about == {"format": "sightline-share-packed", "version": 1, "drawing": share.drawing(), "missing": job["frames"]} and sorted(job["frames"]) == [1, 2, 3]
+    assert about == {"format": "sightline-share-packed", "version": 2, "drawing": share.drawing(), "way": "cuda", "missing": job["frames"]} and sorted(job["frames"]) == [1, 2, 3]
     assert sorted(p.relative_to(into).as_posix() for p in into.rglob("*") if p.is_file()) == [
         "job/inputs/base/textures/wall.png", "job/inputs/versions/001/scene.blend", "job/job.json", "packed.json"]
     assert (into / "job/inputs/versions/001/scene.blend").read_bytes() == (v / "scene.blend").read_bytes()
+    assert (job["version"], job["way"]) == (2, "cuda")
     assert v.name not in (into / "job/job.json").read_text() and job["scene"] == "inputs/versions/001/scene.blend"
     told = w.told()
     assert (told["scene"], told["status"], told["frames"]) == ("scene.blend", "partial", {"done": 0, "of": 3}) and w.read("progress.json")["version"] == v.name
@@ -142,7 +143,7 @@ def test_what_does_not_fit(t):
     size = w.read(f"versions/{w.v(1).name}/scene.json")["size"]
     good, wide = png(size), png([size[0] + 2, size[1]])
     wrong = [dict(record={"drawing": B}), dict(record={"frames_id": B}), dict(record={"sha256": B}), dict(record={"frame": 1}), dict(record={"frame": True}),
-             dict(record={"frame": 2.0}), dict(record={"drawn_with": "me"}), dict(record={"drawn_with": None}), dict(record={"note": "x" * 70_000}),
+             dict(record={"frame": 2.0}), dict(record={"drawn_with": "me"}), dict(record={"drawn_with": None}), dict(record={"way": "metal"}), dict(record={"way": None}), dict(record={"way": ["cuda"]}), dict(record={"note": "x" * 70_000}),
              dict(data=wide), dict(data=good[:-20]), dict(data=b"GIF89a"), dict(data=good + b"more"), dict(data=png(size, kind=(8, 2, 0, 0, 1)))]
     for n, how in enumerate(wrong):
         source = w.back([2], **how)
@@ -599,7 +600,7 @@ def test_after_an_update(t):
 
 
 def test_begun_with_optix(t):
-    """The job can't say yet which kind of card a clip has, so one that has OptiX pictures isn't sent, and a new one is CUDA's."""
+    """Nobody else draws with OptiX, so one that has such pictures isn't sent."""
     w = Shared(t)
     w.pack()
     assert w.read(f"versions/{w.v(1).name}/scene.json")["way"] == "cuda"
@@ -607,6 +608,106 @@ def test_begun_with_optix(t):
         assert w("make", "--preset", "fog", "--quality", "draft", "--frames", "1", button=True) == 0, w.message()
         w.pack("002", code=2)
         assert "OptiX" in w.message() and "Careful (CUDA)" in w.message() and len(w.frames(2)) == 1, w.message()
+
+
+def way(w, version=1):
+    return w.read(f"versions/{w.v(version).name}/scene.json")["way"]
+
+
+def test_the_card_is_away_for_now(t):
+    """While its driver is updated, say: the clip that is out stays what it is, and nothing is drawn with what is left."""
+    w = Shared(t)
+    w.pack()
+    for left in ("hip", "cpu"):
+        with mock.patch.dict(G["CARD"], finished=left, there=(left,)):
+            assert w("render", "001", button=True) == 2 and "can't draw with cuda" in w.message() and way(w) == "cuda" and not w.frames(), w.message()
+    assert "Took in 3" in w.collect(w.back([1, 2, 3]))
+    w.pack(way="metal")
+    with mock.patch.dict(G["CARD"], finished="cpu", there=("cpu",)):
+        assert w("render", "002", button=True) == 2 and way(w, 2) == "metal", w.message()
+
+
+def test_eevees_card_wasnt_noted(t):
+    """0.3.3 wrote only "eevee". A finished one is told as it is; one with a part of its pictures keeps them, and isn't sent."""
+    w = Shared(t)
+    for frames in (["--frames", "1-2"], []):
+        with mock.patch.dict(G["CARD"], finished="eevee"):
+            assert w("make", "--preset", "fog", "--quality", "draft", *frames, button=True) == 0, w.message()
+        number = f"{len(w.versions()):03}"
+        had = w.frames(int(number))
+        into = w.pack(number, code=2 if frames else 0)
+        assert any(into.iterdir()) != bool(frames) and way(w, int(number)) == "eevee" and w.frames(int(number)) == had and had, w.message()
+
+
+def test_the_button_for_a_new_import(t):
+    """`make --anew` imports the shot once more, tells no time that knows nothing of it, and the version there stays."""
+    w = Shared(t)
+    make = ("make", "--preset", "fog", "--quality", "draft")
+    assert w(*make, button=True) == 0, w.message()
+    first, count, told = w.frames(1), G["IMPORTS"][0], []
+    pace = folders.Folder.pace
+    with mock.patch.object(folders.Folder, "pace", lambda self, *a: (p := pace(self, *a), told.append(p.at))[0]):
+        assert w(*make, "--anew", button=True) == 0 and G["IMPORTS"][0] == count + 1, w.message()
+        assert w(*make[:2], "night", *make[3:], button=True) == 0 and G["IMPORTS"][0] == count + 1, w.message()
+    assert len(w.versions()) == 3 and w.frames(1) == first
+    assert told[0] < told[1], "it is told as if only the scene were opened"
+
+
+def test_an_older_version_after_a_new_import(t):
+    """One with a part of its pictures goes on as if nothing had been: after a new import that was cancelled or failed, and after a whole one."""
+    w = Shared(t)
+    assert w("make", "--preset", "fog", "--quality", "draft", "--frames", "1", button=True) == 0, w.message()
+    v = w.v(1)
+    base = lambda: {f.relative_to(w.root): f.read_bytes() for f in (w.root / "base").rglob("*") if f.is_file()}
+    held = lambda: {f: f.read_bytes() for f in (v / "scene.blend", v / "frames/000001.png", v / "settings.json")}
+    had, prepared, count = held(), base(), G["IMPORTS"][0]
+    for stops in ("cancel", "error"):
+        G["STOPS"].append(stops)
+        assert w("make", "--preset", "night", "--quality", "draft", "--anew", button=True) != 0 and base() == prepared and held() == had, w.message()
+        assert w("render", "001", "--frames", "2" if stops == "cancel" else "1-2", button=True) == 0 and held() == had, w.message()
+    second = (v / "frames/000002.png").read_bytes()
+    assert G["IMPORTS"][0] == count + 2
+    assert w("make", "--preset", "night", "--quality", "draft", "--anew", button=True) == 0 and base() != prepared and held() == had, w.message()
+    assert w("render", "001", button=True) == 0 and G["IMPORTS"][0] == count + 3 and held() == had, w.message()
+    third = (v / "frames/000003.png").read_bytes()
+    assert (v / "frames/000002.png").read_bytes() == second and third.split(b"|")[0] == second.split(b"|")[0], "drawn from another scene"
+
+
+def test_a_macs_clip(t):
+    """Drawn with Metal from its first picture to its last: this PC adds none, and makes the clip in the end."""
+    w = Shared(t)
+    into = w.pack(way="metal")
+    DRAWN.clear()
+    about, job = packed(into)
+    assert about["way"] == job["way"] == way(w) == "metal"
+    late = w.back([3])
+    assert "Took in 2" in w.collect(w.back([1, 2]))
+    assert w("render", "001", button=True) == 2 and "can't draw with metal" in w.message() and w.frames() == {1: A, 2: A}, w.message()
+    for asked in ("cuda", "metal"):
+        into = w.pack("001", code=2 if asked == "cuda" else 0, way=asked)
+        assert not any(into.iterdir()) if asked == "cuda" else packed(into)[0]["missing"] == [3], w.message()
+        assert asked == "metal" or "Apple's Metal" in w.message() and "never holds both" in w.message(), w.message()
+    w.collect(late)
+    assert w("render", "001", button=True) == 0 and w.told()["status"] == "done" and not DRAWN, (w.message(), DRAWN)
+    assert not any(w.pack("001", code=2).iterdir()) and packed(w.pack("001", way="metal"))[0]["missing"] == []
+
+
+def test_another_way_before_the_first_picture(t):
+    """Nothing came back yet: it takes the new way, and late pictures of the one before don't fit."""
+    w = Shared(t)
+    first = packed(w.pack())[1]
+    late = w.back([1, 2, 3])
+    then = packed(w.pack("001", way="metal"))[1]
+    assert (first["way"], then["way"]) == ("cuda", "metal") and first["frames_id"] != then["frames_id"] and way(w) == "metal"
+    assert "3 didn't fit" in w.collect(late) and not w.frames()
+    assert packed(w.pack("001"))[1] == first and "Took in 3" in w.collect(late), "back again: the same job, byte for byte"
+
+    # Or the player draws it here after all.
+    w.pack(way="metal")
+    late = w.back([1, 2, 3], version=2)
+    assert w("render", "002", "--frames", "1", button=True) == 0, w.message()
+    assert way(w, 2) == "cuda" and "3 didn't fit" in w.collect(late, version=2) and w.frames(2) == {1: None}
+    assert not any(w.pack("002", code=2, way="metal").iterdir()) and "NVIDIA's CUDA" in w.message(), w.message()
 
 
 def test_the_scene_is_told_at_once(t):

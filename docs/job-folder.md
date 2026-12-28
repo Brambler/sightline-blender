@@ -20,9 +20,10 @@ Every field is required and no other is allowed.
 
 | Field | |
 |---|---|
-| `format`, `version` | `"sightline-render-job"`, `1` |
+| `format`, `version` | `"sightline-render-job"`, `2`. Version 1 had no `way`, was never published and isn't read any more |
 | `blender` | The exact version the scene was made with, `"5.3.1"`. Refuse before taking any input if it isn't there |
 | `engine` | `"cycles"` or `"eevee"` |
+| `way` | `"cuda"` or `"metal"`: the kind of card **every** picture is drawn with, for Eevee too. Refuse before taking any input if this computer can't |
 | `scene` | The input to open |
 | `frames_id` | 64 hex digits: which scene a frame is of. Every record carries it |
 | `frames` | Frame numbers, in the order to draw them: kills, first, last and middle, then the rest |
@@ -49,7 +50,7 @@ Cycles writes its render time into the PNG, so the same frame never has the same
 ## Commands
 
 ```
-run pack <render folder> <version> --job <new folder>
+run pack <render folder> <version> --job <new folder> [--way metal]
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python run.py -- job <job folder> [--frames 1-60]
 run collect <render folder> <version> --job <job folder>
 ```
@@ -59,16 +60,17 @@ run collect <render folder> <version> --job <job folder>
 Sightline's `docs/addons.md`, "Sharing a render", says how a renderer hands a render over and takes it back; `worker/share.py` is our half; it lies outside `sightline_blender` because nothing in it changes a picture. The program's tasks `pack` and `collect` start
 
 ```
-run make <render folder> … --into <empty folder>          a new version, packed and not drawn
-run pack <render folder> <version> --into <empty folder>
+run make <render folder> … --into <empty folder> --way cuda          a new version, packed and not drawn
+run pack <render folder> <version> --into <empty folder> --way cuda
 run collect <render folder> <version> --pictures <folder>
 ```
 
-`<empty folder>` gets `job\` as above and `packed.json`: `drawing`, a sum of all code in `sightline_blender` (`share.drawing`; the program that draws works it out alike, and `tests/drawing-sample` holds a folder both are tested with), and `missing`, the frames to draw. What is different from the commands above:
+`<empty folder>` gets `job\` as above and `packed.json`: `drawing`, a sum of all code in `sightline_blender` (`share.drawing`; the program that draws works it out alike, and `tests/drawing-sample` holds a folder both are tested with), `way`, and `missing`, the frames to draw. What is different from the commands above:
 
 - The version goes by its number, `inputs/versions/001/`, and the scene as it is, byte for byte. Packed again it gives the same `job.json`.
 - **Not every scene leaves the PC.** Refused with a sentence of its own: one worked on by hand; one that reads anything but `.png`, `.jpg`, `.exr` and `.hdr`, or a file of another version; one drawn larger than the shot; one that names a SteamID, the shot or a folder of this PC; and a player's view without `names_looked_for` in `base/info.json`, which the import writes after it searched the scene for every name in the recording.
-- `<folder>` holds `frames/` and `records/`, each record with `frame`, `sha256`, `frames_id`, `drawing` and `drawn_with`. Everything else in one is ignored. A picture has to be one plain PNG of the job's size, and only its colours' notes are kept. What doesn't fit is counted and left.
+- **One clip, one kind of card.** A version keeps the `way` of its first picture that counts, wherever it was drawn, and `frames_id` stands for it (`folder.pictures_id`). Asked for another one, `pack` refuses before it writes anything. One without such a picture takes the way it is asked for, also when it was packed before; late pictures of that earlier job don't fit any more. This PC adds nothing to a clip drawn with Metal: `finish` only makes the video. If nothing came back at all, drawing it here makes it this PC's. One sent out for CUDA waits until this PC can draw with CUDA again.
+- `<folder>` holds `frames/` and `records/`, each record with `frame`, `sha256`, `frames_id`, `drawing`, `way` and `drawn_with`. One of another `way`, or without it, isn't taken. Everything else in one is ignored. A picture has to be one plain PNG of the job's size, and only its colours' notes are kept. What doesn't fit is counted and left.
 - A version never holds pictures from elsewhere with two `drawn_with`. This PC's own stay.
 - `collect` leaves the receipt at `partial`, also with every frame there. `finish` makes the clip.
 

@@ -54,6 +54,18 @@ def near(a, b):
     assert np.abs(np.asarray(a) - b).max() < 2e-5, (a, b)
 
 
+# ---- The two sides of a railing, one with the importer's copy of the material for its light from the ground; and two that only touch ----
+for name, parted in (("materials/railing.vmat", 4), ("materials/crate.vmat", 0)):
+    fresh()
+    for o, vmat in ((square("a", 0, 0, 32, 0.6), "materials/railing.vmat"), (square("b", 0, 0, 32, 0.6, down=True), name)):
+        paint = bpy.data.materials.new("railing (prop)")
+        paint["vmat"] = {"Name": vmat}
+        o.data.materials.append(None)
+        o.material_slots[0].link = "OBJECT"
+        o.material_slots[0].material = paint
+    did(cards=parted)
+    near(at(bpy.data.objects["a"])[:, 2], HAIR if parted else 0)
+
 # ---- Far out, where numbers are coarser, the two sides may be a little apart ----
 for far, gap in ((30, 5e-5), (90, 1.2e-4)):
     fresh()

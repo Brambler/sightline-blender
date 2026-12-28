@@ -20,7 +20,8 @@ from . import render
 from .files import Stop, file_of, from_sightline, open_scene, own, read_json, sha256, texts_in, write_json
 
 FORMAT = "sightline-render-job"
-FIELDS = {"format", "version", "blender", "engine", "scene", "frames_id", "frames", "fps", "size", "inputs"}
+WAYS = ("cuda", "metal")        # how other computers draw. Not OptiX: it can draw a picture differently (render.optix_first)
+FIELDS = {"format", "version", "blender", "engine", "way", "scene", "frames_id", "frames", "fps", "size", "inputs"}
 PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
 DEVICES = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)
 SUM = re.compile(r"[0-9a-f]{64}")
@@ -40,7 +41,7 @@ def whole(v, low=1, high=10**7):
 def read(root):
     """job.json with every field checked."""
     job = read_json(root / "job.json")
-    if not isinstance(job, dict) or job.get("format") != FORMAT or job.get("version") != 1:
+    if not isinstance(job, dict) or job.get("format") != FORMAT or job.get("version") != 2:
         raise Stop("This isn't a render job this version can read.")
     if set(job) != FIELDS:
         raise Stop(f"job.json has missing or unknown fields: {', '.join(sorted(set(job) ^ FIELDS))}.")
@@ -56,7 +57,7 @@ def read(root):
     frames, size = job["frames"], job["size"]
     if (not isinstance(frames, list) or not frames or not all(whole(f) for f in frames) or len(set(frames)) != len(frames)
             or not whole(job["fps"], 1, 1000) or not isinstance(size, list) or len(size) != 2
-            or not all(whole(v, 1, 16384) for v in size) or job["engine"] not in ("cycles", "eevee")
+            or not all(whole(v, 1, 16384) for v in size) or job["engine"] not in ("cycles", "eevee") or job["way"] not in WAYS
             or not isinstance(job["blender"], str) or not re.fullmatch(r"\d+\.\d+\.\d+", job["blender"])
             or not isinstance(job["frames_id"], str) or not SUM.fullmatch(job["frames_id"])):
         raise Stop("job.json has a value that isn't allowed.")
@@ -286,7 +287,7 @@ def pack(folder, version, out):
     shot = folder.shot_doc
     r = scene.render
     write_json(out / "job.json", {
-        "format": FORMAT, "version": 1, "blender": state["blender"],
+        "format": FORMAT, "version": 2, "blender": state["blender"], "way": state.get("way", "cuda"),
         "engine": "cycles" if r.engine == "CYCLES" else "eevee", "scene": f"inputs/{here}/scene.blend",
         "frames_id": state["frames_id"],
         "frames": render.order(list(range(1, shot["time"]["frames"] + 1)), [k["frame"] for k in shot["kills"]]),
@@ -316,7 +317,7 @@ def run(root, only, progress):
     size = [r.resolution_x * r.resolution_percentage // 100, r.resolution_y * r.resolution_percentage // 100]
     if size != job["size"] or (r.engine == "CYCLES") != (job["engine"] == "cycles"):
         raise Stop("The scene isn't set up as job.json says.")
-    device = render.use_gpu(careful=True)       # job.json can't say yet that a clip is drawn with OptiX, so none is sent that is
+    device = render.use_gpu(way=job["way"])
     if job["engine"] == "cycles" and bpy.context.scene.cycles.device == "CPU":
         raise Stop("This machine has no graphics card Cycles can use.")
     return render.render(root, only or job["frames"], [], job["frames_id"], progress, device)

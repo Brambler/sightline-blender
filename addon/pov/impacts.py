@@ -1,7 +1,7 @@
 """Where bullets land: CS2's own sparks, dots, dust, chips and holes, played from the particle files of the installed game (fx_sim.py) and
 shown one set per frame. The surface decides which: each map material names its own. The hole darkens or lightens what is behind it, so it
 sits in the wall's own light and shade. Pictures and numbers are read from the local game into `folder` and stay there."""
-import bpy,os,re,json,math,random,sys,time,numpy as np
+import bpy,os,re,json,math,random,subprocess,sys,time,numpy as np
 from mathutils import Vector,Quaternion,Matrix,Euler
 import fx_sim as F,game_files
 U=.0254
@@ -22,18 +22,26 @@ class Files:
     def __init__(s,folder,cli,pak): s.d,s.cli,s.pak,s.doc,s.pic=folder,str(cli),str(pak),{},{}; os.makedirs(folder,exist_ok=True)
     def fetch(s,names):
         miss=[n for n in dict.fromkeys(names) if not any(os.path.exists(os.path.join(s.d,p)) for p in(n,n[:-5]+'.png',n[:-5]+'.mks'))]
-        for k in range(0,len(miss),40): game_files.export(s.cli,s.pak,miss[k:k+40],s.d)
+        game_files.exports(s.cli,s.pak,miss,s.d)
     def read(s,n):
         if n not in s.doc:
             from blender_take_skins import parse_kv3
             s.fetch([n]); s.doc[n]=parse_kv3(open(os.path.join(s.d,n),encoding='utf-8-sig').read())
         return s.doc[n]
-    def tree(s,root):
-        """A file and its children, fetched one level at a time."""
-        todo=[root]; done=[]
+    def tree(s,*roots):
+        """Files and their children, fetched one level at a time."""
+        todo=list(roots); done=[]
         while todo:
             s.fetch(todo); done+=todo; todo=[c['m_ChildRef'] for n in todo for c in F.on(s.read(n),'Children') if c.get('m_ChildRef') and not any(k in c['m_ChildRef'] for k in('hit_darken','_cheap')) and c['m_ChildRef'] not in done]
         return done
+    def ahead(s,roots,more=(),skip=(),alone=()):
+        """What these effects are going to ask for, in a few runs of the reader. Asked for one by one, a computer's first player's view took 100 runs and as many seconds.
+        `alone`: effects without what they set off. `more`: other files. Nothing depends on this: what isn't there afterwards is fetched when it is needed."""
+        try:
+            s.fetch([*roots,*alone])
+            R_=[r for n in dict.fromkeys([*s.tree(*dict.fromkeys(roots)),*alone]) if not any(k in n for k in skip) for r in F.on(s.read(n),'Renderers')]
+            s.fetch([*more,*(x for r in R_ for x in(F.texture(r),(F.wisps(r,0.,0.) or [None])[0]) if x)])
+        except (OSError,ValueError,LookupError,TypeError,AttributeError,subprocess.SubprocessError) as e: print('ONE effects not read ahead:',type(e).__name__,str(e)[:200])
     def chips(s,name='models/particle/flecks3.vmdl'):
         """CS2's stone chips: [(corners in units, triangles, normals, colours)]"""
         if hasattr(s,'lumps'): return s.lumps
@@ -66,7 +74,8 @@ def sheet(file,most=256):
     if not os.path.exists(out):
         I=[bpy.data.images.load(str(p)) for p in P]; h=[min(max(i.size[k] for i in I),most) for k in(0,1)]; A=np.zeros((h[1]*w,h[0]*w,4),'f4')
         for k,i in enumerate(I):
-            tuple(i.size)==tuple(h) or i.scale(*h); a=np.empty(h[0]*h[1]*4,'f4'); i.pixels.foreach_get(a); r,c=divmod(k,w); r=w-1-r; A[r*h[1]:(r+1)*h[1],c*h[0]:(c+1)*h[0]]=a.reshape(h[1],h[0],4); bpy.data.images.remove(i)   # Blender counts rows from the bottom
+            tuple(i.size)==tuple(h) or i.scale(*h); a=np.empty(h[0]*h[1]*4,'f4'); i.pixels.foreach_get(a); r,c=divmod(k,w); r=w-1-r; A[r*h[1]:(r+1)*h[1],c*h[0]:(c+1)*h[0]]=a.reshape(h[1],h[0],4); i.buffers_free()   # Blender counts rows from the bottom
+        bpy.data.batch_remove(I)   # one by one, each looks through the whole scene for who uses it
         o=bpy.data.images.new('sheet',h[0]*w,h[1]*w,alpha=True); o.alpha_mode='CHANNEL_PACKED'; o.pixels.foreach_set(A.ravel()); o.filepath_raw=out; o.file_format='PNG'; o.save(); bpy.data.images.remove(o)
     i=bpy.data.images.load(out,check_existing=True); i.alpha_mode='CHANNEL_PACKED'; return i,w,[len(q) for q in S]
 def lin(c): return [x/12.92 if x<=.04045 else ((x+.055)/1.055)**2.4 for x in c]
@@ -381,11 +390,14 @@ def add(file,Q,S,local,extras=None,W=None,X=None):
     for (f,_),b in zip(d['shots'],found):
         M=at(f); B.append(b or dict(frame=f,dir=-(M.to_3x3().col[2]).normalized(),**{'from':M.translation.copy()}))
     print('ONE bullets from the demo',sum(b is not None for b in found),'of',len(B),'picture is',off,'ticks ahead')
-    L=[None]*len(B); hurt=[]
+    L=[None]*len(B); hurt=[]; decal='materials/decals/%s.vmat'
     if W and W['on'] and W['cs2']:   # who was hit: the player nearest the bullet's line
         import hits; who={x['frame']:x['players'] for x in d['hits']}
         for b in B:
             if b['frame'] in who: a,p=hits.victim(b['from'],b['dir'],who[b['frame']],source_position); v=(p-b['from']).normalized(); hurt.append(dict(frame=b['frame'],at=p-v*8*U,dir=v)); print('ONE player hit at',b['frame'],'%.1f degrees off, %.1f m away'%(a,(p-b['from']).length))
+    # which surface each bullet hits is only known later, so all are read; they stay for every later shot
+    if B: files.ahead([f'particles/impact_fx/{fx}.vpcf' for fx,_ in KINDS.values()]*bool(Q['on'] and Q['particles'])+['particles/blood_impact/blood_impact_med.vpcf']*bool(hurt),
+                      [decal%n for _,p in KINDS.values() for n,_ in p]*bool(Q['on'] and Q['holes'])+[decal%('blood/blood_decals_'+n) for n in BLOOD]*bool(hurt)+[v[0] for v in MARKS.values()]*bool(S['on'] and E.get('marks')),('screen','flash'))
     if (Q['on'] or hurt) and B: L=build(scene,B if Q['on'] else [],Q,files,light_at(local,scene),skip,blood=hurt,W=W) if Q['on'] else (build(scene,[],Q,files,light_at(local,scene),skip,blood=hurt,W=W),L)[1]
     if S['on']: scorch(scene,[dict(kind=m['kind'],frame=m['tick']+off-scene['mvm_demo_in_tick']+1,at=source_position(m['at'])) for m in E.get('marks',[]) if m['tick']+off-scene['mvm_demo_in_tick']<=scene.frame_end],S,files,skip|{o.name for o in bpy.data.collections['Bullet impacts'].objects} if 'Bullet impacts' in bpy.data.collections else skip)
     if X and X['on']:   # blasts, also one that went off just before the clip

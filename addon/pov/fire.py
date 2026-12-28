@@ -111,6 +111,7 @@ def add(scene,file,files,Q,E,extras=None,tell=None,light=None,only=None):
     for o in old: o.hide_render=True; o.animation_data_clear(); o.hide_render=True   # the importer's own flames
     turn=SOURCE_TO_BLENDER.to_3x3(); back=turn.inverted(); at=impacts.camera_path(scene); R=random.Random(E['seed']); doc={}
     sort={'%s-%s'%(x['entity'],x['serial']):'incendiary_' if x['incendiary'] else 'molotov_' for x in K}   # CS2 draws the two with files of their own
+    own=sorted({sort.get(k,'molotov_') for k in P}); files.ahead([FX+o+'explosion.vpcf' for o in own]*bool(E['burst']),skip=SKIP,alone=[FX+o+k+'.vpcf' for o in own for k in(*PATCH,*BETWEEN,*EDGE)])
     col=bpy.data.collections.new('Recorded fire flames'); (scene.collection.children.get('Effects') or scene.collection).children.link(col); born=[]; bursts=[]; lamps=[]
     def metres(v): return turn@Vector(v)
     def source_view(at,t):

@@ -14,18 +14,28 @@ pub enum Task {
     /// here: it is written into that empty folder for other computers.
     Make {
         quick: bool,
-        into: Option<PathBuf>,
+        into: Option<Away>,
         /// Preset ids, in the order of the kinds.
         look: Vec<String>,
         quality: Option<String>,
         settings: Value,
+        /// The shot is imported again, though the folder has its scene.
+        anew: bool,
     },
     /// The frames this version lacks, as it was made.
     Finish(String),
-    /// This version, as it was made, written into that empty folder.
-    Pack { version: String, into: PathBuf },
+    /// This version, as it was made, for other computers.
+    Pack { version: String, into: Away },
     /// The pictures other computers drew for this version, in that folder.
     Collect { version: String, from: PathBuf },
+}
+
+/// The empty folder a version is written into for other computers, and the kind
+/// of card all of them draw it with.
+#[derive(Debug, PartialEq)]
+pub struct Away {
+    pub folder: PathBuf,
+    pub way: &'static str,
 }
 
 #[derive(Debug, PartialEq)]
@@ -90,7 +100,7 @@ fn new_version(
     home: &Path,
     data: Option<&Path>,
     quick: bool,
-    into: Option<PathBuf>,
+    into: Option<Away>,
 ) -> Result<Task, String> {
     let doc = read_json(&home.join("settings.json"))?;
     let mut look = Vec::new();
@@ -120,12 +130,18 @@ fn new_version(
         s => s.clone(),
     };
     schema::check(&doc, &settings)?;
+    let anew = match &r["anew"] {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        _ => return Err("anew is neither true nor false.".into()),
+    };
     Ok(Task::Make {
         quick,
         into,
         look,
         quality,
         settings,
+        anew,
     })
 }
 
@@ -133,6 +149,19 @@ fn new_version(
 fn full_path(v: &Value, what: &str) -> Result<PathBuf, String> {
     let path = v.as_str().map(PathBuf::from).filter(|p| p.is_absolute());
     path.ok_or_else(|| format!("{what} isn't a full path."))
+}
+
+fn away(pack: &Value) -> Result<Away, String> {
+    let way = match pack["way"].as_str() {
+        Some("cuda") => "cuda",
+        Some("metal") => "metal",
+        _ => return Err(
+            "Only computers with an NVIDIA card (CUDA) and Macs (Metal) can draw parts of a clip."
+                .into(),
+        ),
+    };
+    let folder = full_path(&pack["into"], "pack's folder")?;
+    Ok(Away { folder, way })
 }
 
 /// `home` is the add-on's folder, `data` the player's own presets' parent.
@@ -151,6 +180,7 @@ pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, 
             "look",
             "quality",
             "settings",
+            "anew",
             "paths",
             "recording",
             "recording_ahead",
@@ -189,12 +219,11 @@ pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, 
             if t.len() == 1 && t.contains_key("pack") && t["pack"]["version"].is_null() =>
         {
             let pack = &t["pack"];
-            only(pack, "pack", &["version", "into"])?;
+            only(pack, "pack", &["version", "into", "way"])?;
             if pack.get("version").is_none() {
                 return Err("pack doesn't say which version.".into());
             }
-            let into = full_path(&pack["into"], "pack's folder")?;
-            new_version(r, home, data, false, Some(into))?
+            new_version(r, home, data, false, Some(away(pack)?))?
         }
         Value::Object(t) if t.len() == 1 => {
             let (name, about) = t.iter().next().expect("one");
@@ -203,7 +232,7 @@ pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, 
                 name,
                 match name.as_str() {
                     "finish" => &["version"],
-                    "pack" => &["version", "into"],
+                    "pack" => &["version", "into", "way"],
                     "collect" => &["version", "from"],
                     _ => return Err(format!("This add-on doesn't know the task {name}.")),
                 },
@@ -212,6 +241,9 @@ pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, 
                 return Err(
                     "A version is finished as it was made, without a look of its own.".into(),
                 );
+            }
+            if !r["anew"].is_null() {
+                return Err("Only a new version can be prepared again.".into());
             }
             if recording.is_some() {
                 return Err(
@@ -225,7 +257,7 @@ pub fn understand(r: &Value, home: &Path, data: Option<&Path>) -> Result<Asked, 
                 "finish" => Task::Finish(version),
                 "pack" => Task::Pack {
                     version,
-                    into: full_path(&about["into"], "pack's folder")?,
+                    into: away(about)?,
                 },
                 _ => Task::Collect {
                     version,
@@ -270,13 +302,14 @@ mod tests {
             mut look,
             quality,
             settings,
+            anew,
         } = a.task
         else {
             panic!()
         };
         look.sort();
         assert_eq!((quick, look), (false, vec!["film".into(), "night".into()]));
-        assert_eq!(into, None);
+        assert_eq!((into, anew), (None, false));
         assert_eq!(
             (quality.as_deref(), settings),
             (Some("good"), json!({"light": {"height": 10}}))
@@ -293,6 +326,28 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_new_version_can_have_the_shot_prepared_again() {
+        let ask = |task: Value, anew: Value| {
+            let mut r = good();
+            (r["task"], r["anew"]) = (task, anew);
+            understand(&r, &addon(), None).map(|a| matches!(a.task, Task::Make { anew: true, .. }))
+        };
+        for task in ["make", "preview"] {
+            assert_eq!(ask(json!(task), json!(true)), Ok(true));
+            assert_eq!(ask(json!(task), json!(false)), Ok(false));
+            assert!(ask(json!(task), json!("yes")).is_err());
+        }
+        // A version that is there is finished from its own scene.
+        let mut r = good();
+        (r["task"], r["anew"]) = (json!({"finish": {"version": "001-dusk"}}), json!(true));
+        (r["look"], r["settings"], r["quality"]) = (json!({}), json!({}), Value::Null);
+        let why = understand(&r, &addon(), None).map(|_| ()).unwrap_err();
+        assert!(why.contains("prepared again"), "{why}");
+        r["anew"] = Value::Null;
+        assert!(understand(&r, &addon(), None).is_ok());
     }
 
     #[test]
@@ -355,7 +410,7 @@ mod tests {
         let ask = |r: &Value| understand(r, &addon(), None);
         // A new one, as make begins it: with a look, and maybe a recording.
         let mut r = good();
-        r["task"] = json!({"pack": {"version": null, "into": folder}});
+        r["task"] = json!({"pack": {"version": null, "into": folder, "way": "cuda"}});
         r["recording"] = json!("C:\\Sightline\\recordings\\ab\\view-1");
         r["recording_ahead"] = json!(56);
         let a = ask(&r).unwrap();
@@ -369,7 +424,11 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!((into, look.len()), (folder.into(), 2));
+        let away = |way| Away {
+            folder: folder.into(),
+            way,
+        };
+        assert_eq!((into, look.len()), (away("cuda"), 2));
         // One that is there, and what came back for it: as it was made.
         let plain = |task: Value| {
             json!({"format": "sightline-render-request", "request": 1, "task": task,
@@ -378,12 +437,12 @@ mod tests {
         let version = || "001-night".to_owned();
         assert_eq!(
             ask(&plain(
-                json!({"pack": {"version": "001-night", "into": folder}})
+                json!({"pack": {"version": "001-night", "into": folder, "way": "metal"}})
             ))
             .map(|a| a.task),
             Ok(Task::Pack {
                 version: version(),
-                into: folder.into()
+                into: away("metal")
             })
         );
         assert_eq!(
@@ -397,12 +456,17 @@ mod tests {
             })
         );
         for bad in [
-            json!({"pack": {"version": "001-night"}}),
-            json!({"pack": {"into": folder}}),
-            json!({"pack": {"version": "../x", "into": folder}}),
-            json!({"pack": {"version": 1, "into": folder}}),
-            json!({"pack": {"version": null, "into": "into"}}),
-            json!({"pack": {"version": null, "into": folder, "also": 1}}),
+            json!({"pack": {"version": "001-night", "way": "cuda"}}),
+            json!({"pack": {"into": folder, "way": "cuda"}}),
+            json!({"pack": {"version": "../x", "into": folder, "way": "cuda"}}),
+            json!({"pack": {"version": 1, "into": folder, "way": "cuda"}}),
+            json!({"pack": {"version": null, "into": "into", "way": "cuda"}}),
+            json!({"pack": {"version": null, "into": folder, "way": "cuda", "also": 1}}),
+            json!({"pack": {"version": null, "into": folder}}),
+            json!({"pack": {"version": "001-night", "into": folder}}),
+            json!({"pack": {"version": "001-night", "into": folder, "way": "optix"}}),
+            json!({"pack": {"version": "001-night", "into": folder, "way": "--way"}}),
+            json!({"collect": {"version": "001-night", "from": folder, "way": "cuda"}}),
             json!({"pack": null}),
             json!({"collect": {"version": null, "from": folder}}),
             json!({"collect": {"version": "001-night", "into": folder}}),

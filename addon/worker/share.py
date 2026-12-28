@@ -64,25 +64,35 @@ def of_the_player(folder, version):
     return blend.is_file() and folder.by_hand(version) and not own(folder.root).mine(blend)
 
 
-def careful(way):
-    """The other computers draw with CUDA or Metal, whatever the settings say, so a clip that is shared is drawn that way here too."""
-    return way if way else render.way_of(render.use_gpu(careful=True))
+def begin(folder, version, way, done, code=None):
+    """Before a version goes to other computers, all of which draw in this `way`: which pictures of it still count. Returns its state. It stays that
+    way, also when this PC draws the next one before any came back. One with no picture that counts takes the way, whatever it had; then late pictures
+    of the way before don't fit any more. `done`: it is finished, so there is nothing to draw."""
+    frames, state = folder.shot_doc["time"]["frames"], read_json(version / "scene.json")
+    if state.get("shared") and state.get("way") != way and not have(version, frames, state["frames_id"]):
+        write_json(version / "scene.json", {k: v for k, v in state.items() if k != "shared"})
 
-
-def begin(folder, version, done, code=None):
-    """Before a version goes to other computers: which pictures of it still count, and with what the rest is drawn. Returns its state. It stays that
-    way, also when this PC draws the next one before any came back. `done`: it is finished, so there is nothing to draw."""
-    state = folder.go_on(version, folder.shot_doc["time"]["frames"], None if done else code, careful)
-    if state.get("way") == "optix" and not done:
-        raise Stop("This version was begun with NVIDIA's OptiX, and the other computers can't go on with that yet, so it is drawn on this PC only. "
-                   f"To share it, make a new version with {render.CAREFUL} as its graphics card.")
+    def same(kept):
+        if kept not in (None, way) and not (done and kept == "eevee"):      # "eevee": 0.3.3 didn't note which card
+            raise other_way(kept, way)
+        return way
+    state = folder.go_on(version, frames, None if done else code, same)
+    same(state.get("way"))          # one with every picture there wasn't asked
     if not done and not state.get("shared"):
         write_json(version / "scene.json", state := {**state, "shared": True})
     return state
 
 
-def pack(folder, version, into, local, job):
-    """Make the version's scene if there is none, and write packed.json and job/ into the empty folder `into`. Returns the job."""
+def other_way(kept, way):
+    if kept == "optix":
+        return Stop("This version was begun with NVIDIA's OptiX, and the other computers don't draw with that, so it is drawn on this PC only. "
+                    f"To share it, make a new version with {render.CAREFUL} as its graphics card.")
+    return Stop(f"This version has pictures drawn with {render.NAMES.get(kept, kept)}, and the computers you chose draw with {render.NAMES.get(way, way)}. "
+                "The two can differ a little, so one clip never holds both. Choose a computer of the same kind, or make a new version.")
+
+
+def pack(folder, version, into, way, local, job):
+    """Make the version's scene if there is none, and write packed.json and job/ into the empty folder `into`, to be drawn in this `way`. Returns the job."""
     if of_the_player(folder, version):
         raise Stop(BY_HAND)
     state, _ = folder.scene(version, local, job)
@@ -92,14 +102,14 @@ def pack(folder, version, into, local, job):
     job.step("pack", "Getting the clip ready for the other computers")
     job.places.append(into)
     code, frames, done = drawing(), folder.shot_doc["time"]["frames"], finished(version)
-    state = begin(folder, version, done, code)
+    state = begin(folder, version, way, done, code)
     try:
-        packed = write_job(folder, version, state, into / "job", job)
+        packed = write_job(folder, version, {**state, "way": way}, into / "job", job)
         there = have(version, frames, state["frames_id"])
         missing = [] if done else [f for f in packed["frames"] if there.get(f, {}).get("drawing", code) != code or f not in there]
         if not if_whole(version / "receipt.json"):
             folder.receipt(version, len(there))
-        write_json(into / "packed.json", {"format": "sightline-share-packed", "version": 1, "drawing": code, "missing": missing})
+        write_json(into / "packed.json", {"format": "sightline-share-packed", "version": 2, "drawing": code, "way": way, "missing": missing})
     except BaseException:
         shutil.rmtree(into / "job", ignore_errors=True)
         raise
@@ -152,8 +162,8 @@ def write_job(folder, version, state, out, job):
         inputs.append({"path": to, "size": target.stat().st_size, "sha256": found})
     scene = f"inputs/versions/{number}/scene.blend"
     write_json(out / "job.json", {
-        "format": parcel.FORMAT, "version": 1, "blender": state["blender"], "engine": "cycles" if r.engine == "CYCLES" else "eevee", "scene": scene,
-        "frames_id": state["frames_id"], "frames": render.order(list(range(1, shot["time"]["frames"] + 1)), [k["frame"] for k in shot["kills"]]),
+        "format": parcel.FORMAT, "version": 2, "blender": state["blender"], "engine": "cycles" if r.engine == "CYCLES" else "eevee", "way": state["way"],
+        "scene": scene, "frames_id": state["frames_id"], "frames": render.order(list(range(1, shot["time"]["frames"] + 1)), [k["frame"] for k in shot["kills"]]),
         "fps": shot["time"]["fps"], "size": size, "inputs": inputs})
     if (out / "job.json").stat().st_size > MOST_JOB:
         raise Stop("This shot's list of files is too long for the other computers, so it is drawn on this PC only.")
@@ -196,16 +206,17 @@ MOST_RECORD = 64 * 1024
 COLOURS = {b"cICP": 4, b"sRGB": 1, b"gAMA": 4, b"cHRM": 32, b"pHYs": 9}      # which colours are meant; every other note is left out
 
 
-def record_of(path, frame, frames_id, code):
-    """Its five fields if they fit, else None. Nothing else in it is looked at. Busy if it can't be read right now."""
+def record_of(path, frame, state, code):
+    """What it says if its six fields fit, else None. Nothing else in it is looked at. Busy if it can't be read right now."""
     data = patient(lambda: path.read_bytes() if path.stat().st_size <= MOST_RECORD else b"", f"A record from another computer, {path.name},")
     try:
         r = json.loads(data)
     except (ValueError, RecursionError):
         return None
-    ok = (isinstance(r, dict) and type(r.get("frame")) is int and r["frame"] == frame and r.get("frames_id") == frames_id and r.get("drawing") == code
+    ok = (isinstance(r, dict) and type(r.get("frame")) is int and r["frame"] == frame and r.get("frames_id") == state["frames_id"] and r.get("drawing") == code
+          and isinstance(r.get("way"), str) and r["way"] == state.get("way")
           and all(isinstance(r.get(k), str) and parcel.SUM.fullmatch(r[k]) for k in ("sha256", "drawn_with")))
-    return {k: r[k] for k in ("sha256", "drawing", "drawn_with")} if ok else None
+    return {k: r[k] for k in ("sha256", "drawing", "way", "drawn_with")} if ok else None
 
 
 def clean_picture(data, size):
@@ -274,18 +285,18 @@ def take_in(folder, version, source, job):
     pairs = {f: p for f, p in pairs.items() if all(x.is_file() and not x.is_symlink() for x in p)}
     if state is None:
         return 0, len(pairs)
-    told = {f: r for f, (_, note) in pairs.items() if (r := record_of(note, f, state["frames_id"], code))}
+    told = {f: r for f, (_, note) in pairs.items() if (r := record_of(note, f, state, code))}
     there = have(version, frames, state["frames_id"])
     before = {f: r for f, r in there.items() if drew(r)}
-    # A version never holds pictures from elsewhere that were drawn in two ways. If two ways came together, the one with more pictures goes in.
+    # A version never holds pictures from elsewhere that two kinds of code drew. If two came together, the one with more pictures goes in.
     wanted = {f: r for f, r in told.items() if f not in there or drew(there[f])}
     count = collections.Counter(r["drawn_with"] for r in wanted.values())
     for r in before.values():
         if drew(r) in count:
             count[drew(r)] += 1
-    way = max(sorted(count), key=count.get) if count else None
-    todo = [f for f, r in wanted.items() if r["drawn_with"] == way and not (f in there and drew(there[f]) == way and there[f].get("drawing") == code)]
-    odd = len(pairs) - len(told) + sum(r["drawn_with"] != way for r in wanted.values())
+    by = max(sorted(count), key=count.get) if count else None
+    todo = [f for f, r in wanted.items() if r["drawn_with"] == by and not (f in there and drew(there[f]) == by and there[f].get("drawing") == code)]
+    odd = len(pairs) - len(told) + sum(r["drawn_with"] != by for r in wanted.values())
     ours, new = own(folder.root), 0
     for kind in ("frames", "records"):
         (version / kind).mkdir(exist_ok=True)
@@ -300,9 +311,9 @@ def take_in(folder, version, source, job):
                     odd += 1
                     continue
                 if not new:         # not before one is known to be good
-                    for old in (n for n, r in before.items() if drew(r) != way):
+                    for old in (n for n, r in before.items() if drew(r) != by):
                         drop(version, old)
-                put(ours, version, f, part, {"drawing": code, "drawn_with": way, "blender": state["blender"], "recipe": state["frames_id"],
+                put(ours, version, f, part, {"drawing": code, "drawn_with": by, "way": told[f]["way"], "blender": state["blender"], "recipe": state["frames_id"],
                                              "brightness": looked[0], "spread": looked[1], "device": "another computer"})
             finally:
                 part.unlink(missing_ok=True)

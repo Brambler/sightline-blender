@@ -18,9 +18,11 @@ below. Anything else raises Unsupported and the model keeps its plain material.
 Not rebuilt: stickers, charms, the pearlescent and glitter lighting terms, and a paint's own normal map.
 """
 
+from concurrent.futures import ThreadPoolExecutor  # Sightline
 import hashlib
 import json
 import math
+import os  # Sightline
 from pathlib import Path
 import re
 import struct
@@ -34,6 +36,11 @@ from sightline_blender.short import MOST, fits, put, room  # Sightline: see sour
 
 DEFAULT_SIZE = 2048
 STRIP_ROWS = 128
+PIECE_TEXELS = 131072       # Sightline: painted in one go
+PIECES = 4                  # Sightline: side by side; more only wait for the memory (a glove: 31 s one by one, 13 with four, 16 with eight smaller ones)
+SAMPLES_AT_ONCE = 16384     # Sightline: texels read from a texture in one go
+TEXEL_BYTES = 10240         # Sightline: what painting one texel takes, for as long as its piece is painted (measured: 8.8 KB)
+MEMORY_LEFT = 4 * 1024**3   # Sightline: what stays free for the rest
 
 
 class Unsupported(ValueError):
@@ -752,7 +759,7 @@ class Texture:
 
 def _address(index, size, mode):
     if mode == "wrap":
-        return np.mod(index, size)
+        return index & (size - 1) if size & (size - 1) == 0 else np.mod(index, size)
     if mode == "mirror":
         period = np.mod(index, 2 * size)
         return np.where(period >= size, 2 * size - 1 - period, period)
@@ -761,24 +768,40 @@ def _address(index, size, mode):
 
 def sample(texture, coordinates):
     """Bilinear sample of the top mip. Row 0 of the pixels is v = 0."""
+    # Sightline: in blocks the processor's own memory holds, four channels copied as one number, and mixed in place. Half of a finish's time is here.
     coordinates = np.atleast_2d(np.asarray(coordinates, dtype=np.float64))
-    height, width = texture.pixels.shape[:2]
+    height, width, channels = texture.pixels.shape
+    flat = texture.pixels.reshape(-1, channels)
     if len(texture.address) > 2 and texture.address[2] == "point":
         column = _address(np.floor(coordinates[:, 0] * width).astype(np.int64), width, texture.address[0])
         row = _address(np.floor(coordinates[:, 1] * height).astype(np.int64), height, texture.address[1])
-        return texture.pixels.reshape(-1, texture.pixels.shape[2])[row * width + column]
-    x = coordinates[:, 0] * width - 0.5
-    y = coordinates[:, 1] * height - 0.5
-    x0, y0 = np.floor(x), np.floor(y)
-    fx = (x - x0).astype(np.float32)[:, None]
-    fy = (y - y0).astype(np.float32)[:, None]
-    x0, y0 = x0.astype(np.int64), y0.astype(np.int64)
-    columns = [_address(x0 + step, width, texture.address[0]) for step in (0, 1)]
-    rows = [_address(y0 + step, height, texture.address[1]) for step in (0, 1)]
-    flat = texture.pixels.reshape(-1, texture.pixels.shape[2])
-    top = flat[rows[0] * width + columns[0]] * (1 - fx) + flat[rows[0] * width + columns[1]] * fx
-    bottom = flat[rows[1] * width + columns[0]] * (1 - fx) + flat[rows[1] * width + columns[1]] * fx
-    return top * (1 - fy) + bottom * fy
+        return flat[row * width + column]
+    whole = flat.view(np.complex128)[:, 0] if channels == 4 else None
+    out = np.empty((len(coordinates), channels), np.float32)
+
+    def fetch(texels):
+        return flat.take(texels, axis=0) if whole is None else whole.take(texels).view(np.float32).reshape(-1, 4)
+
+    for start in range(0, len(out), SAMPLES_AT_ONCE):
+        x = coordinates[start:start + SAMPLES_AT_ONCE, 0] * width - 0.5
+        y = coordinates[start:start + SAMPLES_AT_ONCE, 1] * height - 0.5
+        x0, y0 = np.floor(x), np.floor(y)
+        fx = (x - x0).astype(np.float32)[:, None]
+        fy = (y - y0).astype(np.float32)[:, None]
+        x0, y0 = x0.astype(np.int64), y0.astype(np.int64)
+        columns = [_address(x0 + step, width, texture.address[0]) for step in (0, 1)]
+        lines = []
+        for step in (0, 1):
+            row = _address(y0 + step, height, texture.address[1]) * width
+            line, right = fetch(row + columns[0]), fetch(row + columns[1])
+            line *= 1 - fx
+            right *= fx
+            line += right
+            lines.append(line)
+        lines[0] *= 1 - fy
+        lines[1] *= fy
+        np.add(*lines, out=out[start:start + SAMPLES_AT_ONCE])
+    return out
 
 
 def _vector(size):
@@ -1233,8 +1256,17 @@ def evaluate_shader(vertex_source, pixel_source, values, parameters, load_pixels
 
     result = np.empty((size, size, 4), dtype=np.uint8)
     across = (np.arange(size, dtype=np.float32) + 0.5) / size
-    for start in range(0, size, rows):
-        stop = min(size, start + rows)
+
+    # Sightline: a strip is painted in pieces, several at once. dFdy looks one row down, and in a strip's last row at the
+    # change above it: a piece takes the rows it looks at along, and none past its strip.
+    down_too = min(2, pixel_source.count('dFdy'))    # a change of a change: two rows; none looks further
+    height = max(1, PIECE_TEXELS // size)
+
+    def piece(place):
+        first, top, end = place
+        keep = min(end, first + height)
+        stop = min(end, keep + down_too)
+        start = max(top, first - 1) if down_too and stop - first < 2 else first
         down = (np.arange(start, stop, dtype=np.float32) + 0.5) / size
         coordinates = np.stack(np.meshgrid(across, down), axis=-1).reshape(-1, 2)
         count = len(coordinates)
@@ -1253,8 +1285,21 @@ def evaluate_shader(vertex_source, pixel_source, values, parameters, load_pixels
         color = np.broadcast_to(np.asarray(shaded[output], dtype=np.float32), (count, 4))
         # The target is an sRGB texture: the color is encoded on write, alpha is stored as is.
         stored = np.concatenate([linear_to_srgb(color[:, :3]), np.clip(np.nan_to_num(color[:, 3:]), 0.0, 1.0)], axis=-1)
-        result[start:stop] = np.rint(stored * 255.0).astype(np.uint8).reshape(stop - start, size, 4)
+        painted = np.rint(stored * 255.0).astype(np.uint8).reshape(stop - start, size, 4)
+        result[first:keep] = painted[first - start:keep - start]
+
+    places = [(first, top, min(size, top + rows)) for top in range(0, size, rows)
+              for first in range(top, min(size, top + rows), height)]
+    with ThreadPoolExecutor(pieces_at_once((height + down_too) * size, len(places))) as pool:
+        list(pool.map(piece, places))
     return result
+
+
+def pieces_at_once(texels, most):    # Sightline
+    """How many pieces to paint side by side: each needs memory of its own, and none reads another."""
+    from sightline_blender.files import free_memory
+    room = int(((free_memory() or 0) - MEMORY_LEFT) // (texels * TEXEL_BYTES))
+    return max(1, min(most, (os.cpu_count() or 2) - 2, PIECES, room))
 
 
 def write_png(path, pixels):

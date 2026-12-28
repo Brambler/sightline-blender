@@ -92,7 +92,8 @@ def imported(render_dir, local, job, base, shot, scratch):
     """`import_shot`, or what it left when the last try stopped after it. The import is most of the wait."""
     if pov.wanted(shot):    # nothing is left behind: its smoke is in files beside it, and the recording is still there
         return pov.import_shot(render_dir, shot, local, job, base, importer), render_dir / ".imported"
-    made = digest(json.dumps(base, sort_keys=True), "stored light, eyes, probes first", *map(stamp, game_files(local, shot["map"])),
+    addon = Path(__file__).resolve().parents[2]
+    made = digest(json.dumps(base, sort_keys=True), *(sha256(f) for f in sorted(addon.rglob("*.py"))), *map(stamp, game_files(local, shot["map"])),
                   *(sha256(f) for f in sorted((render_dir / "shot").iterdir())), bpy.app.version_string)
     # It names this PC's folders, so it stays out of the render folder where there is another place.
     ours = local.get("cache") and (Path(local["cache"]) / MARK).is_file()

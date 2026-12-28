@@ -494,15 +494,38 @@ def test_which_card(t):
         r.AUTO_OPTIX = auto
         assert way(*both) == ("optix" if auto else "cuda") and way(*both, parted=None) == "cuda" and way(*both, preview=True) == "optix"
         assert way(*both, card="cuda", preview=True) == "cuda" and way(*both, card="optix", parted=None) == "optix"
-        assert way(*both, card="optix", careful=True) == way("CUDA", card="optix") == "cuda" and way("METAL") == "metal" and way() == "cpu"
+        assert way("CUDA", card="optix") == "cuda" and way("METAL") == "metal" and way() == "cpu"
         assert way(*both, way="cuda", card="optix") == "cuda" and way(*both, way="optix", card="cuda") == "optix" and way(*both, way="cpu") == "cpu"
     for here, wanted in ((("CUDA",), "optix"), (("METAL",), "cuda"), ((), "metal")):
         try:
             way(*here, way=wanted)
         except files.CardFailed as error:
-            assert r.NAMES[wanted] in str(error)
+            assert r.NAMES[wanted] in str(error) and r.NAMES[wanted] in error.short and len(error.short) < 100
         else:
             raise AssertionError((here, wanted))
+    # With Eevee it is the card's maker, so that a Mac and this PC don't share a clip there either.
+    r.bpy.context.scene.render.engine = "BLENDER_EEVEE"
+    for card, kind in (("NVIDIA GeForce RTX 3060/PCIe/SSE2", "cuda"), ("Apple M2 Pro", "metal"), ("AMD Radeon RX 7800 XT", "hip"), ("unknown", "eevee")):
+        r.eevee_card = lambda: f"{card} (Eevee)"
+        assert r.way_of(r.use_gpu()) == r.way_of(r.use_gpu(way=kind)) == kind
+        try:
+            r.use_gpu(way="metal" if kind == "cuda" else "cuda")
+        except files.CardFailed:
+            pass
+        else:
+            raise AssertionError(card)
+    for system, says in (("win32", "with a Mac chosen"), ("darwin", "graphics driver")):
+        with mock.patch.object(r.sys, "platform", system):
+            assert says in str(r.cant("metal")) and len(str(r.cant("metal"))) < 300 and "Metal" in r.cant("metal").short
+    # Where the system doesn't name the card, Cycles knows it.
+    r, card = itself(), None
+    named = types.SimpleNamespace(init=lambda: None, platform=types.SimpleNamespace(renderer_get=lambda: card))
+    with mock.patch.dict(sys.modules, gpu=named):
+        for card, system, here, kind in ((None, "win32", ("CUDA", "OPTIX"), "cuda"), ("Quiet Card", "linux", ("CUDA",), "cuda"), (None, "darwin", ("METAL",), "metal"),
+                                         (None, "linux", (), "eevee"), ("Apple M4", "darwin", ("METAL",), "metal"), ("NVIDIA GeForce RTX 3060/PCIe/SSE2", "linux", (), "cuda")):
+            pc(r, *here).bpy.context.scene.render.engine = "BLENDER_EEVEE"
+            with mock.patch.object(r.sys, "platform", system):
+                assert r.way_of(r.use_gpu()) == kind, (card, system, here, r.use_gpu())
 
 
 def test_getting_the_card_ready_is_told(t):

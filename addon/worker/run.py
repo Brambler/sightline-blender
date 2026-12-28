@@ -14,7 +14,7 @@ Commands
     collect  put a job's finished frames into the version they are of
 
 Through Sightline (docs/addons.md there, "Sharing a render"), into and from folders of its own:
-    make --into <empty folder>, pack <version> --into <empty folder>, collect <version> --pictures <folder>
+    make --into <empty folder> --way cuda, pack <version> --into <empty folder> --way cuda, collect <version> --pictures <folder>
 
 The result is in <render folder>/progress.json; everything printed goes to <render folder>/log.txt.
 """
@@ -127,10 +127,12 @@ def arguments(argv):
     p.add_argument("--by", default="")
     p.add_argument("--frames", help="1-60 or 1,30,90")
     p.add_argument("--preview", action="store_true", help="with make: only a preview")
+    p.add_argument("--anew", action="store_true", help="with make: import the shot again, for a new version; the versions there are stay as they are")
     p.add_argument("--job", type=Path, help="with pack and collect: the job's folder; with make: a new folder to pack the version "
                                              "into, not drawn here; with render: take that job's frames in first")
     p.add_argument("--id", help="with save-look: what its file is called")
     p.add_argument("--into", type=Path, help="with save-look, make and pack: the empty folder it is written to")
+    p.add_argument("--way", choices=("cuda", "metal"), default="cuda", help="with make --into and pack: the kind of card every picture is drawn with")
     p.add_argument("--pictures", type=Path, help="with collect: the folder Sightline put the checked pictures in")
     p.add_argument("--no-video", action="store_true")
     return p.parse_args(argv)
@@ -235,7 +237,8 @@ def main(argv):
             by = args.by or ("Sightline" if args.command == "make" else "you")
             had = folder.versions()
             version = folder.new(args.preset, args.quality, changes, args.parent, args.change, args.name, by, args.note,
-                                 args.copy_scene, no_scene=bool(shared))
+                                 args.copy_scene, no_scene=bool(shared) or args.anew)
+            folder.anew = args.anew and args.command == "make"
             job.tell(version=version.name)
             made = version if args.command == "make" and version not in had else None
             if args.command == "new" and args.copy_scene:
@@ -265,7 +268,7 @@ def main(argv):
             job.finish("done", "The script ran; what it printed is at the end of log.txt. Nothing was saved.")
             return 0
         if shared:
-            packed = share.pack(folder, version, shared, local, job)
+            packed = share.pack(folder, version, shared, args.way, local, job)
             early.done_with(version, root)
             size = sum(i["size"] for i in packed["inputs"])
             job.finish("done", f"{version.name} is ready for the other computers: {len(packed['inputs'])} files, {size / 1e9:.2f} GB.", version=version.name)
@@ -287,7 +290,7 @@ def main(argv):
             if args.command != "collect":
                 folder.scene(version, local, job)
                 import share
-                share.begin(folder, version, share.finished(version))
+                share.begin(folder, version, args.way, share.finished(version))
                 packed = parcel.pack(folder, version, args.job)
                 early.done_with(version, root)
                 size = sum(i["size"] for i in packed["inputs"])

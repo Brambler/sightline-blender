@@ -44,6 +44,7 @@ def light_up(scene,col,b,watts,color,last,dt,far=160*U,walls=False):
 def add(scene,blasts,files,Q,E,light=None,slow=1.):
     """blasts: [{frame, at (metres)}]. E: settings explosion."""
     at=impacts.camera_path(scene); R=random.Random(E['seed']); dt=1/scene.render.fps/slow; N=scene.frame_end; col=bpy.data.collections.new('Explosions'); (scene.collection.children.get('Effects') or scene.collection).children.link(col); mats={}; n=most=0
+    files.ahead(['particles/explosions_fx/explosion_hegrenade.vpcf'],skip=SKIP)
     names=[f for f in files.tree('particles/explosions_fx/explosion_hegrenade.vpcf') if not any(k in f for k in SKIP)]; steps=max(1,math.ceil(dt*240)); live=[]
     for b in blasts: live.append((b['frame'],[F.Burst(files.read(f),[x/U for x in b['at']],[0,0,1],[0,0,1],R,{0:((1,0,0),(0,1,0),(0,0,1))},True) for f in names],[tuple(c) for c in light(impacts.Vector(b['at'])+impacts.Vector((0,0,.5)))] if light else [(.35,)*3]*6))
     solid=impacts.Solid(scene,[b['at'] for b in blasts],E['reach']) if E['soft'] and blasts else None

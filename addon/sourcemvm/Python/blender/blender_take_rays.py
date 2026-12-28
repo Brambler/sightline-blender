@@ -30,6 +30,15 @@ class NearRays:
         self.low = np.asarray(low).reshape((-1, 3)) - 0.001
         self.high = np.asarray(high).reshape((-1, 3)) + 0.001
 
+    def around(self, obj, reach):
+        """The same for rays that stay within `reach` of an object: only what is near its box is looked through."""
+        corners = np.asarray(obj.bound_box, dtype=np.float64) @ np.asarray(obj.matrix_world.to_3x3()).T + np.asarray(obj.matrix_world.translation)
+        close = np.flatnonzero(np.all((self.low <= corners.max(axis=0) + reach) & (self.high >= corners.min(axis=0) - reach), axis=1))
+        near = object.__new__(NearRays)
+        near.things = [self.things[i] for i in close]
+        near.low, near.high = self.low[close], self.high[close]
+        return near
+
     def ray_cast(self, start, direction, distance):
         """The nearest surface, like `scene.ray_cast`: (found, place, normal, face, object, matrix)."""
         direction = direction.normalized()

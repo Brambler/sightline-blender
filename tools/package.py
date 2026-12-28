@@ -8,6 +8,7 @@ anybody yet. <parts> is a folder on this PC with `recorder` (the hook and its li
 (BlenderSmokeDemo.exe, extras.exe). Such a package is for trying out on this PC only, so it can't be zipped."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,14 +35,24 @@ def with_recorder(out, parts):
     file.write_text(json.dumps(addon, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
+def names_somebody(files, user):
+    """The files that hold the user's folder on this PC, as programs write it: C:\\Users\\<name>, in either kind of text, whatever comes after it."""
+    looked = [re.compile(re.escape(f"{slash}{user}".lower().encode(code)) + (rb"(?![a-z0-9])" if code == "utf-8" else rb"(?![a-z0-9]\0)"))
+              for slash in ("\\", "/") for code in ("utf-8", "utf-16-le")]
+    return [p for p in files if any(word.search(data) for data in [p.read_bytes().lower()] for word in looked)]
+
+
 def main(out, pack, parts):
     out = Path(out).resolve()
     if parts and pack:
         raise SystemExit("A package with the recorder isn't handed on.")
     if out.exists():
         raise SystemExit(f"{out} is there already. Name a new folder.")
+    # Rust writes into a program where its source lay, and that names whoever built it.
+    cargo = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    flags = ["-C", "target-feature=+crt-static", f"--remap-path-prefix={cargo}=cargo", f"--remap-path-prefix={ROOT}=sightline-blender"]
     subprocess.run(["cargo", "build", "--release", "--offline", "-j", "4", "--manifest-path", ROOT / "program" / "Cargo.toml",
-                    "--config", 'target.x86_64-pc-windows-msvc.rustflags=["-C", "target-feature=+crt-static"]'], check=True)
+                    "--config", f"target.x86_64-pc-windows-msvc.rustflags={json.dumps(flags)}"], check=True)
     # Only what git knows of, so nothing of this PC comes along; the new files of a change in progress too.
     listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "addon"], cwd=ROOT, check=True,
                             capture_output=True).stdout.decode().split("\0")
@@ -59,10 +70,12 @@ def main(out, pack, parts):
     shutil.copyfile(ROOT / "LICENSE", out / "LICENSE")
     if parts:
         with_recorder(out, Path(parts).resolve())
+    files = [p for p in out.rglob("*") if p.is_file()]
+    if not parts and (named := names_somebody(files, Path.home().name)):        # with the recorder it stays on this PC
+        raise SystemExit("These files name you: " + ", ".join(str(p.relative_to(out)) for p in named))
     if pack:
         subprocess.run([Path(os.environ["SystemRoot"]) / "System32" / "tar.exe", "-a", "-c", "-f",
                         out.with_name(out.name + ".sightline-addon.zip"), "-C", out, *sorted(p.name for p in out.iterdir())], check=True)
-    files = [p for p in out.rglob("*") if p.is_file()]
     print(f"{out}: {len(files)} files, {sum(p.stat().st_size for p in files) / 1e6:.0f} MB")
 
 

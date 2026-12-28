@@ -92,7 +92,7 @@ class Piece:
         self.of, self.loops = of.reshape(-1, 3)[:, turn], loops.reshape(-1, 3)[:, turn]
         slot = np.empty(len(m.loop_triangles), np.int32)
         m.loop_triangles.foreach_get("material_index", slot)
-        self.ink = np.array([hash(s.material) for s in o.material_slots] or [0], np.int64)[np.minimum(slot, max(len(o.material_slots) - 1, 0))]
+        self.ink = np.array([ink_of(s.material) for s in o.material_slots] or [0], np.int64)[np.minimum(slot, max(len(o.material_slots) - 1, 0))]
         self.low, self.high = self.at.min(0), self.at.max(0)
         self.overlay, self.order = bool(OVERLAY.match(o.name)), o.get(ORDER)
 
@@ -126,6 +126,12 @@ class Piece:
         m.update(calc_edges=bool(extra.any()))
         bend(m, bent)
         return int(extra.sum())
+
+
+def ink_of(material):
+    """The same number for all copies of one of the game's materials: the importer gives a piece that takes its light from the ground a copy of its
+    own (`separate_prop_lighting`), so the two sides of a railing can have different ones."""
+    return hash((material.get("vmat") or {}).get("Name") or material) if material else 0
 
 
 def kind_of(attribute):
@@ -327,7 +333,7 @@ def meeting(at, normal, kind, first, second, apart=None):
 
 
 def two_sided(at, normal, ink):
-    """The triangles that have the back of another one of the same material in the same place, all of one or a part."""
+    """The triangles that have the back of another one of the same material of the game in the same place, all of one or a part."""
     ahead = normal @ (0.5377, 0.7193, 0.4398)
     found = np.zeros(len(at), bool)
     for those in meeting(at, normal, ink, ahead > 0, ahead < 0):
