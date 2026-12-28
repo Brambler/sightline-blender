@@ -587,7 +587,7 @@ def test_after_an_update(t):
     w, was, ids = Shared(t), share.drawing, folders.pictures_id
     w.pack()
     w.collect(w.back([1, 2, 3]))
-    share.drawing, folders.pictures_id = lambda: "c" * 64, lambda scene: hashlib.sha256(scene.encode()).hexdigest()
+    share.drawing, folders.pictures_id = lambda: "c" * 64, lambda scene, way=None: hashlib.sha256(f"{scene}{way}".encode()).hexdigest()
     try:
         old = w.back([1, 2, 3])
         about, job = packed(w.pack("001"))
@@ -596,6 +596,17 @@ def test_after_an_update(t):
         assert "Took in 3" in w.collect(w.back([1, 2, 3])) and w("render", "001") == 0 and w.told()["status"] == "done"
     finally:
         share.drawing, folders.pictures_id = was, ids
+
+
+def test_begun_with_optix(t):
+    """The job can't say yet which kind of card a clip has, so one that has OptiX pictures isn't sent, and a new one is CUDA's."""
+    w = Shared(t)
+    w.pack()
+    assert w.read(f"versions/{w.v(1).name}/scene.json")["way"] == "cuda"
+    with mock.patch.dict(G["CARD"], finished="optix"):
+        assert w("make", "--preset", "fog", "--quality", "draft", "--frames", "1", button=True) == 0, w.message()
+        w.pack("002", code=2)
+        assert "OptiX" in w.message() and "Careful (CUDA)" in w.message() and len(w.frames(2)) == 1, w.message()
 
 
 def test_the_scene_is_told_at_once(t):

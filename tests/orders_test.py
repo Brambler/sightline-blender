@@ -1,6 +1,7 @@
 """Plain Python: python tests/orders_test.py [--addon <another tree's addon>] [name…]
 
 Orders of use that once lost something, told somebody something or led nowhere, one by one, with Blender's stand-in of random_series_test.py."""
+import ast
 import contextlib
 import errno
 import importlib.util
@@ -9,6 +10,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import traceback
 import types
 from pathlib import Path
@@ -359,13 +361,179 @@ def test_an_early_picture_of_the_users(t):
     assert not (w.v(3) / "early.png").exists()
 
 
+def kinds(w, n=1):
+    """What drew each picture that counts, and the clip's way."""
+    v = w.v(n)
+    state = w.read(f"versions/{v.name}/scene.json")
+    done = [folders.render.is_done(v, f, state["frames_id"]) for f in range(1, 4)]
+    return [r and folders.render.way_of(r["device"]) for r in done], state.get("way")
+
+
+def test_one_clip_one_kind_of_card(t):
+    """Begun with OptiX, it goes on with OptiX, whatever is chosen on its own by then. Where that can't be, it says so and draws nothing."""
+    card = G["CARD"]
+    w = Use(t)
+    with mock.patch.dict(card, finished="optix"):
+        assert w("render", "001", "--frames", "1") == 0 and kinds(w) == (["optix", None, None], "optix"), (w.message(), kinds(w))
+    with mock.patch.dict(card, finished="cuda", there=("cuda",)):
+        assert w("render", "001") == 2 and "can't draw with optix" in w.message() and kinds(w)[0] == ["optix", None, None], w.message()
+    with mock.patch.dict(card, finished="optix", breaks=("optix",)):
+        assert w("render", "001") == 2 and "couldn't start" in w.message() and kinds(w) == (["optix", None, None], "optix"), (w.message(), kinds(w))
+    with mock.patch.dict(card, finished="cuda"):
+        assert w("render", "001") == 0 and kinds(w) == (["optix"] * 3, "optix"), w.message()
+        assert "Optix" in w.read(f"versions/{w.v(1).name}/receipt.json")["details"]["device"]
+    with mock.patch.dict(card, there=()):       # nothing left to draw: no card is needed
+        assert w("render", "001") == 0 and kinds(w) == (["optix"] * 3, "optix"), w.message()
+
+
+def test_back_to_cuda_when_optix_cant_start(t):
+    """Also for a preview. The clip is CUDA's from its first picture on."""
+    w = Use(t)
+    with mock.patch.dict(G["CARD"], finished="optix", breaks=("optix",)):
+        assert w("render", "001", "--frames", "1") == 0 and kinds(w) == (["cuda", None, None], "cuda"), (w.message(), kinds(w))
+    with mock.patch.dict(G["CARD"], finished="optix"):
+        assert w("render", "001") == 0 and kinds(w) == (["cuda"] * 3, "cuda"), w.message()
+        assert "Cuda" in w.read(f"versions/{w.v(1).name}/receipt.json")["details"]["device"]
+    with mock.patch.dict(G["CARD"], finished="optix", breaks=("optix",)):
+        assert w("make", "--preset", "fog", "--quality", "draft", "--preview", button=True) == 0, w.message()
+    with mock.patch.dict(G["CARD"], finished="optix", breaks=("optix", "cuda")):
+        assert w("render", "002", "--frames", "1") != 0 and kinds(w, 2)[0] == [None] * 3, w.message()
+
+
+def test_a_job_folder_is_one_kind_of_card(t):
+    """`pack --job`, by hand: never begun with OptiX and gone on with CUDA, and what comes back stays."""
+    w, card = Use(t), G["CARD"]
+    out = lambda n: ("--job", str(t / f"job-{n}"))
+    with mock.patch.dict(card, finished="optix"):
+        assert w("pack", "001", *out(1)) == 0 and kinds(w)[1] == "cuda", (w.message(), kinds(w))
+        assert w("render", "001", "--frames", "1") == 0 and kinds(w) == (["cuda", None, None], "cuda"), "it turned to OptiX while others drew it"
+        assert w("make", "--preset", "fog", "--quality", "draft", "--preview", button=True) == 0, w.message()
+        assert w("render", "002", "--frames", "1") == 0 and kinds(w, 2)[1] == "optix"
+        assert w("pack", "002", *out(2)) == 2 and "begun with NVIDIA's OptiX" in w.message() and not (t / "job-2").exists(), w.message()
+
+
+def test_a_preview_without_optix(t):
+    """The pictures that measure the time fall back as well, and a version begun with OptiX can still be looked at."""
+    w, card = Use(t), G["CARD"]
+    with mock.patch.dict(card, finished="optix"):
+        assert w("render", "001", "--frames", "1") == 0 and kinds(w)[1] == "optix"
+        for less in (dict(breaks=("optix",)), dict(there=("cuda",), finished="cuda")):
+            with mock.patch.dict(card, **less):
+                assert w("preview", "001") == 0, w.message()
+                assert kinds(w) == (["optix", None, None], "optix"), kinds(w)
+
+
+def test_what_an_update_does_is_told(t):
+    """A clip that starts again says why, until it is whole. A player's view imported before the see-through figure was put right says that."""
+    w, card = Use(t), G["CARD"]
+    note = lambda: w.read(f"versions/{w.v(1).name}/receipt.json")["note"]
+    with mock.patch.dict(card, finished="cuda"):
+        assert w("render", "001", "--frames", "1,2") == 0 and "again" not in note(), note()
+        state = w.v(1) / "scene.json"
+        said = json.loads(state.read_text(encoding="utf-8"))
+        for f in (1, 2):        # as an older version of the add-on would have written them
+            r = w.v(1) / f"records/{f:06}.json"
+            r.write_text(json.dumps({**json.loads(r.read_text(encoding="utf-8")), "recipe": "older"}), encoding="utf-8")
+        state.write_text(json.dumps({**said, "frames_id": "older"}), encoding="utf-8")
+        assert w("render", "001", "--frames", "1") == 0 and note().startswith("2 pictures from before an update"), note()
+        assert w("new", "--from", "001", "--copy-scene") == 0 and "again" not in w.read(f"versions/{w.v(2).name}/receipt.json")["note"]
+        assert "again" not in w.read(f"versions/{w.v(2).name}/scene.json")
+        assert w("render", "001") == 0 and "again" not in note(), note()
+        assert w("preview", "001") == 0 and "again" not in note(), note()
+    folder = types.SimpleNamespace(root=w.root, shot_doc={"kills": [{"frame": 2}]})
+    say = lambda base, view=True, about="": (mock.patch.object(folders.world, "info_of", lambda _: base).__enter__(),
+                                             mock.patch.object(folders.pov, "wanted", lambda _: view).__enter__(), folders.Folder.note_of(folder, {"note": about}))[2]
+    with mock.patch.object(folders.world, "info_of", folders.world.info_of), mock.patch.object(folders.pov, "wanted", folders.pov.wanted):
+        old, new = {"notes": ["Dark."]}, {"notes": ["Dark."], "parted": True}
+        assert say(old) == "Dark. " + folders.BEFORE_033 and say(new) == say(old, view=False) == "Dark." and say(None) == ""
+        assert len(say(old, about="x" * 400)) <= 300 and say(old, about="x" * 400).endswith(folders.BEFORE_033)
+        assert len(folders.Folder.note_of(folder, {"note": ""}, 1000)) <= 300, "Sightline keeps 300 characters"
+        for long in range(0, 300, 7):       # no scraps of what was there first
+            said = say(old, about="word " * (long // 5)).removesuffix(folders.BEFORE_033).strip()
+            assert said == "" or said.endswith("Dark.") or len(said) > 30, said
+        folder.shot_doc = {"kills": []}
+        assert say(old) == "Dark."
+
+
+def test_one_name_one_thing(where):
+    """A text once took the name of the pattern `see_through` asks: every change.py that wanted solid ground stopped."""
+    names = ("ch2_blend_asphalt_gravel_grass_001", "grass_tall_a", "sheet_glass", "decal_dirt", "brick_wall")
+    assert [folders.see_through(n) for n in names] == [False, True, True, True, False]
+    for path in sorted((ADDON / "worker").rglob("*.py")):
+        seen = set()
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            targets = node.targets if isinstance(node, ast.Assign) else ()
+            bound = [n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
+            bound += [node.name] if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else []
+            twice = seen & set(bound)
+            assert not twice, (path.name, twice)
+            seen.update(bound)
+
+
+def itself():
+    """render.py without the stand-in's own use_gpu."""
+    spec = importlib.util.spec_from_file_location("sightline_blender.render_itself", ADDON / "worker/sightline_blender/render.py")
+    spec.loader.exec_module(module := importlib.util.module_from_spec(spec))
+    return module
+
+
+def pc(render, *kinds_, card="auto", parted=1):
+    Item, has = types.SimpleNamespace, {"sightline_card": card, "sightline_parted": parted}
+    scene = Item(cycles=Item(denoising_use_gpu=True, device=""), render=Item(engine="CYCLES"), get=lambda name, other=None: has.get(name, other))
+    devices = [Item(type=k, name="card", use=False) for k in kinds_] + [Item(type="CPU", name="processor", use=True)]
+    prefs = Item(compute_device_type="", refresh_devices=lambda: None, devices=devices)
+    render.bpy = Item(context=Item(scene=scene, preferences=Item(addons={"cycles": Item(preferences=prefs)})), data=Item(scenes=[scene]))
+    return render
+
+
+def test_which_card(t):
+    r = itself()
+    way = lambda *here, card="auto", parted=1, **k: r.way_of(pc(r, *here, card=card, parted=parted).use_gpu(**k))
+    both = ("OPTIX", "CUDA")
+    for auto in (False, True):
+        r.AUTO_OPTIX = auto
+        assert way(*both) == ("optix" if auto else "cuda") and way(*both, parted=None) == "cuda" and way(*both, preview=True) == "optix"
+        assert way(*both, card="cuda", preview=True) == "cuda" and way(*both, card="optix", parted=None) == "optix"
+        assert way(*both, card="optix", careful=True) == way("CUDA", card="optix") == "cuda" and way("METAL") == "metal" and way() == "cpu"
+        assert way(*both, way="cuda", card="optix") == "cuda" and way(*both, way="optix", card="cuda") == "optix" and way(*both, way="cpu") == "cpu"
+    for here, wanted in ((("CUDA",), "optix"), (("METAL",), "cuda"), ((), "metal")):
+        try:
+            way(*here, way=wanted)
+        except files.CardFailed as error:
+            assert r.NAMES[wanted] in str(error)
+        else:
+            raise AssertionError((here, wanted))
+
+
+def test_getting_the_card_ready_is_told(t):
+    r = itself()
+    told, state, heard = [], {"message": "Rendering"}, []
+    job = types.SimpleNamespace(state=state, tell=lambda message: (told.append(message), state.update(message=message)))
+    r.bpy = types.SimpleNamespace(app=types.SimpleNamespace(handlers=types.SimpleNamespace(render_stats=heard)))
+    r.Preparing.AFTER = 0.05
+    with r.Preparing(job):
+        heard[0]("Mem: 1M | Loading render kernels (may take a few minutes the first time)")
+        heard[0]("Sample 1/16")     # at once: they were ready
+        time.sleep(0.1)
+        assert not told
+        for _ in range(3):
+            heard[0]("Loading render kernels (may take a few minutes the first time)")
+        time.sleep(0.2)
+        assert told == [r.Preparing.SAYS]
+        heard[0]("Sample 1/16")
+        assert told == [r.Preparing.SAYS, "Rendering"]
+        heard[0]("Loading render kernels")
+        time.sleep(0.2)
+    assert told == [r.Preparing.SAYS, "Rendering"] * 2 and not heard
+
+
 def test_noise_on_a_macs_processor(t):
     """Both scenes of a player's view, on a Mac only."""
     spec = importlib.util.spec_from_file_location("sightline_blender.render_itself", ADDON / "worker/sightline_blender/render.py")
     spec.loader.exec_module(itself := importlib.util.module_from_spec(spec))        # the stand-in has a use_gpu of its own
     Item = types.SimpleNamespace
     for here, wanted in (("METAL", False), ("CUDA", True), ("OPTIX", True), ("HIP", True), (None, True)):
-        scenes = [Item(cycles=Item(denoising_use_gpu=True, device=""), render=Item(engine="CYCLES"), get=lambda _, other: other) for _ in range(2)]
+        scenes = [Item(cycles=Item(denoising_use_gpu=True, device=""), render=Item(engine="CYCLES"), get=lambda _, other=None: other) for _ in range(2)]
         card = Item(type=here, name="card", use=False)
         prefs = Item(compute_device_type="", refresh_devices=lambda: None, devices=[card, Item(type="CPU", name="processor", use=True)])
         itself.bpy = Item(context=Item(scene=scenes[0], preferences=Item(addons={"cycles": Item(preferences=prefs)})), data=Item(scenes=scenes))
@@ -525,7 +693,7 @@ def test_too_little_memory(t):
     for name, free, says in (("promised_memory", 5 * 10**9, "can give programs only 5.0 GB more"), ("free_memory", 3 * 10**9, "3.0 GB is free")):
         with mock.patch.object(files, name, lambda: free):
             assert w.go(make, True) == 2 and says in w.message() and "Close other programs" in w.message(), w.message()
-    with mock.patch.object(files, "promised_memory", lambda: 15 * 10**9), mock.patch.object(folders.programs, "to_prepare", lambda: True):
+    with mock.patch.object(files, "promised_memory", lambda: 15 * 10**9), mock.patch.object(folders.programs, "to_prepare", lambda blur: True):
         assert w.go(make, True) == 2 and "about 16 GB" in w.message(), w.message()
         for card, preview, code in (("cuda", True, 0), ("auto", False, 0), ("optix", False, 2)):       # who draws with OptiX prepares it
             assert w.go([a for a in make if preview or a != "--preview"] + ["--set", f"quality.card={card}"], True) == code, (card, w.message())
@@ -578,7 +746,7 @@ for name, test in [(n, f) for n, f in list(globals().items()) if n.startswith("t
     except Exception as error:
         failed += 1
         last = traceback.extract_tb(error.__traceback__)
-        print("FAILS", name, next((f"line {f.lineno}" for f in last if f.filename == __file__ or f.filename.endswith("orders_test.py")), ""), type(error).__name__, str(error)[:300])
+        print("FAILS", name, next((f"line {f.lineno}" for f in reversed(last) if f.filename == __file__ or f.filename.endswith("orders_test.py")), ""), type(error).__name__, str(error)[:300])
     finally:
         for f in where.rglob("*"):
             G["real"]["chmod"](f, 0o777)

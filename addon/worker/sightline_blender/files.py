@@ -40,6 +40,10 @@ class Cancelled(Stop):
     pass
 
 
+class CardFailed(Stop):
+    """The graphics card can't draw in the way this clip needs."""
+
+
 class Again(Exception):
     """The scene is made and saved. The add-on's program starts a new Blender that draws it: this one still holds gigabytes of what the import needed."""
 

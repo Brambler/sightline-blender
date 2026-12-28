@@ -286,7 +286,8 @@ def main(argv):
                 raise Stop("Say where the job is with --job.")
             if args.command != "collect":
                 folder.scene(version, local, job)
-                folder.go_on(version, folder.shot_doc["time"]["frames"])
+                import share
+                share.begin(folder, version, share.finished(version))
                 packed = parcel.pack(folder, version, args.job)
                 early.done_with(version, root)
                 size = sum(i["size"] for i in packed["inputs"])

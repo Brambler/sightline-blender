@@ -18,7 +18,7 @@ from pathlib import Path
 
 NAME = "blender-programs"
 SETTING = "OPTIX_CACHE_PATH"
-FILES = re.compile(r"optix\d*cache\.db(-journal|-wal|-shm)?", re.I)
+FILES = re.compile(r"optix\d*cache\.db(-journal|-wal|-shm)?|ready-(blur|still)", re.I)       # the last two are notes of `prepared`
 OURS = re.compile(r"blender-(.+)-driver-(\d+(?:\.\d+){3})")
 MOST = 512 * 2**20          # one map's scene takes 13 MB
 UNUSED = 30 * 86400
@@ -112,12 +112,31 @@ def keep(blender, data=None, version=None):
     return mine
 
 
-def to_prepare():
-    """Will OptiX prepare its programs before the first picture? It takes 2 to 3 GB more while it does. False where that can't be known."""
+def ours():
+    """The lasting folder, when it is the one in use."""
     mine = Path(os.environ.get(SETTING) or "")
-    if not OURS.fullmatch(mine.name):
+    return mine if OURS.fullmatch(mine.name) else None
+
+
+def note(blur):
+    return "ready-blur" if blur else "ready-still"
+
+
+def prepared(blur):
+    """OptiX has drawn a picture, with or without blur of what moves. It has other programs for each."""
+    if mine := ours():
+        with contextlib.suppress(OSError):
+            (mine / note(blur)).touch()
+
+
+def to_prepare(blur):
+    """Will OptiX prepare its programs before the first picture? It takes 2 to 3 GB more while it does. False where that can't be known."""
+    mine = ours()
+    if not mine:
         return False
     try:
+        if not (mine / note(blur)).is_file():
+            return True
         return sum(f.stat().st_size for f in mine.iterdir() if FILES.fullmatch(f.name)) < FILLED
     except OSError:
         return False

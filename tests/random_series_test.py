@@ -63,7 +63,7 @@ bpy.app.build_hash = b"abc"
 bpy.data.images, bpy.data.brushes, bpy.data.libraries = [], [], []
 bpy.types.Object = Item
 sys.modules["bpy"] = bpy
-for name in ("mathutils", "mathutils.bvhtree", "mathutils.kdtree", "mathutils.noise", "gpu", "zstandard", "OpenImageIO"):
+for name in ("mathutils", "mathutils.bvhtree", "mathutils.kdtree", "mathutils.noise", "gpu", "zstandard", "OpenImageIO", "bmesh"):
     sys.modules.setdefault(name, MagicMock())
 NODES = []
 
@@ -112,8 +112,20 @@ def save(blend):
     Path(blend).write_bytes(scene_bytes(OPEN))
 
 
+CARD = {"finished": "cuda", "there": ("optix", "cuda"), "breaks": (), "now": None}      # what `use_gpu` finds in this PC
+
+
+def use_gpu(preview=False, way=None, careful=False):
+    if way and way not in CARD["there"]:
+        raise files.CardFailed(f"This computer can't draw with {way} now.")
+    CARD["now"] = way or (CARD["finished"] if not careful else "cuda")
+    return f"a card ({CARD['now'].capitalize()})"
+
+
 def draw(write_still=False, **_):
     moment()
+    if scene.render.engine != "BLENDER_WORKBENCH" and CARD["now"] in CARD["breaks"]:
+        raise RuntimeError("Error: Failed to load OptiX kernel")
     frame, how = scene.frame_current, f"{scene.render.resolution_x}/{OPEN.get('samples')}"
     text = f"{sum(OPEN.get('base', []))}|{OPEN.get('values')}|{OPEN.get('hand')}|{frame}|{how}".encode()
     if write_still:
@@ -241,10 +253,10 @@ stand_ins = {
     world: dict(imported=imported, unlit=lambda _: "", keep_textures=keep_textures, mark_kills=lambda *_: None, clean_paths=lambda: None, drop_empty_libraries=lambda: None,
                 lost_textures=lambda root: [t for t in OPEN.get("textures", []) if not (root / "base/textures" / t).is_file()]),
     world.absent: dict(leave_out=lambda *_: None), world.doors: dict(apply=lambda *_: ""), world.mapfix: dict(apply=lambda *_: None),
-    world.doubles: dict(part_all=lambda: None), world.families: dict(merge=lambda: (1, 1)),
+    world.doubles: dict(part_all=lambda: None), world.stacked: dict(part_all=lambda: None), world.families: dict(merge=lambda: (1, 1)),
     look: dict(apply=apply, quality=quality),
     render.shadows: dict(settle=lambda s: OPEN.update(settled=True)),
-    render: dict(use_gpu=lambda *_: "a card (Cuda)", look_at=lambda path, size: (0.5, 0.1), steady=lambda s: None,
+    render: dict(use_gpu=use_gpu, look_at=lambda path, size: (0.5, 0.1), steady=lambda s: None,
                  sheet=lambda pictures, out, *a, **k: made_of(pictures, out, *a), video=None),
     parcel: dict(reads_no_other_pc=lambda root: None, brings_no_code=lambda *_: None, check_scene=lambda *_: None,
                  trees=lambda s: [Item(nodes=NODES)], files_used=lambda root: {"base/textures/wall.png"} & {

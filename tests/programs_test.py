@@ -50,13 +50,18 @@ with tempfile.TemporaryDirectory(prefix="sightline-programs-") as t:
         assert fresh(base) == mine and not (mine / "optix7cache.db").exists()
 
     # While they aren't there yet, the first picture asks for more memory. Nobody knows about a folder of the user's own.
-    assert p.to_prepare()
+    assert p.to_prepare(True)
     (mine / "optix7cache.db").write_bytes(b"x"), (mine / "optix7cache.db-wal").write_bytes(bytes(p.FILLED))
-    assert not p.to_prepare()
+    p.prepared(True)        # with blur of what moves there are other programs than without
+    assert not p.to_prepare(True) and p.to_prepare(False)
+    p.prepared(False)
+    assert not p.to_prepare(True) and not p.to_prepare(False)
     with mock.patch.dict(os.environ, {p.SETTING: str(place / "mine alone")}):
-        assert not p.to_prepare()
+        p.prepared(True)
+        assert not p.to_prepare(True) and not (place / "mine alone" / "ready-blur").exists()
     del os.environ[p.SETTING]
-    assert not p.to_prepare()
+    p.prepared(True)
+    assert not p.to_prepare(True)
 
     # When the folder can't be used, or the user chose one, nothing is set.
     (Path(t) / "no").mkdir()

@@ -5,6 +5,7 @@ import os
 import platform
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -12,12 +13,18 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
-from . import shadows
+from . import programs, shadows
 from .look import curves
-from .files import Stop, if_whole, own, patient, sha256, swap, write_json
+from .files import CardFailed, Stop, if_whole, own, patient, sha256, swap, write_json
 
 
 FLAT = 0.002        # a picture whose colours spread less than this shows nothing
+WAYS = ("optix", "cuda", "hip", "metal", "oneapi")      # Cycles' names for the kinds of card, in small letters
+NAMES = {"optix": "NVIDIA's OptiX", "cuda": "NVIDIA's CUDA", "hip": "AMD's HIP", "metal": "Apple's Metal", "oneapi": "Intel's oneAPI", "eevee": "Eevee"}
+HELPS = ("A clip goes on with the kind it was begun with, because two can differ a little. Go on with it on the computer it was begun on, or update the graphics driver. "
+         "A new version starts again with what works here.")
+AUTO_OPTIX = False      # finished pictures of scenes whose doubled surfaces are parted (stacked.py), when the user chose nothing
+CAREFUL = "Careful (CUDA)"      # as settings.json calls it
 
 
 def size_of(scene):
@@ -26,16 +33,30 @@ def size_of(scene):
     return [r.resolution_x * r.resolution_percentage // 100, r.resolution_y * r.resolution_percentage // 100]
 
 
-def use_gpu(preview=False):
-    """The device Cycles draws with here. Returns its name. On an NVIDIA card OptiX can lose thin, see-through things far away,
-    such as railings, which CUDA draws, so finished renders use CUDA unless the version's settings say otherwise."""
+def optix_first(card, parted, preview=False):
+    """On an NVIDIA card, is OptiX what these settings ask for? It is up to twice as fast. It can lose thin things
+    far away, such as railings, which CUDA draws, above all in a scene whose doubled surfaces weren't parted when it was made."""
+    return card == "optix" or card == "auto" and (preview or AUTO_OPTIX and bool(parted))
+
+
+def way_of(device):
+    """How a device draws, one of WAYS, "eevee" or "cpu", from the name that `use_gpu` gave it. None for another computer's."""
+    name = str(device).rpartition("(")[2].rstrip(")").lower()
+    return name if name in (*WAYS, "eevee") else "cpu" if name == "no graphics card found" else None
+
+
+def use_gpu(preview=False, way=None, careful=False):
+    """The device Cycles draws with here. Returns its name. `way`: only this one of `way_of` will do, because a clip has pictures drawn in it; a
+    CardFailed without it. `careful`: never OptiX, whatever the user chose."""
     scene = bpy.context.scene
     if scene.render.engine != "CYCLES":
         return eevee_card()
     prefs = bpy.context.preferences.addons["cycles"].preferences
-    wish = scene.get("sightline_card", "auto")
-    nvidia = ("OPTIX", "CUDA") if wish == "optix" or (wish == "auto" and preview) else ("CUDA", "OPTIX")
-    for kind in (*nvidia, "HIP", "METAL", "ONEAPI"):
+    first = not careful and optix_first(scene.get("sightline_card", "auto"), scene.get("sightline_parted"), preview)
+    for kind in ((way,) if way else WAYS[1:] if careful else WAYS if first else ("cuda", "optix", *WAYS[2:])):
+        if way == "cpu":
+            break
+        kind = kind.upper()
         try:
             prefs.compute_device_type = kind
         except TypeError:
@@ -52,6 +73,8 @@ def use_gpu(preview=False):
                 for each in bpy.data.scenes:
                     each.cycles.denoising_use_gpu = False
             return f"{cards[0].name} ({kind.capitalize()})"
+    if way and way != "cpu":
+        raise CardFailed(f"This clip was begun with {NAMES.get(way, way)}, and this computer can't draw with it now. {HELPS}")
     scene.cycles.device = "CPU"
     return f"{platform.processor() or 'processor'} (no graphics card found)"
 
@@ -86,19 +109,14 @@ def look_at(path, size):
         bpy.data.images.remove(image)
 
 
-def other_way(a, b):
-    """One was drawn with CUDA and the other with OptiX: their fences differ, so a clip never mixes them."""
-    return {str(d).rpartition("(")[2] for d in (a, b)} == {"Cuda)", "Optix)"}
-
-
-def is_done(folder, frame, recipe, device=None):
-    """The frame's record, if the picture is there, whole and made by this recipe (and in `device`'s way). Busy if one of the two can't be read right now."""
+def is_done(folder, frame, recipe):
+    """The frame's record, if the picture is there, whole and made by this recipe. Busy if one of the two can't be read right now."""
     picture, record = folder / "frames" / f"{frame:06}.png", folder / "records" / f"{frame:06}.json"
     if not picture.is_file() or not record.is_file():
         return None
     r = if_whole(record)
     ok = r.get("recipe") == recipe and patient(lambda: r.get("size") == picture.stat().st_size and r.get("sha256") == sha256(picture), picture.name)
-    return r if ok and not (device and other_way(r.get("device"), device)) else None
+    return r if ok else None
 
 
 def drawn(folder, frame):
@@ -169,6 +187,59 @@ def nothing_kept(scene, rough=None):
         scene.render.use_persistent_data = False
 
 
+class Preparing:
+    """Says so when the card's programs are being made ready, which can take minutes before the first picture of a computer. Blender tells
+    (`Loading render kernels` in its status), so this is no guess. For NVIDIA's OptiX it happens once for each mix of a few things in a scene
+    (`OptiXDevice::load_kernels`, `Scene::update_kernel_features`); ours only differ in the blur of what moves."""
+    AFTER = 4       # seconds; when they are ready it takes less than one
+    SAYS = "Getting the graphics card ready. This can take a few minutes, but only the first time"
+
+    def __init__(self, job):
+        self.job, self.timer, self.before = job, None, None
+
+    def __enter__(self):
+        bpy.app.handlers.render_stats.append(self.heard)
+        return self
+
+    def __exit__(self, *_):
+        bpy.app.handlers.render_stats.remove(self.heard)
+        self.over()
+
+    def heard(self, *said):
+        loading = any(isinstance(s, str) and "Loading render kernels" in s for s in said)
+        if loading and not self.timer:
+            self.timer = threading.Timer(self.AFTER, self.tell)
+            self.timer.daemon = True
+            self.timer.start()
+        elif not loading and self.timer:
+            self.over()
+
+    def tell(self):
+        self.before = self.job.state.get("message")
+        self.job.tell(message=self.SAYS)
+
+    def over(self):
+        timer, self.timer = self.timer, None
+        if timer:
+            timer.cancel()
+            timer.join()
+        if self.before is not None:
+            self.job.tell(message=self.before)
+            self.before = None
+
+
+def draw(first, device):
+    """Blender draws the open scene's picture and writes it. A CardFailed when OptiX can't even draw the first one, but not for lack of memory:
+    CUDA would need as much."""
+    try:
+        bpy.ops.render.render(write_still=True)
+    except RuntimeError as error:
+        why = " ".join(str(error).split())
+        if first and way_of(device) == "optix" and "memory" not in why.lower():
+            raise CardFailed(f"NVIDIA's OptiX couldn't start on this computer ({why[:200]}). {HELPS}") from None
+        raise
+
+
 def render(folder, frames, kills, recipe, job, device, told=None, quick=False):
     """Render the frames that aren't done yet into `folder`. Returns every frame's record.
 
@@ -190,7 +261,7 @@ def render(folder, frames, kills, recipe, job, device, told=None, quick=False):
     for note in [p.identifier for p in r.bl_rna.properties if p.identifier.startswith("use_stamp")]:
         setattr(r, note, False)
     size = size_of(scene)
-    done = {f: rec for f in frames if (rec := is_done(folder, f, recipe, device))}
+    done = {f: rec for f in frames if (rec := is_done(folder, f, recipe))}
     todo = [f for f in order(frames, kills) if f not in done]
     times = []
     keep = None if folder == job.folder else own(job.folder)       # a job's own folder holds nothing of anybody's
@@ -205,7 +276,13 @@ def render(folder, frames, kills, recipe, job, device, told=None, quick=False):
         scene.frame_set(f)
         r.filepath = str(part)
         try:
-            bpy.ops.render.render(write_still=True)
+            if times:
+                draw(False, device)
+            else:
+                with Preparing(job):
+                    draw(True, device)
+                if way_of(device) == "optix":
+                    programs.prepared(scene.render.use_motion_blur)
             mean, spread = look_at(part, size)
             if spread < FLAT:
                 raise Stop(f"Frame {f} came out as one flat colour. Something hides the scene from the camera.")

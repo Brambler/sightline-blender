@@ -95,7 +95,10 @@ fn forget_programs(place: &Path) {
         }
         for file in inside(&each) {
             let name = file.file_name().to_string_lossy().to_lowercase();
-            if name.starts_with("optix") && name.contains("cache.db") {
+            if name.starts_with("optix") && name.contains("cache.db")
+                || name == "ready-blur"
+                || name == "ready-still"
+            {
                 let _ = fs::remove_file(file.path());
             }
         }
@@ -115,11 +118,15 @@ mod tests {
         for name in [one, two, "mine"] {
             fs::create_dir_all(place.join(name)).unwrap();
             fs::write(place.join(name).join("optix7cache.db"), "x").unwrap();
+            fs::write(place.join(name).join("ready-blur"), "").unwrap();
         }
         fs::write(place.join(two).join("mine.txt"), "x").unwrap();
         forget_programs(&place);
         assert!(!place.join(one).exists());
-        assert!(!place.join(two).join("optix7cache.db").exists());
+        assert!(
+            !place.join(two).join("optix7cache.db").exists()
+                && !place.join(two).join("ready-blur").exists()
+        );
         assert!(place.join(two).join("mine.txt").exists());
         assert!(place.join("mine").join("optix7cache.db").exists());
         fs::remove_file(place.join(two).join("mine.txt")).unwrap();

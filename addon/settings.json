@@ -857,7 +857,7 @@
               "Quick (OptiX)"
             ]
           ],
-          "help": "The quick way is often faster but can lose thin things far away, such as railings. Other cards ignore this."
+          "help": "OptiX is faster, at best twice as fast, but can lose thin things far away, such as a railing behind a fence, and show places where two surfaces overlap differently. The first picture ever drawn with it can take a few minutes longer. Clips shared with other computers always use CUDA. Other cards ignore this."
         },
         {
           "id": "samples",

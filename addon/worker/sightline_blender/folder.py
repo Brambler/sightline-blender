@@ -205,11 +205,17 @@ class Tools:
         return m
 
 
-def pictures_id(scene):
-    """What all pictures of one clip have in common: the scene's sum, the code that draws them and the exact Blender. Every .py
-    counts, because which of them can change a picture is easy to get wrong, and a clip drawn again costs less than a mixed one."""
+# A base scene stays as it is when the add-on gets better, and what was wrong in the import stays in it. `parted` in its info came with 0.3.3, too.
+BEFORE_033 = ("Imported before 0.3.3: a player can look see-through while they are killed. To import it anew, move this shot's folder elsewhere and "
+               "render it again. CS2 then records it once more, so the demo must still play.")
+
+
+def pictures_id(scene, way=None):
+    """What all pictures of one clip have in common: the scene's sum, the code that draws them, the exact Blender and, once one is drawn, the
+    `render.way_of` the card. Every .py counts, because which of them can change a picture is easy to get wrong, and a clip drawn again costs
+    less than a mixed one."""
     code = [(p.name, p.read_bytes().replace(b"\r\n", b"\n")) for p in sorted(Path(__file__).resolve().parent.glob("*.py"))]
-    return world.digest(scene, bpy.app.version_string, *(part for name, text in code for part in (name, text)))
+    return world.digest(scene, bpy.app.version_string, *(part for name, text in code for part in (name, text)), *([way] if way else []))
 
 
 def whole_frame(small, large, samples):
@@ -460,7 +466,7 @@ class Folder:
             if copy_scene:
                 shutil.copyfile(source / "scene.blend", folder / "scene.blend")
                 if state:
-                    shutil.copyfile(source / "scene.json", folder / "scene.json")
+                    write_json(folder / "scene.json", {k: v for k, v in read_json(source / "scene.json").items() if k not in ("again", "shared")})      # of its pictures
                 else:       # the file about it is lost, so it counts as the user's own work
                     found = sha256(folder / "scene.blend")
                     write_json(folder / "scene.json", {"format": "sightline-render-scene", "version": 1, "recipe": "", "sha256": found, "frames_id": pictures_id(found),
@@ -500,15 +506,20 @@ class Folder:
         doc = {"format": "sightline-render-receipt", "version": 2, "status": status,
                "producer": {"id": "blender", "version": self.about["version"]},
                "frames": {"done": done, "of": self.shot_doc["time"]["frames"]}, **have,
-               "name": about["name"][:60], "by": "" if about["by"] == "Sightline" else about["by"][:40], "note": self.note_of(about),
+               "name": about["name"][:60], "by": "" if about["by"] == "Sightline" else about["by"][:40], "note": self.note_of(about, None if done >= self.shot_doc["time"]["frames"] else if_whole(folder / "scene.json").get("again")),
                "look": {kind: {"id": i, "label": labels.get(i, i)} for kind, i in about["presets"].items()},
                **self.scene_facts(folder), "made": now(), "details": more}
         write_json(folder / "receipt.json", doc)
         return doc
 
-    def note_of(self, about):
-        """What the version's card tells beside its name. What the import found out is known once there is a base."""
-        return " ".join(filter(None, [about["note"], *(world.info_of(self.root / "base") or {}).get("notes", [])]))[:300]
+    def note_of(self, about, again=None):
+        """What the version's card tells beside its name. What the import found out is known once there is a base. `again`: from `go_on`."""
+        base = world.info_of(self.root / "base") or {}
+        ours = [f"{again} pictures from before an update or from another kind of card are drawn again." if again else "",
+                BEFORE_033 if base and not base.get("parted") and pov.wanted(self.shot_doc) and self.shot_doc.get("kills") else ""]
+        ours = " ".join(filter(None, ours))
+        rest, room = " ".join(filter(None, [about["note"], *base.get("notes", [])])), 299 - len(ours)
+        return " ".join(filter(None, [rest[:room] if len(rest) <= room or room > 40 else "", ours]))
 
     @staticmethod
     def scene_facts(folder):
@@ -710,15 +721,24 @@ class Folder:
         return state, values
 
     @staticmethod
-    def go_on(folder, frames, code=None):
+    def go_on(folder, frames, code=None, card=None):
         """Before more pictures of a version are drawn. A half-drawn one from before an update would become a clip of two kinds of
         pictures, so its older ones don't count any more and are drawn again. A finished version stays as it is.
-        `code`: one that has every picture, but some from another computer that drew them with other code than this, isn't finished either."""
+        `code`: one that has every picture, but some from another computer that drew them with other code than this, isn't finished either.
+        `card(way)`: gets the card ready and returns `render.way_of` it. With a way it has to be that one, because there are pictures that
+        still count. The way is part of what a clip's pictures have in common, so what another kind of card drew doesn't count."""
         state = read_json(folder / "scene.json")
-        now = pictures_id(state["sha256"])
-        if state["frames_id"] != now and not all((r := render.is_done(folder, f, state["frames_id"])) and code in (None, r.get("drawing", code))
-                                                 for f in range(1, frames + 1)):
+        there = {f: r for f in range(1, frames + 1) if (r := render.is_done(folder, f, state["frames_id"]))}
+        if len(there) == frames and all(code in (None, r.get("drawing", code)) for r in there.values()):
+            return state
+        way = state.get("way")
+        if card:        # `shared`: other computers may be drawing it that way, though nothing came back yet
+            way = card(way if (there or state.get("shared")) and state["frames_id"] == pictures_id(state["sha256"], way) else None)
+        now = pictures_id(state["sha256"], way)
+        if (state["frames_id"], state.get("way")) != (now, way):
             state["frames_id"] = now
+            state.pop("shared", None)
+            state.update({"way": way} if way else {}, **({"again": len(there)} if there else {}))
             write_json(folder / "scene.json", state)
         return state
 
@@ -758,9 +778,10 @@ class Folder:
 
     def drawing_takes(self, folder, preview):
         """GB of memory Blender asks Windows for while it draws this version. OptiX (`render.use_gpu`) may have its programs to prepare first."""
-        q = self.schema.merge(self.schema.defaults(), read_json(folder / "settings.json"))["quality"]
-        optix = q["engine"] == "cycles" and (q["card"] == "optix" or q["card"] == "auto" and preview)
-        return self.about["needs"]["render_promised_gb"] + (2 if optix and programs.to_prepare() else 0)
+        values, base = self.schema.merge(self.schema.defaults(), read_json(folder / "settings.json")), world.info_of(self.root / "base")
+        q = values["quality"]
+        optix = q["engine"] == "cycles" and render.optix_first(q["card"], base is None or base.get("parted"), preview)
+        return self.about["needs"]["render_promised_gb"] + (2 if optix and programs.to_prepare(values["camera"]["blur"] > 0) else 0)
 
     def make(self, folder, local, job, preview=False, frames=None, make_video=True):
         """Render a version, or a quick preview of it. Returns its receipt."""
@@ -781,14 +802,20 @@ class Folder:
         shot = look.Shot(self.root / "shot")
         kills = [k["frame"] for k in shot.kills]
         every = list(range(1, shot.frames + 1))
-        device = render.use_gpu(preview)
         if preview:
-            return self.preview(folder, values, shot, kills, frames, state, device, job)
-        state = self.go_on(folder, shot.frames)
+            return self.preview(folder, values, shot, kills, frames, state, job)
+        device = None
+
+        def card(way):
+            nonlocal device
+            device = render.use_gpu(way=way)
+            return render.way_of(device)
+
+        state = self.go_on(folder, shot.frames, card=card)
         clip = self.clip_of(folder)         # before the receipt is written anew
         wanted = frames or every
-        before = {f for f in every if f not in wanted and render.is_done(folder, f, state["frames_id"], device)}
-        if not asked and not self.built and not all(f in before or render.is_done(folder, f, state["frames_id"], device) for f in wanted):
+        before = {f for f in every if f not in wanted and render.is_done(folder, f, state["frames_id"])}
+        if not asked and not self.built and not all(f in before or render.is_done(folder, f, state["frames_id"]) for f in wanted):
             enough(self.root, needs["render_gb"], 2, self.draws)        # and the receipt keeps what it says
         self.receipt(folder, len(before))
 
@@ -807,14 +834,22 @@ class Folder:
 
         try:
             there = {f for f in wanted if (folder / "frames" / f"{f:06}.png").is_file()}       # by now, or on another computer
-            records = render.render(folder, wanted, kills, state["frames_id"], job, device, told)
+            try:
+                records = render.render(folder, wanted, kills, state["frames_id"], job, device, told)
+            except files.CardFailed as error:
+                if any(render.is_done(folder, f, state["frames_id"]) for f in every):        # no way back for this one: they were drawn with it
+                    raise
+                print(error, flush=True)
+                state = self.go_on(folder, shot.frames, card=lambda _: card("cuda"))
+                job.step("render", "NVIDIA's OptiX couldn't start, so CUDA draws this clip. That takes about twice as long")
+                records = render.render(folder, wanted, kills, state["frames_id"], job, device, told)
         except BaseException:       # a cancel too: what is finished is kept, and counted
             keep()
             raise
-        done = [r for f in every if (r := render.is_done(folder, f, state["frames_id"], device))]
+        done = [r for f in every if (r := render.is_done(folder, f, state["frames_id"]))]
         whole = len(done) == len(every)
         more = {"fps": shot.fps, "scene": state["sha256"], "edited_by_hand": state["by_hand"], "blender": bpy.app.version_string,
-                   "device": device, "seconds_rendering": round(sum(r.get("seconds", 0) for r in done), 1),
+                   "device": device or next((r["device"] for r in done if r.get("device")), None), "seconds_rendering": round(sum(r.get("seconds", 0) for r in done), 1),
                    "seconds_this_run": round(time.time() - started, 1), "peak_memory_gb": peak_memory(), "odd_frames": render.odd_frames(done)}
         shown = next((f for f in [*kills, *wanted] if any(r["frame"] == f for r in done)), None)
         picture = f"frames/{shown:06}.png" if shown else None
@@ -852,7 +887,7 @@ class Folder:
         begins = "Saving this version" if (folder / "scene.blend").is_file() else "Opening the scene" if has_base else pace.NAMES[0]
         return pace.Pace(cache / "pace.json" if cache else None, name, had, count, w * h * (scale / 100) ** 2 * samples, begins)
 
-    def preview(self, folder, values, shot, kills, frames, state, device, job):
+    def preview(self, folder, values, shot, kills, frames, state, job):
         """Half-size, few samples, a handful of frames: to judge a look before the wait."""
         scene, out = bpy.context.scene, folder / "preview"
         files.own(self.root).clear(out)
@@ -862,19 +897,30 @@ class Folder:
         look.quality(scene, shot, quick, again=True)
         picks = frames or pick(shot.frames, kills, 4)
         render.quiet(scene)     # a preview's passes would take the place of the finished frames' own
-        records = render.render(out, picks, kills, state["frames_id"] + "-preview", job, device, quick=True)
+        had = sum(render.is_done(folder, f, state["frames_id"]) is not None for f in range(1, shot.frames + 1))
+        means = state["way"] if had and state.get("way") else None      # what the finished pictures are drawn with
+        try:
+            records = render.render(out, picks, kills, state["frames_id"] + "-preview", job, render.use_gpu(True), quick=True)
+        except files.CardFailed as error:
+            print(error, flush=True)
+            means = "cuda"
+            records = render.render(out, picks, kills, state["frames_id"] + "-preview", job, render.use_gpu(way="cuda"), quick=True)
         pictures = [out / "frames" / f"{f:06}.png" for f in picks]
         times = [r["seconds"] for r in records]
         each = statistics.median(sorted(times)[:-1] or times)       # the slowest, the first one, also loads the textures
         made = {"frames": picks, "size": [scene.render.resolution_x, scene.render.resolution_y], "sheet": "preview/sheet.png", "seconds_per_frame": round(each, 2)}
         # How long a finished frame takes. These frames can't tell: an NVIDIA card draws them with OptiX, which can be twice as
-        # fast as the CUDA a finished frame uses. So two more by the finished frames' own means: a small one with few samples and one
+        # fast as CUDA, if a finished frame uses that. So two more by the finished frames' own means: a small one with few samples and one
         # at full size. Their difference is what drawing costs, the rest is getting the scene ready, which any frame needs once.
         # Before them the small one once untimed: the first frame after the change of means also loads the scene onto the card.
         q = values["quality"]
         render.sheet(pictures[:12], out / "sheet.png", files.own(self.root), columns=2)
         job.step("render", "Working out the time for the whole shot", latest=(out / "sheet.png").relative_to(job.folder).as_posix())   # to look at meanwhile
-        render.use_gpu()
+        try:
+            render.use_gpu(way=means)
+        except files.CardFailed as error:       # begun with a card that isn't here: a look at it is still worth having
+            print(error, flush=True)
+            render.use_gpu()
         tries, small = [], (quick["scale"], min(4, q["samples"]))
         for i, (scale, samples) in enumerate((small, small, (q["scale"], min(8, q["samples"])))):
             look.quality(scene, shot, dict(q, samples=samples, scale=scale), again=True)
@@ -890,7 +936,6 @@ class Folder:
             render.video(pictures, shot.fps, out / "clip.mp4", "high", files.own(self.root))
             made["video"] = "preview/clip.mp4"
         files.own(self.root).write_json(out / "preview.json", dict(made, made=now()))
-        had = sum(render.is_done(folder, f, state["frames_id"]) is not None for f in range(1, shot.frames + 1))
         # A version with frames of its own stays one that can be finished; its preview is only a look at it.
         return self.receipt(folder, had, "partial" if had else "preview", picture=made["sheet"], clip=made.pop("video", None), **made)
 

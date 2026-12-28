@@ -316,7 +316,7 @@ def run(root, only, progress):
     size = [r.resolution_x * r.resolution_percentage // 100, r.resolution_y * r.resolution_percentage // 100]
     if size != job["size"] or (r.engine == "CYCLES") != (job["engine"] == "cycles"):
         raise Stop("The scene isn't set up as job.json says.")
-    device = render.use_gpu()
+    device = render.use_gpu(careful=True)       # job.json can't say yet that a clip is drawn with OptiX, so none is sent that is
     if job["engine"] == "cycles" and bpy.context.scene.cycles.device == "CPU":
         raise Stop("This machine has no graphics card Cycles can use.")
     return render.render(root, only or job["frames"], [], job["frames_id"], progress, device)

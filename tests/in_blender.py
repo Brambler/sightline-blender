@@ -12,7 +12,7 @@ import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OUT, LOG = (Path(a) for a in sys.argv[sys.argv.index("--") + 1:][:2])
+OUT, LOG = (Path(a).absolute() for a in sys.argv[sys.argv.index("--") + 1:][:2])
 log = LOG.open("w", buffering=1, encoding="utf-8")
 os.dup2(log.fileno(), 1)
 os.dup2(log.fileno(), 2)
@@ -608,7 +608,7 @@ def after_an_update(folder, finished, fast, job):
     half = folder.new(["low-sun"], changes=[fast])
     folder.make(half, HERE_LOCAL, job, frames=[1, 2, 3])
     was, stays = (read_json(v / "scene.json")["frames_id"] for v in (half, finished))
-    module.pictures_id = lambda scene: world.digest(real(scene), "an update")
+    module.pictures_id = lambda scene, way=None: world.digest(real(scene, way), "an update")
     try:
         assert folder.go_on(finished, 16)["frames_id"] == stays
         receipt = folder.make(half, HERE_LOCAL, job, frames=[3, 4])
@@ -865,6 +865,7 @@ def main():
     shutil.rmtree(away, ignore_errors=True)
     five = folder.new(["night"], changes=[fast])
     folder.make(five, HERE_LOCAL, job, preview=True)
+    share.begin(folder, five, False)        # as run.py does: the kind of card is part of what the job's pictures have to fit
     packed = parcel.pack(folder, five, away)
     assert packed["frames"][0] == 9 and len(packed["frames"]) == 16, packed["frames"]    # the kill first
     assert not world.notes_of_this_pc(away / packed["scene"]), world.notes_of_this_pc(away / packed["scene"])

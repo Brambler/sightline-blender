@@ -193,6 +193,8 @@ Three more, found on the finished MP9 clip:
 
 Inferno, Train and Vertigo have such lamps too (19, 58 and 12). Ancient, Dust2, Mirage, Overpass and Cobblestone have none. Only Nuke was looked at in a picture.
 
+**Two lamps in one place are one that glows as both** (27 December, `lamp_shine.together`). On Nuke a bluish and a warm lamp cover the same row of windows in exactly the same plane. As two rectangles only one was seen, and which one was up to the graphics card: the top of a steel bolt was blue with OptiX and yellowish with CUDA. Its colour of 255 in one picture: CS2 211, 211, 202; both together 190, 191, 188; the warm one alone 182, 180, 170; the bluish one alone 148, 159, 164. No other map has such a pair (Ancient, Anubis, Cache, Cobblestone, Dust2, Inferno, Mirage, Overpass, Train, Vertigo, Italy, Office).
+
 ### Not right yet
 
 - Garage floors are too bright: about 1.35 times CS2's picture value on the left of the floor in frame 230 of the AK clip (1.5 before the Wingman door was taken out); the right side matches. Cause of the rest unknown.
@@ -239,6 +241,18 @@ With `use_persistent_data` Blender 5.3.1 keeps a mesh's old blur when the mesh i
 **Previews and drafts still keep the data**, so a gun, a hand or a flying cartridge can be blurred wrongly in them, and a frame drawn alone can differ from the same one drawn in a row. Good and Best never do. Checked on two real clips (27 December, 1920x1080, Good, RTX 4070 Ti):
 "Two kills" 80 to 90 in one go against 86 and 87 drawn alone, and a clip with cartridges in the air, 64 to 73 against 66, 68 and 72 alone. In all five the largest difference was 1 of 255. Marking the meshes as changed before each picture doesn't help: with it, 12 of 24 pictures were still wrong.
 
+### A falling player one could see through (27 December)
+
+In "Two kills" 84 and 85 the killed player was drawn over several poses at once, so thinly that the wall behind showed. The graphics card, kept data and the moment the body appears had nothing to do with it. A body's first recorded pose is still that of the living player and its second one is already falling, and motion blur drew everything between the two.
+
+Now a jump is no movement (`blender_take.jumps`, `key_jump`): the old pose is held until half way to the next picture and the new one from there on. One rule covers a body's second picture, whatever was gone for a while (a dropped weapon, a player who comes back) and whatever is more than 200 units (about 5 m) from where it was one picture earlier; at fewer than 35 pictures a second the limit grows, to twice the fastest speed the game allows. A thing in its first picture has no pose before it, so nothing is drawn on the way there.
+
+- The jump must lie where no shutter is open. `look.camera` keeps the shutter centred on the picture and open for at most 0.98 of the time between two, whatever blur a person chooses; the jump sits in the 0.02 that are left.
+- Blender takes two keys that are 0.01 apart for one and drops the other, so they are 0.02 apart.
+- `tests/jump_test.py` draws a figure that jumps, with the most blur one can choose: solid with the rule, 0.31 of it smeared without.
+
+It acts while a scene is made. A scene that exists keeps the fault.
+
 ### Shadow work that a picture doesn't need
 
 "Two kills" (a player's view on Nuke, 1920x1080, 48 samples) took 110 s a picture on an RTX 3060, and 100 s of that was drawing. `shadows.settle` takes two needless things out just before drawing, never saved:
@@ -263,9 +277,86 @@ Differences in steps of 255, whole pictures, nothing kept from the one before. R
 
 **What didn't help:** a bounding tree of its own for every mesh (drawing got 2.5 times slower with CUDA), the finishing effects on the Mac's card, the quick haze (7 % at most). Letting Cycles stop early never happens at 48 samples: its own minimum at the limit of 0.02 is 52. With a minimum of 16 it saved 9 % on the Mac, but fine detail got softer and the picture a little darker, so all 48 are drawn.
 
+### Surfaces that lie in the same place
+
+De_nuke holds many pairs of surfaces in exactly the same place: the two sides of a fence, a railing's halves, floor markings on each other, fire marks on the ground and on each other. Which one a ray meets is up to the graphics card, and OptiX can miss both and show what is behind. `doubles.py` parts the two sides of a card where both are the very same triangles with corners of their own. `stacked.py` does the rest, **only while a scene is being made**; nothing changes in a scene that exists, and nothing at drawing time.
+
+| What | What it does | How it knows which is in front |
+|---|---|---|
+| Two sides of one card, one material | each moves 0.2 mm to its own front | the way each side faces |
+| An overlay on a wall or floor | the overlay moves up 0.4 mm, because what it lies on can rise by 0.2 mm as one side of a card. Around an edge it goes so far along the middle direction that each of its faces rises by that much | an overlay is put on something |
+| Two overlays | the higher one moves up 0.2 mm more | `m_nOverlayRenderOrder` in the map's world node (`blender_take_clutter.parse_overlay_orders`) |
+| The marks a fire leaves | each lies above the ground, the overlays that were lifted there and the earlier marks it can touch. Under an overlay that lay further in front it stays, as before | the order the importer has them in |
+| A triangle that one mesh holds twice | the second one goes | only if known to be solid (no glass, water, overlay or blend mode) and equal in everything: normals, paint, tint, texture places |
+
+Far from the middle of the map the step is larger than 0.2 mm, because numbers are coarser there. Before anything moves, no overlay on de_nuke lies closer than 1 mm to its ground without touching it (only this map was measured), so a lifted one doesn't pass another that was already in front.
+
+**Overlays on walls and floors** share no place with them in scenes of de_nuke: the importer puts them about 10 mm in front (median of 27,660 triangles). Only overlays of different orders lift each other there, 0 to 18 triangles a scene. (These three scenes were made before the importer read the orders and got them afterwards, from the same map. The importer's own code, run on two of them, gives every overlay its order: 90 of 90 and 97 of 97. The newly imported room has no two overlays of different orders in one place, so nothing was lifted there.) That an overlay in its ground's place rises is tested on made-up places only.
+
+**What stays as it is, and is counted**, because moving it would decide which of two is in front:
+
+- a side of a card that would come in front of something else facing the same way, in the same place or up to about a step ahead, such as a poster on a board, or reach its place, or sink behind it; and a wall that would go along with it. The card's other side still moves, so the two are parted anyway;
+- an overlay whose faces look too far apart for one direction, or whose mesh two objects use, and what lies under it;
+- two overlays of one order: they rise together if one of them lies on something. Beside one without an order neither moves.
+
+Not counted, because the search can miss them far from the middle of the map: narrow slivers, and things of up to some 10 cm that lie just in front of a card and are a little tilted. Anywhere, a card can still pass the near edge of something that isn't quite parallel to it (made-up case: a poster of 1 m, 0.6 steps in front at one edge and 3 at the other). None was found on squares of Ancient, Mirage, Dust2 and Nuke.
+
+**Known, left:** only what faces the same way is compared. A card's back can sink into the place of a wall just behind it, which looks the other way. On a square of Mirage 111 such pairs (0.13 m² together) were 0.12 mm apart and are now 0.02 to 0.03. The card's own front normally hides the spot; through a fence's holes it could show. No picture of it is known.
+
+**A step that stays.** Where a neighbour has a corner in the middle of an edge that moves, it can't go along, and a step of 0.2 mm is left. A reviewer found 7 in 9,000 edges on Nuke, mostly on metal crates.
+
+**What the first step couldn't do.** `doubles.py` found 350 pairs of sides in "Two kills", 354 in the smoke cloud and 296 in the storm that it couldn't part: both sides use the same corners, so moving one moves the other. `stacked.py` gives them corners of their own first. The fence strip in the smoke cloud was something else: its two sides are cut into triangles along different diagonals, so no two triangles were the same.
+
+**What it did** (triangles):
+
+| Scene | Copies dropped | Copies that differ, left | Sides parted | Sides left | Overlays lifted | Overlays of one order, left | Fire marks |
+|---|---|---|---|---|---|---|---|
+| "Two kills" | 480 | 2,806 | 31,564 | 8,119 | 18 | 7,229 | 0 |
+| Smoke cloud | 680 | 4,001 | 35,107 | 7,261 | 6 | 7,339 | 0 |
+| Storm with fire | 560 | 4,103 | 33,182 | 6,217 | 0 | 5,105 | 20 |
+
+The sides that are left nearly all belong to small solid parts that touch (joists, pipe ends, ladder rungs), where there is no way forward for every face at a corner. The step takes 25 to 30 s on an M1 Pro and 50 to 62 s on a slower Linux computer. In a real import on the PC (another room of de_nuke, 129 pictures) the stage it runs in ("Merging materials that look the same") took 72 s instead of 9. How long the two imports took as a whole says nothing: 747 s without it and 572 s with it, but the one with it ran second. The most memory stayed the same, 6.2 GB.
+
+**Four times as fast since then, with the same outcome** (27 December). A whole import of "Two kills" on the PC: that stage took 24 s, of which about 15 s are this step, with the same counts as in the table. The surfaces of four whole maps, sorted out without Blender, gave the same checksum of every move before and after: Mirage 20 to 7 s, de_nuke 103 to 25 s, Dust2 49 to 27 s, Ancient 79 to 44 s. The time had gone into large triangles, which are filed under many places, so the same two were compared up to 16 times. Now each two are compared once, in the first place they share, pairs whose boxes don't meet are dropped before anything is worked out, and several processor cores share the work. Cutting the map into slices made it slower, because the large triangles reach into all of them. After that comparison a reviewer found that dropping by boxes was too strict far from the middle of the map; put right, a few more sides are parted there (Ancient 25,069 instead of 25,005), and the checksums are new ones.
+
+**What CUDA and OptiX see** in each of 2,073,600 pixels, one sample, RTX 3060, pixels with another object or material:
+
+| Scene, picture | Before | After |
+|---|---|---|
+| Storm with fire 138 | 1,038 | 156 |
+| Smoke cloud 230 | 1,608 | 34 |
+| "Two kills" 90 | 1 | 1 |
+
+That newly imported room, one finished picture at 1920x1080 and 48 samples, CUDA against OptiX: largest difference 76 before and 28 after, mean 0.18 and 0.08 of 255. The bolt under the two joined lamps was 181, 181, 174 with CUDA and 151, 164, 170 with OptiX; now it is 196, 198, 194 with both. The largest patch that is left is a dark line in a corner of the wall that only CUDA draws; not solved.
+
+Of the storm's 156, 95 are a flame that touches the ground, and about 45 are two floor markings of one order.
+
+**What changes in the picture** (M1 Pro, 960x540, 16 samples, before against after, steps of 255):
+
+| Scene, picture | Mean | Largest | Pixels over 30 of 518,400 | Where |
+|---|---|---|---|---|
+| "Two kills" 90, 91 | 0.08, 0.09 | 159, 164 | 121, 128 | a black pipe clip is now light |
+| Smoke cloud 230, 231 | 0.13, 0.13 | 52, 54 | 20, 12 | the wire of the fence strip on the right |
+| Storm with fire 138, 139 | 0.39, 0.38 | 74, 70 | 86, 93 | the wire of the fence strip beside the post |
+
+The pipe clip was black with CUDA and light with OptiX: the map holds it twice, equal in everything, and a shadow ray from the one ended at the other. Drawing takes as long as before. Over 24 pictures in a row (smoke cloud 215 to 238, "Two kills" 80 to 103) nothing blinks more than before: the mean change from one picture to the next went from 5.109 to 5.105 and from 9.020 to 8.996. Those were drawn before the last changes to this step; the same pictures since then differ from them by 6 of 255 at most, in the storm by 38 at single points.
+
+**Random check.** Over 5,000 made-up places (boards, boxes and overlays that overlap, fold, share corners or can't move, turned any way and up to 90 m out; nearly 3,000 of them with gaps of up to three steps): afterwards no two that face the same way had changed places, and no overlay was behind what it lies on.
+
+**Not decided: copies that differ.** A mesh often holds a triangle twice with only another place in the map's baked light. Which one CS2 shows couldn't be read from its own pictures: only a coat hook's handles show the two clearly apart, and there the fit said nothing (share of the first 0.40 ± 0.25, of the second -0.33 ± 0.37). So they stay and are counted, as do overlays of one order.
+
 ### Draw with CUDA, not OptiX
 
-On an RTX 4070 Ti, Cycles through OptiX left out parts of a chain-link fence and the wires above it. CUDA, on the same card and from the same file, drew them, and matched a Mac. Whole frames took about as long either way (frame 117 at 960x540: 16.1 s with OptiX, 13.9 s with CUDA), but those times include preparing the scene and removing noise, and other work ran on the PC. The drawing alone may be slower with CUDA: the add-on once measured 4.5 s against 6.6 s. `graphics_card.py` picks CUDA first. Checked on one full frame of the map; the cause is unknown.
+On an RTX 4070 Ti, Cycles through OptiX left out parts of a chain-link fence and the wires above it. CUDA, on the same card and from the same file, drew them, and matched a Mac. Whole frames took about as long either way (frame 117 at 960x540: 16.1 s with OptiX, 13.9 s with CUDA), but those times include preparing the scene and removing noise, and other work ran on the PC. The drawing alone may be slower with CUDA: the add-on once measured 4.5 s against 6.6 s. `graphics_card.py` picks CUDA first. Checked on one full frame of the map. The likely cause is surfaces in the same place (see above): in the smoke cloud on Nuke that was it.
+
+**OptiX is a choice again since 0.3.3** ("NVIDIA card": Quick), for scenes whose doubled surfaces are parted. "auto" still draws finished pictures with CUDA (`render.AUTO_OPTIX`).
+
+- A clip has one way of drawing (`render.WAYS`), decided with its first finished picture and kept in the version, also when it is continued another day. A computer that can't draw that way stops and says so. If OptiX can't draw the very first picture, CUDA draws the clip and the result says so; not when memory was short, because CUDA needs as much.
+- OptiX prepares its programs once for each mix of features in a scene, driver and Blender. Ours come in two: with and without blur of what moves. The progress line says it when that takes longer than 4 seconds (`render.Preparing`).
+- Other computers draw with CUDA or Metal, never OptiX, and a clip that was packed for them stays that way, whatever the version's setting says. `job.json` can't say yet which of the two, so a shared clip can hold pictures of both. Whether that shows in motion hasn't been measured: share a clip among NVIDIA computers only until it is.
+- "Two kills", Good, 1920x1080, RTX 4070 Ti (27 December, 80 to 90 and 122 to 126): 11 s a picture with OptiX, 14 to 29 with CUDA. Mean difference 0.06 of 255, the largest single pixel 56, no patch of 40x40 pixels more than 2 apart.
+- **It isn't always the same picture** (same day, scenes made with 0.3.3). Storm with fire, 138: a thin railing far behind the chain-link fence is there with CUDA and gone with OptiX (364 pixels over 30 of 255); 60 and 139 differ by 6 and 7 such pixels. Mirage, 20 views close to fences and crates: 18 without such a pixel, two where OptiX shows another one of two surfaces in one place, or its light. Smoke cloud: the shadow of a thin cable stops halfway with CUDA and is whole with OptiX, as before. In the storm a picture took 16 to 19 s against 20 to 23, on Mirage 7 against 7.7. So "auto" stays CUDA. Next to look at: the railing, first whether the number of see-through surfaces a ray passes has to do with it.
+- When OptiX can't start, Blender raises an error with and without `write_still`, and CUDA draws in the same Blender right after. Tried with a copy of Blender without `kernel_optix*`.
 
 The noise removal is OpenImageDenoise (prefilter Fast), because every computer has it. OptiX's own needs an NVIDIA card, and `denoise_test.py` showed no difference in smoke, flame or gun.
 

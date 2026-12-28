@@ -938,7 +938,8 @@ def camera(scene, shot, s):
         if not lens:
             cam.lens *= s["zoom"]
     scene.render.use_motion_blur = s["blur"] > 0
-    scene.render.motion_blur_shutter = max(0.01, s["blur"])
+    scene.render.motion_blur_shutter = min(max(0.01, s["blur"]), 0.98)          # closed for a moment between two pictures: that's when figures jump
+    scene.render.motion_blur_position = "CENTER"
     cam.dof.use_dof = s["focus"] != "off"
     if s["focus"] == "off":
         return

@@ -14,7 +14,7 @@ from pathlib import Path
 import bpy
 import zstandard
 
-from . import absent, doors, doubles, early, eyes, families, files, mapfix, pictures, pov, short, take
+from . import absent, doors, doubles, early, eyes, families, files, mapfix, pictures, pov, short, stacked, take
 from .files import Stop, file_of, if_whole, open_scene, read_json, room, sha256, write_json
 
 CACHE_GB = 12      # one map takes 5 to 11
@@ -195,6 +195,8 @@ def build(render_dir, local, job, base, needs):
         clean_paths()
         job.step("textures", "Merging materials that look the same")
         doubles.part_all()
+        print("SAME PLACE", stacked.part_all(), flush=True)
+        bpy.context.scene["sightline_parted"] = 1       # render.optix_first asks, here and on another computer
         materials = families.merge()
         job.step("save", "Saving the scene")
         blend = staged / "scene.blend"
@@ -204,7 +206,7 @@ def build(render_dir, local, job, base, needs):
         info = {"format": "sightline-render-base", "version": 1, "blender": bpy.app.version_string,
                 "blender_build": bpy.app.build_hash.decode(), "map": shot["map"], "settings": base,
                 "scene": {"file": "scene.blend", "size": blend.stat().st_size, "sha256": sha256(blend)},
-                "materials": {"imported": materials[0], "kept": materials[1]}, "textures": images, "notes": [n for n in (unlit(bpy.data.scenes), told, take.missing(facts)) if n],
+                "materials": {"imported": materials[0], "kept": materials[1]}, "parted": True, "textures": images, "notes": [n for n in (unlit(bpy.data.scenes), told, take.missing(facts)) if n],
                 "earlier": earlier, "shot": {f.name: sha256(f) for f in sorted((render_dir / "shot").iterdir()) if f.is_file()}, **facts}
         write_json(staged / "info.json", info)
         # Blender keeps the file it saved open under its old name; it is opened again from its real place.

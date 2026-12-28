@@ -2111,7 +2111,13 @@ def add_map_clutter(scene, map_name, package, converter, cache, gameinfo, frames
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from blender_take_clutter import drawn_instances, import_clutter, read_clutter
     key = stamp_key(asset_input_stamp((package, converter)))
-    objects = read_clutter(package, converter, cache / "clutter" / f"{package.stem}-{key}.json")
+    objects, overlays = read_clutter(package, converter, cache / "clutter" / f"{package.stem}-{key}.json")
+    sky = bpy.data.collections.get("3D skybox")          # comes from a package of its own, whose names can be the same
+    far = set(sky.all_objects) if sky else set()
+    for obj in scene.objects:
+        order = overlays.get(obj.name.partition(".")[0]) if obj not in far else None
+        if order is not None:
+            obj["source_overlay_order"] = order
     if not objects:
         return 0, 0
 
@@ -2282,6 +2288,37 @@ def key_transform(obj, transform, frame, previous, samples=None):
         insert(prior[0], prior[1:4])
     insert(frame, values)
     previous[obj] = (frame, *values, frame)
+
+
+def key_entity(root, armatures, entity, asset, frame, previous, samples=None):
+    transform = scene_transform(entity["world"])
+    key_transform(root, transform, frame, previous, samples)
+    if entity["bones"]:
+        source_bones = dict(zip(asset["bones"], entity["bones"]))
+        for armature, relative in armatures:
+            key_pose(armature, (transform @ relative).inverted_safe(), source_bones, frame, previous, samples)
+
+
+LEAP, FASTEST = 200, 7000      # Source units (about 5 m), and units a second: twice what the game lets anything move at (sv_maxvelocity, 3500 along each axis).
+# Nothing goes further than the larger of the two from one picture to the next, unless it is put there.
+
+
+def jumps(role, visible, frame, before, now, fps):
+    """Is an instance somewhere else than in the picture before without having moved there? `visible`: the frames it was in so far.
+    A body's first pose is still that of the living player and its second one is already falling. The others are things that were
+    gone in between, and those that are put somewhere else, such as a player in a new round."""
+    if not visible:
+        return False
+    return (visible[-1] != frame - 1 or role == "ragdoll" and len(visible) == 1 and frame > 2
+            or math.dist(before["world"][:3], now["world"][:3]) > max(LEAP, FASTEST / fps))
+
+
+def key_jump(root, armatures, before, now, asset, frame, previous, samples=None):
+    """Motion blur would draw everything on the way of a jump, and so little of each that one can see through. Hold the old pose
+    until half way to this picture and the new one from there on: no shutter is open then (look.camera() sees to that).
+    Blender takes two keys that are 0.01 apart for one."""
+    key_entity(root, armatures, before, asset, frame - .51, previous, samples)
+    key_entity(root, armatures, now, asset, frame - .49, previous, samples)
 
 
 def key_pose(armature, inverse_armature, source_bones, frame, previous, samples=None):
@@ -2530,7 +2567,7 @@ def import_animation(scene, frames, manifest, rows, assets, templates, distance)
         composite_viewmodel(scene, view_layer)
 
     animate_breakables(scene, rows, assets)
-    instances = {}
+    instances, latest = {}, {}
     samples = {}
     gloved = getattr(rows, "gloved", frozenset())
     held = getattr(rows, "held", frozenset())
@@ -2571,13 +2608,11 @@ def import_animation(scene, frames, manifest, rows, assets, templates, distance)
                 instance = create_model_instance(collection, template, entity, asset)
                 instances[key] = (*instance, [], {})
             root, armatures, _, visible, previous = instances[key]
+            if jumps(role, visible, frame_number, latest.get(key), entity, scene.render.fps / scene.render.fps_base):
+                key_jump(root, armatures, latest[key], entity, asset, frame_number, previous, samples)
+            latest[key] = entity
             visible.append(frame_number)
-            transform = scene_transform(entity["world"])
-            key_transform(root, transform, frame_number, previous, samples)
-            if entity["bones"]:
-                source_bones = dict(zip(asset["bones"], entity["bones"]))
-                for armature, relative in armatures:
-                    key_pose(armature, (transform @ relative).inverted_safe(), source_bones, frame_number, previous, samples)
+            key_entity(root, armatures, entity, asset, frame_number, previous, samples)
 
     flush_transforms(samples)
     for root, armatures, objects, visible, _ in instances.values():

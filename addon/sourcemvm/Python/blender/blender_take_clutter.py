@@ -22,9 +22,10 @@ from mathutils import Vector
 
 
 CLUTTER = re.compile(r"\bm_clutterSceneObjects\s*=")
+PLACED = re.compile(r"\bm_sceneObjects\s*=")
 TOKEN = re.compile(r'\s*(?:([\[\]{}=,])|resource(?:_name)?:"([^"]*)"|"((?:[^"\\]|\\.)*)"'
                    r'|([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\b|([A-Za-z_][\w.]*))')
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 NODE_GROUP = "SourceMVM clutter instances"
 
 
@@ -104,28 +105,48 @@ def parse_clutter(text):
     return objects
 
 
+def parse_overlay_orders(text):
+    """Each overlay's m_nOverlayRenderOrder by its model's name, from a DATA block dump. The higher one is drawn over the lower.
+
+    A name that two world nodes give different orders is left out."""
+    orders, differ = {}, set()
+    for match in PLACED.finditer(text):
+        for entry in _Reader(text, match.end()).value():
+            model, order = entry.get("m_renderableModel"), entry.get("m_nOverlayRenderOrder")
+            if not isinstance(model, str) or "mesh_overlay" not in model or not isinstance(order, int):
+                continue
+            name = model.rsplit("/", 1)[-1].partition(".")[0]
+            if orders.setdefault(name, order) != order:
+                differ.add(name)
+    return {name: order for name, order in orders.items() if name not in differ}
+
+
 def read_clutter(package, converter, index):
-    """The clutter of an installed map, cached as JSON at index."""
+    """The clutter of an installed map and the order of its overlays, cached as JSON at index."""
     try:
         cached = json.loads(index.read_text(encoding="utf-8"))
         if cached.get("version") == INDEX_VERSION:
-            return cached["objects"]
+            return cached["objects"], cached["overlays"]
     except (FileNotFoundError, json.JSONDecodeError, AttributeError, KeyError):
         pass
     command = [str(converter), "-i", str(package), "-e", "vwnod_c", "-b", "DATA"]
     result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", check=False)
     if result.returncode:
         raise ValueError(f"Source 2 Viewer could not read the world nodes of {package.name}.")
-    objects = parse_clutter(result.stdout)
+    objects, overlays = parse_clutter(result.stdout), {}
+    try:
+        overlays = parse_overlay_orders(result.stdout)
+    except (ValueError, TypeError, AttributeError) as error:         # the grass was read; without this, overlays only lose their order
+        print(f"SourceMVM: the order of this map's overlays is unknown: {error}", flush=True)
     index.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", dir=index.parent, suffix=".tmp", encoding="utf-8", delete=False) as stream:
         staged = Path(stream.name)
-        json.dump({"version": INDEX_VERSION, "objects": objects}, stream)
+        json.dump({"version": INDEX_VERSION, "objects": objects, "overlays": overlays}, stream)
     try:
         staged.replace(index)
     finally:
         staged.unlink(missing_ok=True)
-    return objects
+    return objects, overlays
 
 
 def unpack_orientation(packed):

@@ -64,6 +64,23 @@ def of_the_player(folder, version):
     return blend.is_file() and folder.by_hand(version) and not own(folder.root).mine(blend)
 
 
+def careful(way):
+    """The other computers draw with CUDA or Metal, whatever the settings say, so a clip that is shared is drawn that way here too."""
+    return way if way else render.way_of(render.use_gpu(careful=True))
+
+
+def begin(folder, version, done, code=None):
+    """Before a version goes to other computers: which pictures of it still count, and with what the rest is drawn. Returns its state. It stays that
+    way, also when this PC draws the next one before any came back. `done`: it is finished, so there is nothing to draw."""
+    state = folder.go_on(version, folder.shot_doc["time"]["frames"], None if done else code, careful)
+    if state.get("way") == "optix" and not done:
+        raise Stop("This version was begun with NVIDIA's OptiX, and the other computers can't go on with that yet, so it is drawn on this PC only. "
+                   f"To share it, make a new version with {render.CAREFUL} as its graphics card.")
+    if not done and not state.get("shared"):
+        write_json(version / "scene.json", state := {**state, "shared": True})
+    return state
+
+
 def pack(folder, version, into, local, job):
     """Make the version's scene if there is none, and write packed.json and job/ into the empty folder `into`. Returns the job."""
     if of_the_player(folder, version):
@@ -75,7 +92,7 @@ def pack(folder, version, into, local, job):
     job.step("pack", "Getting the clip ready for the other computers")
     job.places.append(into)
     code, frames, done = drawing(), folder.shot_doc["time"]["frames"], finished(version)
-    state = folder.go_on(version, frames, None if done else code)
+    state = begin(folder, version, done, code)
     try:
         packed = write_job(folder, version, state, into / "job", job)
         there = have(version, frames, state["frames_id"])
