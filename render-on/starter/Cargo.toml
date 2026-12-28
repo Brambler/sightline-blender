@@ -1,0 +1,20 @@
+[package]
+name = "sightline-render-on"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "render-on"
+path = "src/main.rs"
+
+# On purpose without any dependency: what it needs from Windows is declared in windows.rs.
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[workspace]

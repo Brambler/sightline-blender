@@ -1,0 +1,13 @@
+{
+  "format": "sightline-addon",
+  "manifest": 1,
+  "id": "render-on",
+  "name": "Render on",
+  "publisher": "Brambler",
+  "version": "0.1.0",
+  "about": "Your other computers help to draw the clips of Render in Blender.",
+  "program": "render-on.exe",
+  "uses": { "setup": 1, "share": 1 },
+  "share": { "draws_for": "blender" },
+  "needs": [{ "id": "blender", "name": "Blender from the Microsoft Store", "min": "5.3", "below": "5.4" }]
+}
