@@ -101,7 +101,7 @@ def ask(what, data, ordinary):
     pid = wintypes.ULONG()
     assert k.GetNamedPipeClientProcessId(h, ctypes.byref(pid))
     f = os.fdopen(msvcrt.open_osfhandle(h, os.O_BINARY), "r+b", buffering=0)
-    f.write(json.dumps({"format": "sightline-render-on starter 1", "args": [what], "data": str(data), "run": "", "typed": SECRET}).encode() + b"\n")
+    f.write(json.dumps({"format": "sightline-render-on starter 1", "args": [what], "data": str(data), "local": os.environ["LOCALAPPDATA"], "run": "", "typed": SECRET}).encode() + b"\n")
     got = bytearray()
     while got.count(b"\n") < 3:
         got += f.read(4096) or b"\n"

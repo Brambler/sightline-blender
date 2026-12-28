@@ -16,6 +16,7 @@ def main():
     starter = starter_line.Starter(sys.argv[1])
     asked = starter.request()
     args, data, typed = asked["args"], asked["data"], asked.pop("typed", None)
+    os.environ["LOCALAPPDATA"] = asked["local"]     # where the lock for this PC lies, also for a Sightline with settings of its own
     if args[:1] == ["setup"]:
         starter.end_with_it()
         import setup_rows

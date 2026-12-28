@@ -1,11 +1,13 @@
 //! What it needs from Windows, declared by hand from Microsoft's own pages:
 //! `CreateNamedPipeW` (namedpipeapi.h, winbase.h),
 //! `ConvertStringSecurityDescriptorToSecurityDescriptorW` (sddl.h),
-//! `DuplicateHandle` (handleapi.h), `BCryptGenRandom` (bcrypt.h).
+//! `DuplicateHandle` (handleapi.h), `BCryptGenRandom` (bcrypt.h),
+//! `SHGetKnownFolderPath` (shlobj_core.h, knownfolders.h).
 
-use std::ffi::c_void;
+use std::ffi::{OsString, c_void};
 use std::fs::File;
 use std::io;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -90,6 +92,47 @@ unsafe extern "system" {
 #[link(name = "bcrypt")]
 unsafe extern "system" {
     fn BCryptGenRandom(algorithm: *mut c_void, into: *mut u8, length: u32, flags: u32) -> i32;
+}
+
+#[repr(C)]
+struct Guid(u32, u16, u16, [u8; 8]);
+
+/// `FOLDERID_LocalAppData`.
+const LOCAL_APP_DATA: Guid = Guid(
+    0xF1B3_2785,
+    0x6FBA,
+    0x4FCF,
+    [0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91],
+);
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn SHGetKnownFolderPath(id: *const Guid, flags: u32, token: Handle, path: *mut *mut u16)
+    -> i32;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoTaskMemFree(memory: *mut c_void);
+}
+
+/// This account's own AppData\Local. `LOCALAPPDATA` can name another folder:
+/// a Sightline that keeps everything in a folder of its own sets it.
+pub fn local_app_data() -> Result<PathBuf, String> {
+    // SAFETY: the id is a constant, and `path` gets a text that ends with a
+    // zero, or null. Either way it is freed here, as its page asks.
+    unsafe {
+        let mut path = null_mut();
+        let answer = SHGetKnownFolderPath(&LOCAL_APP_DATA, 0, null_mut(), &mut path);
+        let found = (answer == 0 && !path.is_null()).then(|| {
+            let length = (0..).take_while(|i| *path.add(*i) != 0).count();
+            PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(
+                path, length,
+            )))
+        });
+        CoTaskMemFree(path.cast());
+        found.ok_or_else(|| format!("Windows doesn't say where AppData is ({answer:#x})."))
+    }
 }
 
 fn failed(what: &str) -> String {
@@ -195,8 +238,9 @@ impl Pipe {
         }
     }
 
-    /// Wait until the program has opened it.
-    pub fn wait(self) -> Result<Line, String> {
+    /// Wait until the program has opened it. If it doesn't within a minute,
+    /// `late` says so and gives the exit code.
+    pub fn wait(self, late: impl FnOnce() -> i32 + Send + 'static) -> Result<Line, String> {
         let came = Arc::new(AtomicBool::new(false));
         let seen = came.clone();
         // Connecting can't be given up from outside, so a program that
@@ -204,8 +248,7 @@ impl Pipe {
         std::thread::spawn(move || {
             std::thread::sleep(START);
             if !seen.load(Ordering::SeqCst) {
-                eprintln!("Blender didn't start within a minute. Try again.");
-                std::process::exit(1);
+                std::process::exit(late());
             }
         });
         let pipe = self.handle.as_raw_handle();
@@ -274,9 +317,7 @@ pub fn ended<T>(read: &io::Result<T>) -> bool {
 /// Start the Store's Blender with `boot`, which starts the program and
 /// closes Blender again.
 pub fn launch(boot: &Path, pipe: &str) -> Result<(), String> {
-    let apps = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let apps = apps.ok_or("LOCALAPPDATA isn't set.")?;
-    let launcher = apps.join(r"Microsoft\WindowsApps\blender-launcher.exe");
+    let launcher = local_app_data()?.join(r"Microsoft\WindowsApps\blender-launcher.exe");
     if !boot.is_file() {
         return Err("Files of Render on are missing. Repair it in Settings > Add-ons.".into());
     }

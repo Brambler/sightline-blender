@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -243,7 +244,23 @@ class Connections(sender.Known):
 
     def check(self, k):
         """Whether it opens, knows the new key and closes, the way a clip will use it."""
-        said = self.look(k)         # which also tells in which folder there the key lies: proof, later, that it is gone
+        name = k["name"]
+        try:
+            said = self.look(k)     # which also tells in which folder there the key lies: proof, later, that it is gone
+        except sender.NET:
+            raise Refused("away", f"{name} doesn't answer. Is it switched on and awake? If it is, try ssh {k['ssh']} in a terminal. Then press Check again.") from None
+        try:
+            head = self.try_out(k, said)
+        except ssl.SSLError:
+            raise Refused("unproven", f"{name} didn't prove that it's the computer you connected. Press Check again. If it stays like this, disconnect it here and connect it again.") from None
+        except sender.NET:
+            raise Refused("line", f"SSH gets to {name}, but Sightline Render there doesn't answer. Press Check again.") from None
+        if head.get("closing") is not True:
+            raise Refused("by-hand", f"{k['name']} answers, but Sightline Render is still open there from before. Type stop there, then press Check again.")
+        if not self.change(k["id"], checked=True):
+            raise Refused("removed", f"{k['name']} was disconnected.")
+
+    def try_out(self, k, said):
         if k["id"] not in (said["ids"] or []) and (said["ids"] is not None or said["folder"]):
             raise Refused("other", f"The computer SSH finds as {k['ssh']} has no key from this PC. Is that the name of another one? Then disconnect it here and connect again.")
         self.open(k)
@@ -252,13 +269,9 @@ class Connections(sender.Known):
         line = self.dial(k, sender.GOODBYE)
         try:
             line.ask("hello")
-            head, _ = line.ask("bye")
+            return line.ask("bye")[0]
         finally:
             line.close()
-        if head.get("closing") is not True:
-            raise Refused("by-hand", f"{k['name']} answers, but Sightline Render is still open there from before. Type stop there, then press Check again.")
-        if not self.change(k["id"], checked=True):
-            raise Refused("removed", f"{k['name']} was disconnected.")
 
     # ---- disconnecting
 

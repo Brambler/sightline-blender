@@ -36,10 +36,19 @@ fn main() -> ExitCode {
     }
     match run(&args) {
         Ok(code) => ExitCode::from(code),
-        Err(why) => {
-            eprintln!("{why}");
-            ExitCode::from(1)
-        }
+        Err(why) => ExitCode::from(tell(args[0] == "setup", &why)),
+    }
+}
+
+/// Say why nothing was done, and give the exit code. For `setup` Sightline
+/// shows the player only what is in an answer.
+fn tell(setup: bool, why: &str) -> u8 {
+    if setup {
+        println!("{}", no_setup(why));
+        0
+    } else {
+        eprintln!("{why}");
+        1
     }
 }
 
@@ -70,12 +79,17 @@ fn run(args: &[String]) -> Result<u8, String> {
             .map_err(|_| "What you typed couldn't be read.")?;
         typed = Some(line.trim().to_owned()).filter(|l| !l.is_empty());
     }
+    // Not `LOCALAPPDATA`: a Sightline with settings of its own changes that,
+    // and all of them have to take the same lock.
+    let local = windows::local_app_data()?;
     if args[1] == "draw" {
-        one_lock(&folder("LOCALAPPDATA")?)?;
+        one_lock(&local)?;
     }
     let pipe = windows::Pipe::new()?;
     windows::launch(&program.join(r"sharing\boot.py"), &pipe.name)?;
-    let mut line = pipe.wait()?;
+    let setup = args[0] == "setup";
+    let mut line =
+        pipe.wait(move || tell(setup, "Blender didn't start within a minute. Try again.").into())?;
     if args[1] == "draw" {
         // Sightline goes on when nobody has this file open any more, so the
         // program that does the work has to have it, not only this one.
@@ -83,7 +97,8 @@ fn run(args: &[String]) -> Result<u8, String> {
     }
     let run = std::env::var("SIGHTLINE_ADDON_RUN").unwrap_or_default();
     let data = data.to_str().ok_or("The add-on's folder isn't text.")?;
-    let ask = request(args, data, &run, typed.as_deref());
+    let local = local.to_str().ok_or("AppData isn't text.")?;
+    let ask = request(args, data, local, &run, typed.as_deref());
     line.file.write_all(ask.as_bytes()).map_err(|_| cut())?;
 
     let mut answer = Vec::new();
@@ -168,14 +183,24 @@ fn one_lock(local: &Path) -> Result<(), String> {
 }
 
 /// The one line that goes down the pipe.
-fn request(args: &[String], data: &str, run: &str, typed: Option<&str>) -> String {
+fn request(args: &[String], data: &str, local: &str, run: &str, typed: Option<&str>) -> String {
     let args: Vec<String> = args.iter().map(|a| json(a)).collect();
     format!(
-        "{{\"format\":\"sightline-render-on starter 1\",\"args\":[{}],\"data\":{},\"run\":{},\"typed\":{}}}\n",
+        "{{\"format\":\"sightline-render-on starter 1\",\"args\":[{}],\"data\":{},\"local\":{},\"run\":{},\"typed\":{}}}\n",
         args.join(","),
         json(data),
+        json(local),
         json(run),
         typed.map_or("null".into(), json)
+    )
+}
+
+/// The answer to `setup` when the program itself couldn't be started.
+/// Without `registered`, so Sightline keeps the list it has.
+fn no_setup(why: &str) -> String {
+    format!(
+        "{{\"format\":\"sightline-setup\",\"rows\":[],\"error\":{}}}",
+        json(why)
     )
 }
 
@@ -209,11 +234,13 @@ mod tests {
     fn a_request_is_one_line_of_plain_json() {
         let args = ["setup", "do", "connect-code"].map(str::to_owned);
         assert_eq!(
-            request(&args, r"C:\Zoë", "", Some("a \"b\"\n\u{1f600}")),
+            request(&args, r"C:\Zoë", r"C:\L", "", Some("a \"b\"\n\u{1f600}")),
             "{\"format\":\"sightline-render-on starter 1\",\"args\":[\"setup\",\"do\",\"connect-code\"],\
-             \"data\":\"C:\\\\Zo\\u00eb\",\"run\":\"\",\"typed\":\"a \\\"b\\\"\\u000a\\ud83d\\ude00\"}\n"
+             \"data\":\"C:\\\\Zo\\u00eb\",\"local\":\"C:\\\\L\",\"run\":\"\",\"typed\":\"a \\\"b\\\"\\u000a\\ud83d\\ude00\"}\n"
         );
-        assert!(request(&args, "", "run-1", None).ends_with("\"run\":\"run-1\",\"typed\":null}\n"));
+        assert!(
+            request(&args, "", "", "run-1", None).ends_with("\"run\":\"run-1\",\"typed\":null}\n")
+        );
     }
 
     #[test]
@@ -243,6 +270,14 @@ mod tests {
         );
         assert!(private.exists());
         std::fs::remove_dir_all(&local).unwrap();
+    }
+
+    #[test]
+    fn a_failed_start_is_an_answer_too() {
+        assert_eq!(
+            no_setup("It isn't \"there\"."),
+            r#"{"format":"sightline-setup","rows":[],"error":"It isn't \"there\"."}"#
+        );
     }
 
     #[test]

@@ -4,8 +4,8 @@ Sightline runs the starter, a small .exe. In the first stage the program runs wi
 only be started through a launcher that returns at once and passes no input on. So the starter makes a named pipe with a random
 name, for this account only and for one reader, and only that name is on a command line. Down the pipe comes one line of JSON:
 
-    {"format": "sightline-render-on starter 1", "args": ["setup", "do", "connect"], "data": "<folder>", "run": "<SIGHTLINE_ADDON_RUN>",
-     "typed": "<what the player typed, or null>"}
+    {"format": "sightline-render-on starter 1", "args": ["setup", "do", "connect"], "data": "<folder>", "local": "<this account's AppData\\Local>",
+     "run": "<SIGHTLINE_ADDON_RUN>", "typed": "<what the player typed, or null>"}
 
 and back go a line with the exit code, a line for standard error and then what goes to standard output (`answer`). `typed` can be a code that opens a computer: it
 is never written, printed or passed on.
@@ -112,7 +112,8 @@ class Starter:
                 raise ConnectionError("the starter sent no request")
             line += piece
         r = json.loads(line)
-        if r.get("format") != FORMAT or not isinstance(r.get("args"), list) or not isinstance(r.get("data"), str) or not isinstance(r.get("run"), str):
+        if r.get("format") != FORMAT or not isinstance(r.get("args"), list) or not isinstance(r.get("data"), str) \
+                or not isinstance(r.get("local"), str) or not isinstance(r.get("run"), str):
             raise ValueError("the starter and this program don't fit together")
         return r
 

@@ -26,7 +26,7 @@ class Tests(unittest.TestCase):
         p = subprocess.Popen([sys.executable, "-B", str(ADDON / "main.py"), name], env=env, stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertTrue(k.ConnectNamedPipe(h, None) or ctypes.get_last_error() == 535)
         with os.fdopen(msvcrt.open_osfhandle(h, os.O_BINARY), "r+b", buffering=0) as f:
-            f.write(json.dumps({"format": "sightline-render-on starter 1", "args": args, "data": str(data), "run": "", "typed": typed}).encode() + b"\n")
+            f.write(json.dumps({"format": "sightline-render-on starter 1", "args": args, "data": str(data), "local": str(data), "run": "", "typed": typed}).encode() + b"\n")
             got = b""
             try:
                 while piece := f.read(4096):

@@ -209,6 +209,37 @@ class Tests(unittest.TestCase):
         self.assertNotIn("error", a)
         self.assertEqual((h.keys(), a["registered"]), ([], []))
 
+    def test_a_check_says_when_a_computer_is_off(self):
+        h, a = self.connect("studio", check=False)
+        h.close()
+        del self.helpers["studio"]
+        self.addCleanup(h.close)
+        i = self.row(a, "check-")["id"]
+        a = self.say("do", i)
+        self.assertIn("studio doesn't answer. Is it switched on and awake?", a["error"])
+        self.assertEqual(self.row(a, "check-")["id"], i)
+        self.helpers["studio"] = h
+        self.assertNotIn("error", self.say("do", i))
+
+    def test_a_check_says_when_a_key_is_wrong(self):
+        h, a = self.connect("studio", check=False)
+        h.close()
+        there = h.keys()[0]
+        k = json.loads(there.read_text())
+        there.write_text(json.dumps({**k, "key": "0" * 64}))
+        i = self.row(a, "check-")["id"]
+        a = self.say("do", i)
+        self.assertIn("studio didn't prove that it's the computer you connected", a["error"])
+        self.assertEqual(self.row(a, "check-")["id"], i)        # still not checked, so no clip uses it
+
+    def test_a_check_says_when_only_the_line_is_missing(self):
+        h, a = self.connect("studio", check=False)
+        h.close()
+        sender.Tunnel.port = classmethod(lambda cls, host, port: 1)
+        a = self.say("do", self.row(a, "check-")["id"])
+        self.assertIn("SSH gets to studio, but Sightline Render there doesn't answer", a["error"])
+        self.row(a, "check-")
+
     def test_a_lost_yes(self):
         h, a = self.connect("studio")
         real = sender.wire.Line.ask
