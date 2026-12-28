@@ -22,15 +22,15 @@ def wanted(q):
         s=v.get('ShaderName'); i=v.get('IntParams',{}); t=v.get('TextureParams',{}); W.append((m,s,i,v.get('FloatParams',{}),v.get('VectorParams',{}),t,dict(mask=q['tint_masks'] and s=='csgo_complex.vfx' and i.get('F_TINT_MASK') and t.get('g_tTintMask'),decal=q['second_layer'] and s=='csgo_complex.vfx' and i.get('F_DECAL_TEXTURE') and t.get('g_tDecal'),steam=q['steam'] and s=='csgo_effects.vfx')))
     return [w for w in W if any(w[6].values())]
 def fetch(names,folder,cli,pak,maps=()):
-    miss=[n for n in names if not os.path.exists(os.path.join(folder,n[:-5]+'.png'))]
+    miss=[n for n in names if not os.path.exists(game_files.kept(folder,n[:-5]+'.png'))]
     for src in (pak,*maps):
         for k in range(0,len(miss),30):
-            game_files.export(cli,src,miss[k:k+30],folder)
-        miss=[n for n in miss if not os.path.exists(os.path.join(folder,n[:-5]+'.png'))]
+            game_files.export(cli,src,miss[k:k+30],folder,flat=True)
+        miss=[n for n in miss if not os.path.exists(game_files.kept(folder,n[:-5]+'.png'))]
         if not miss: break
     return miss
 def image(folder,name,srgb):
-    p=os.path.join(folder,name[:-5]+'.png')
+    p=game_files.kept(folder,name[:-5]+'.png')
     if not os.path.exists(p): return None
     i=bpy.data.images.load(p,check_existing=True); i.colorspace_settings.name='sRGB' if srgb else 'Non-Color'; i.alpha_mode='CHANNEL_PACKED'; return i
 def metal():

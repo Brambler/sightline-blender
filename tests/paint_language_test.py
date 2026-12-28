@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon/sourcemvm/Python/blender"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "addon" / p) for p in ("worker", "sourcemvm/Python/blender")]
 import blender_take_skins as skins  # noqa: E402
 from blender_take_hlsl import to_glsl  # noqa: E402
 

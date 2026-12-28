@@ -14,7 +14,7 @@ from pathlib import Path
 import bpy
 import zstandard
 
-from . import absent, doors, doubles, early, eyes, families, files, mapfix, pictures, pov, take
+from . import absent, doors, doubles, early, eyes, families, files, mapfix, pictures, pov, short, take
 from .files import Stop, file_of, if_whole, open_scene, read_json, room, sha256, write_json
 
 CACHE_GB = 12      # one map takes 5 to 11
@@ -144,6 +144,14 @@ def fetched(local, name):
     return {what: str(cache / f"{what.replace('_', '-')}-{digest(*map(stamp, files))[:16]}") for what, files in sources.items()}
 
 
+def unlit(scenes):
+    """What a render says when the map came without the light stored in it, or "": the importer goes on without it and only the log knew."""
+    if any(s.get("mvm_baked_lightmap_triangles") for s in scenes):
+        return ""
+    return "The light CS2 stored in this map couldn't be read, so this is darker than in the game. Install Render in Blender again and render anew. If it "\
+           "stays dark, log.txt can say why."
+
+
 def build(render_dir, local, job, base, needs):
     """Import the shot into the open Blender file and save it as `base/scene.blend`. A base there already is one that can't be used
     any more. It is replaced once the new one is whole, and its textures stay: earlier versions' scenes read them. A base folder with
@@ -157,11 +165,15 @@ def build(render_dir, local, job, base, needs):
     earlier = [*was.get("earlier", []), was["scene"]["sha256"]] if was else []      # versions made from those are still whole
     for left in render_dir.glob(".work-*"):       # of an import that was ended; this folder has one run at a time
         shutil.rmtree(left, ignore_errors=True)
+    short.check(local.get("cache"), render_dir)
     if local.get("cache"):
         cache = Path(local["cache"])
         cache.mkdir(parents=True, exist_ok=True)
         had = any(d.is_dir() for d in cache.glob(f"{shot['map']}-*"))        # exported before, so little is added
-        room([(render_dir, needs["folder_gb"]), (cache, 0 if had else needs["cache_gb"])])
+        new = 0 if had else needs["cache_gb"]
+        by_the_way = short.elsewhere(cache)     # the map's pictures pass through there on their way to the cache
+        room([(render_dir, needs["folder_gb"]), (cache, new), *([(by_the_way, new)] if by_the_way else [])])
+        job.places += [by_the_way] if by_the_way else []
         job.places.append(cache)
         local = {**local, **fetched(local, shot["map"])}
     recording = Path(local["recording"]) if pov.wanted(shot) and local.get("recording") else None
@@ -192,7 +204,7 @@ def build(render_dir, local, job, base, needs):
         info = {"format": "sightline-render-base", "version": 1, "blender": bpy.app.version_string,
                 "blender_build": bpy.app.build_hash.decode(), "map": shot["map"], "settings": base,
                 "scene": {"file": "scene.blend", "size": blend.stat().st_size, "sha256": sha256(blend)},
-                "materials": {"imported": materials[0], "kept": materials[1]}, "textures": images, "notes": [n for n in (told, take.missing(facts)) if n],
+                "materials": {"imported": materials[0], "kept": materials[1]}, "textures": images, "notes": [n for n in (unlit(bpy.data.scenes), told, take.missing(facts)) if n],
                 "earlier": earlier, "shot": {f.name: sha256(f) for f in sorted((render_dir / "shot").iterdir()) if f.is_file()}, **facts}
         write_json(staged / "info.json", info)
         # Blender keeps the file it saved open under its old name; it is opened again from its real place.

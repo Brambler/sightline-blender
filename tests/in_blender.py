@@ -704,6 +704,7 @@ def main():
     world.import_shot = fake_import
     world.mapfix.apply = lambda scene, shot, local: None     # needs the real map
     world.doors.apply = lambda shot, local: "The doors are drawn shut."      # the same
+    world.unlit = lambda scenes: ""         # a made-up map has no light of its own
     made_up_shot.write(OUT / "shot")
     addon = HERE.parent / "addon"
     folder, job = Folder(OUT, addon), Job(OUT)

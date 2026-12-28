@@ -1,7 +1,7 @@
 """Run in Blender: lamps the map paints into its reflections become rectangles only reflections see, and metal given as a number arrives."""
 import json, math, os, sys
 A = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "addon")
-sys.path[:0] = [os.path.join(A, "pov"), os.path.join(A, "sourcemvm", "Python", "blender")]
+sys.path[:0] = [os.path.join(A, "worker"), os.path.join(A, "pov"), os.path.join(A, "sourcemvm", "Python", "blender")]
 import bpy
 import lamp_shine, map_fixes
 from mathutils import Vector

@@ -497,15 +497,18 @@ class Folder:
         about = read_json(folder / "version.json")
         labels = about.get("labels", {})
         have = {name: more.pop(name) for name in ("picture", "clip") if more.get(name)}
-        note = " ".join(filter(None, [about["note"], *(world.info_of(self.root / "base") or {}).get("notes", [])]))
         doc = {"format": "sightline-render-receipt", "version": 2, "status": status,
                "producer": {"id": "blender", "version": self.about["version"]},
                "frames": {"done": done, "of": self.shot_doc["time"]["frames"]}, **have,
-               "name": about["name"][:60], "by": "" if about["by"] == "Sightline" else about["by"][:40], "note": note[:300],
+               "name": about["name"][:60], "by": "" if about["by"] == "Sightline" else about["by"][:40], "note": self.note_of(about),
                "look": {kind: {"id": i, "label": labels.get(i, i)} for kind, i in about["presets"].items()},
                **self.scene_facts(folder), "made": now(), "details": more}
         write_json(folder / "receipt.json", doc)
         return doc
+
+    def note_of(self, about):
+        """What the version's card tells beside its name. What the import found out is known once there is a base."""
+        return " ".join(filter(None, [about["note"], *(world.info_of(self.root / "base") or {}).get("notes", [])]))[:300]
 
     @staticmethod
     def scene_facts(folder):
@@ -518,7 +521,7 @@ class Folder:
         file = folder / "receipt.json"
         said = if_whole(file)
         if said and said.get("status") != "done" and "scene" not in said:
-            write_json(file, {**said, **self.scene_facts(folder)})
+            write_json(file, {**said, "note": self.note_of(read_json(folder / "version.json")), **self.scene_facts(folder)})
 
     def save_look(self, version, name, ident, into, local, job):
         """A version's look as a mood for other shots, in the empty folder `into`. Returns what to tell the user."""

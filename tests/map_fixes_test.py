@@ -1,6 +1,6 @@
 """no_tint, self_lit and the lamps' hidden backs on made-up parts, no map needed. blender --background --factory-startup --python map_fixes_test.py"""
 import bpy,sys,os
-A=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),'addon'); sys.path[:0]=[os.path.join(A,'pov'),os.path.join(A,'sourcemvm','Python','blender')]
+A=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),'addon'); sys.path[:0]=[os.path.join(A,'worker'),os.path.join(A,'pov'),os.path.join(A,'sourcemvm','Python','blender')]
 import map_fixes,lamp_shine
 def group(name,rgb):
     g=bpy.data.node_groups.new(name,'ShaderNodeTree'); g.interface.new_socket('Irradiance',in_out='OUTPUT',socket_type='NodeSocketColor'); c=g.nodes.new('ShaderNodeRGB'); c.outputs[0].default_value=(*rgb,1); o=g.nodes.new('NodeGroupOutput'); g.links.new(c.outputs[0],o.inputs[0]); return g

@@ -27,6 +27,8 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from sightline_blender.short import put, room  # Sightline: see sourcemvm/README.md
+
 
 RATE = 48000
 MIN_SECONDS = 30.0
@@ -172,7 +174,7 @@ def decode_sound(resource, packages, converter, cache):
             return existing
     folder.mkdir(parents=True, exist_ok=True)
     for package in packages:
-        with TemporaryDirectory(dir=folder, prefix="decode-") as directory:
+        with room(folder, "decode-") as directory:
             result = subprocess.run([str(converter), "-i", str(package), "-f", resource + "_c", "-d", "-o", directory,
                                      "--quiet"], capture_output=True, check=False)
             if result.returncode:
@@ -182,7 +184,7 @@ def decode_sound(resource, packages, converter, cache):
                 if staged.is_file() and staged.stat().st_size:
                     target = folder / staged.relative_to(directory)
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    staged.replace(target)
+                    put(staged, target)
                     return target
     return None
 

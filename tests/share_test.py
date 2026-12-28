@@ -519,6 +519,11 @@ def test_what_may_not_leave(t):
     finally:
         for n, f in was.items():
             setattr(parcel, n, f)
+    most, share.short.MOST = share.short.MOST, len(str(w.top / "into-99/job")) + 20
+    try:
+        refused("has too long a path for Blender")
+    finally:
+        share.short.MOST = most
     files.free_disk = lambda folder: 0.4e9
     try:
         refused("0.6 GB more is needed")

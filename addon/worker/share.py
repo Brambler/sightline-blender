@@ -14,7 +14,7 @@ from pathlib import Path
 
 import bpy
 
-from sightline_blender import files, parcel, pov, render, world
+from sightline_blender import files, parcel, pov, render, short, world
 from sightline_blender.files import Busy, Stop, if_whole, own, patient, read_json, sha256, write_json
 
 BY_HAND = "You changed this scene by hand, so it is drawn on this PC only."
@@ -114,6 +114,8 @@ def write_job(folder, version, state, out, job):
             raise Stop(f"{Path(p).name} has a name another computer may not take, so this version is drawn on this PC only.")
         if p != f"{here}scene.blend" and not is_picture(root / p):
             raise Stop(f"The scene needs {Path(p).name}, which isn't a picture other computers can be given, so it is drawn on this PC only.")
+    if max(len(str(out / to)) for to in places.values()) > short.MOST:
+        raise Stop(short.too_long(out, "The folder in which Sightline gets a clip ready for the other computers"))
     if len(places) > MOST_FILES or len({up for to in places.values() for up in Path(to).parents}) > MOST_FOLDERS:
         raise Stop("The scene needs too many files for the other computers, so it is drawn on this PC only.")
     room_for(out.parent, sum((root / p).stat().st_size for p in places))

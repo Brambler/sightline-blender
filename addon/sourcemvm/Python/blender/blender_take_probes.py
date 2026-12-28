@@ -6,10 +6,11 @@ import math
 from pathlib import Path
 import re
 import subprocess
-from tempfile import TemporaryDirectory
 
 import bpy
 from mathutils import Matrix, Vector
+
+from sightline_blender.short import put, room  # Sightline: see sourcemvm/README.md
 
 
 PROBE_CLASSES = {'env_combined_light_probe_volume', 'env_light_probe_volume', 'env_cubemap_box'}
@@ -115,7 +116,7 @@ def extract_probe_images(package, converter, cache, selected):
         paths = {i: target / f"probe-{i:03}.exr" for i in indices}
         needed = {i for i, path in paths.items() if not path.is_file() or path.stat().st_size == 0}
         if needed:
-            with TemporaryDirectory(dir=cache, prefix="probe-export-") as directory:
+            with room(cache, "probe-export-") as directory:
                 command = [str(converter), "-i", str(package), "-f", resource, "-d", "-o", directory, "--quiet"]
                 result = subprocess.run(command, capture_output=True, check=False)
                 if result.returncode == 0:
@@ -126,7 +127,7 @@ def extract_probe_images(package, converter, cache, selected):
                         if match and int(match[1]) in needed and file.stat().st_size:
                             index = int(match[1])
                             target.mkdir(parents=True, exist_ok=True)
-                            file.replace(paths[index])
+                            put(file, paths[index])
         images.update({(resource, i): path for i, path in paths.items() if path.is_file() and path.stat().st_size})
     return images
 

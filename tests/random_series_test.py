@@ -238,7 +238,7 @@ def quality(scene_, shot, values, again=False):
 
 
 stand_ins = {
-    world: dict(imported=imported, keep_textures=keep_textures, mark_kills=lambda *_: None, clean_paths=lambda: None, drop_empty_libraries=lambda: None,
+    world: dict(imported=imported, unlit=lambda _: "", keep_textures=keep_textures, mark_kills=lambda *_: None, clean_paths=lambda: None, drop_empty_libraries=lambda: None,
                 lost_textures=lambda root: [t for t in OPEN.get("textures", []) if not (root / "base/textures" / t).is_file()]),
     world.absent: dict(leave_out=lambda *_: None), world.doors: dict(apply=lambda *_: ""), world.mapfix: dict(apply=lambda *_: None),
     world.doubles: dict(part_all=lambda: None), world.families: dict(merge=lambda: (1, 1)),

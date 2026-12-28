@@ -4,7 +4,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -12,6 +11,7 @@ from pathlib import Path
 
 import bpy
 
+from . import short
 from .files import free_memory
 
 AT_ONCE = 24        # names to a program: starting one costs half a second, and a Windows command line ends at 32,767 letters
@@ -47,7 +47,8 @@ class Ahead:
     def ready(self, name, package, converter, gameinfo, role):
         """Put a picture where SourceMVM looks for it. The same one can be asked for under several roles."""
         if self.folder is None:
-            self.folder = Path(tempfile.mkdtemp(prefix="material-texture-ahead-", dir=self.cache))
+            self.room = short.room(self.cache, "material-texture-ahead-")
+            self.folder = Path(self.room.__enter__())
             self.read = {f.stem.rpartition("-")[2]: f for f in self.cache.glob("*.png")}     # from the last time
             keys = {n: self.key(n, package, converter, gameinfo) for n in listed(bpy.data.materials)}
             self.fetch({n: k for n, k in keys.items() if k and k not in self.read}, package, gameinfo.with_name("pak01_dir.vpk"), converter)
@@ -59,7 +60,7 @@ class Ahead:
             try:
                 if part.parent == self.cache:       # it stands there under another role already
                     part = shutil.copyfile(part, self.folder / f"{role}.part")
-                os.replace(part, to)                # a map's pictures are gigabytes: they aren't kept twice
+                short.put(part, to)                # a map's pictures are gigabytes: they aren't kept twice
                 self.read[key] = to
             except OSError:             # open somewhere, or gone: SourceMVM reads this one itself
                 self.read.pop(key)
@@ -121,4 +122,4 @@ class Ahead:
 
     def close(self):
         if self.folder:
-            shutil.rmtree(self.folder, ignore_errors=True)
+            self.room.__exit__(None, None, None)

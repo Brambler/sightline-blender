@@ -16,6 +16,7 @@ from blender_take_layers import Graph
 from blender_take_skins import parse_kv3, read_image_pixels, write_png
 from blender_take_smoke import CELL_SIZE, SIDE, layout_plume, render_density, density_state
 from blender_take_images import set_alpha, set_space  # Sightline: see sourcemvm/README.md
+from sightline_blender.short import put, room  # Sightline: see sourcemvm/README.md
 
 FX = "particles/inferno_fx/"
 SMOKE = "particles/explosions_fx/"
@@ -33,7 +34,7 @@ def extract(vrf, package, folder, names):
     if any(not re.fullmatch(r"(particles|materials)/[a-zA-Z0-9_/.-]+\.(vpcf|vtex)", p)
            or ".." in p for p in paths):
         raise ValueError("Invalid particle resource path")
-    with TemporaryDirectory(dir=folder) as tmp:
+    with room(folder, "tmp-") as tmp:
         result = subprocess.run([str(vrf), '-i', str(package), '-d', '-f', ','.join(p + '_c' for p in paths),
                                  '-o', tmp, '--quiet'], capture_output=True)
         if result.returncode:
@@ -43,7 +44,7 @@ def extract(vrf, package, folder, names):
             if f.is_file() and f.suffix in {".vpcf", ".png", ".mks"}:
                 dest = folder / f.relative_to(tmp)
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                f.replace(dest)
+                put(f, dest)
 
 
 def sheet_frames(file):

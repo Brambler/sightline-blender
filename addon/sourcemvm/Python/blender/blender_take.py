@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blender_take_idle import loop_idle_animations, remember_import_fps  # noqa: E402
 from blender_take_cache import cached_metadata, source_stamp  # noqa: E402
 from blender_take_images import set_alpha, set_space  # Sightline: see sourcemvm/README.md
+from sightline_blender.short import MOST, put, room, too_long  # Sightline: see sourcemvm/README.md
 
 
 SOURCE_UNIT = 0.0254
@@ -395,6 +396,8 @@ def convert_resource(package, resource, converter, cache, gameinfo, meshes=()):
         if result.returncode or not staging.is_file() or not staging.stat().st_size:
             raise ValueError(f"Source 2 Viewer could not export {resource} from {package.name}.")
         missing = glb_missing_textures(staging)
+        if any(len(str(place / texture)) > MOST for texture in missing for place in (staging.parent, output.parent)):
+            raise ValueError(too_long(cache, "The folder in which Sightline keeps this add-on's files"))
         if missing:
             raise ValueError(f"Source 2 Viewer left {len(missing)} textures out of {resource}: "
                              + ', '.join(str(texture) for texture in missing[:3]))
@@ -567,10 +570,10 @@ def convert_baked_lighting(package, converter, tool, cache, gameinfo, skybox=Non
             [str(converter), "-i", str(source), "-f", f"{world}/lightmaps/irradiance.vtex_c",
              "-d", "-o", str(atlas), "--texture_decode_flags", "auto", "--quiet"],
             [str(tool), "skybox-lightmap-uv" if skybox else "lightmap-uv", map_name, "--cs2", str(cs2),
-             "--out", str(layout)],
+             "--out", layout.name],      # it can't open a folder with letters Windows' own language doesn't have, so it starts in it
         ]
         for command, expected in zip(commands, (atlas, layout)):
-            result = subprocess.run(command, capture_output=True, check=False)
+            result = subprocess.run(command, capture_output=True, check=False, cwd=staging)
             if result.returncode or not expected.is_file() or not expected.stat().st_size:
                 raise ValueError(f"Could not extract {expected.name} for {map_name}.")
         with atlas.open('rb') as stream:
@@ -589,7 +592,7 @@ def convert_baked_sun_shadows(package, converter, baked_folder):
     if atlas.is_file():
         return atlas
     resource = f"maps/{package.stem}/lightmaps/direct_light_shadows"
-    with TemporaryDirectory(dir=baked_folder, prefix="sun-shadows-") as directory:
+    with room(baked_folder, "sun-shadows-") as directory:
         command = [str(converter), "-i", str(package), "-f", resource + ".vtex_c",
                    "-d", "-o", directory, "--texture_decode_flags", "auto", "--quiet"]
         result = subprocess.run(command, capture_output=True, check=False)
@@ -597,7 +600,7 @@ def convert_baked_sun_shadows(package, converter, baked_folder):
         if result.returncode or not staged.is_file() or not staged.stat().st_size:
             return None
         try:
-            staged.replace(atlas)
+            put(staged, atlas)
         except PermissionError:
             if not atlas.is_file():
                 raise
@@ -900,7 +903,7 @@ def load_source_texture(resource, package, converter, cache, gameinfo, role):
     shared = gameinfo.with_name("pak01_dir.vpk")
     image = cache / f"{role}-{key}.png"
     if not image.is_file():
-        with TemporaryDirectory(dir=cache, prefix="material-texture-") as directory:
+        with room(cache, "material-texture-") as directory:
             staged = Path(directory) / Path(resource).with_suffix('.png')
             for source in dict.fromkeys((package, shared)):
                 command = [str(converter), "-i", str(source), "-d", "-f", resource + "_c",
@@ -908,7 +911,7 @@ def load_source_texture(resource, package, converter, cache, gameinfo, role):
                 result = subprocess.run(command, capture_output=True, check=False)
                 if result.returncode == 0 and staged.is_file():
                     try:
-                        staged.replace(image)
+                        put(staged, image)
                     except PermissionError:
                         if not image.is_file():
                             raise
@@ -1382,7 +1385,7 @@ def limit_map_textures(map_objects, replayed_objects, limit, cache, pack, needs=
         folder = cache.resolve() / f"textures-{limit}"
         info = path.stat()
         key = stamp_key([str(path), info.st_size, info.st_mtime_ns])
-        smaller = folder / f"{path.stem}-{key}.png"
+        smaller = folder / f"{path.stem[:70]}-{key}.png"      # the key tells them apart; names of 109 letters got too long here
         if smaller.is_file():
             image.filepath = str(smaller)
             image.reload()
@@ -1428,14 +1431,14 @@ def source_sky_image(entry, package, converter, cache, gameinfo):
     key = stamp_key([texture[1], *asset_input_stamp((package, shared, converter))])
     image = cache / f"sky-{key}.exr"
     if not image.is_file():
-        with TemporaryDirectory(dir=cache, prefix="sky-export-") as directory:
+        with room(cache, "sky-export-") as directory:
             for source in (package, shared):
                 command = [str(converter), "-i", str(source), "-d", "-f", texture[1] + "_c",
                            "-o", directory, "--quiet"]
                 result = subprocess.run(command, capture_output=True, check=False)
                 file = next(Path(directory).rglob("*.exr"), None)
                 if result.returncode == 0 and file and file.stat().st_size:
-                    file.replace(image)
+                    put(file, image)
                     break
     if not image.is_file():
         raise ValueError(f"Could not extract the HDR texture for {material}.")
@@ -1524,6 +1527,7 @@ def add_map_skybox(scene, map_name, tool, converter, cache, gameinfo, map_packag
     previous = set(bpy.data.objects)
     if 'FINISHED' not in bpy.ops.import_scene.gltf(filepath=str(asset), import_pack_images=False):
         raise ValueError(f"Blender could not import the 3D skybox for {map_name}.")
+    straight(bpy.data.images)
     # Stable linking order keeps joined skybox tiles and material indices deterministic.
     imported = [obj for obj in bpy.data.objects if obj not in previous]
     parent = take_collection(take_collection(scene.collection, "Map"), map_name)
@@ -1696,6 +1700,14 @@ def images_beside(folder, images):
             moved += 1
     if moved:
         print(f"SourceMVM: {moved} pictures of a cached scene now come from {folder.name}", flush=True)
+
+
+def straight(images):
+    """Without the ways up and down again that Blender puts in the path of a picture from another folder's scene: they count too, and a path that is
+    too long is a picture that isn't there."""
+    for image in images:
+        if image.source == 'FILE' and not image.library and not image.packed_file and ".." in image.filepath.replace("\\", "/").split("/"):
+            image.filepath = os.path.normpath(bpy.path.abspath(image.filepath))
 
 
 def load_cached_map(asset):
@@ -1986,6 +1998,7 @@ def import_model(file):
                                       disable_bone_shape=True)
     if 'FINISHED' not in result:
         raise ValueError(f"Could not read the model {file.name}.")
+    straight(bpy.data.images)
     bpy.context.view_layer.update()
     return [obj for obj in bpy.context.scene.objects if obj not in before]
 
@@ -1999,6 +2012,7 @@ def load_cached_model(file):
         try:
             with bpy.data.libraries.load(str(prepared), link=False) as (source, destination):
                 destination.collections = [name] if name in source.collections else []
+            straight(bpy.data.images)
             template = next((collection for collection in destination.collections if collection is not None), None)
             if template is not None:
                 objects = list(template.objects)
@@ -2017,10 +2031,10 @@ def load_cached_model(file):
         for obj in objects:
             template.objects.link(obj)
         try:
-            with TemporaryDirectory(dir=file.parent, prefix="blender-model-") as directory:
+            with room(file.parent, "blender-model-") as directory:
                 staged = Path(directory) / prepared.name
                 bpy.data.libraries.write(str(staged), {template}, path_remap='ABSOLUTE', fake_user=True, compress=True)
-                staged.replace(prepared)
+                put(staged, prepared)
         except (OSError, RuntimeError) as error:
             if not prepared.is_file():
                 print(f"SourceMVM: could not cache the Blender model for {file.name}: {error}", flush=True)

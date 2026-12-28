@@ -1,5 +1,5 @@
 """A flame card fades out where it meets the ground, and isn't thinned by another card behind it. Run in Blender."""
-import bpy,sys,os,math,tempfile; R=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0]=[os.path.join(R,'addon','pov'),os.path.join(R,'addon','sourcemvm','Python','blender')]
+import bpy,sys,os,math,tempfile; R=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0]=[os.path.join(R,'addon','worker'),os.path.join(R,'addon','pov'),os.path.join(R,'addon','sourcemvm','Python','blender')]
 import impacts; from mathutils import Matrix,Vector; U=impacts.U
 bpy.ops.wm.read_factory_settings(use_empty=True); s=bpy.context.scene; s.render.engine='CYCLES'; s.cycles.device='CPU'; s.cycles.samples=4; s.cycles.use_denoising=False; s.cycles.transparent_max_bounces=32; s.render.resolution_x=s.render.resolution_y=200; s.view_settings.view_transform='Raw'; s.render.image_settings.file_format='OPEN_EXR'
 def new(name,data): o=bpy.data.objects.new(name,data); s.collection.objects.link(o); return o

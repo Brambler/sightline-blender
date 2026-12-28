@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 import bpy
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon/sourcemvm/Python/blender"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "addon" / p) for p in ("worker", "sourcemvm/Python/blender")]
 import blender_take as mvm
 
 

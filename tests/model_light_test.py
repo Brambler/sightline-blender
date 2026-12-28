@@ -1,7 +1,7 @@
 """Run in Blender: moving models get the map's light probes, and the ground below them only where no probe volume reaches."""
 import os, sys
 A = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "addon")
-sys.path[:0] = [os.path.join(A, "pov"), os.path.join(A, "sourcemvm", "Python", "blender")]
+sys.path[:0] = [os.path.join(A, "worker"), os.path.join(A, "pov"), os.path.join(A, "sourcemvm", "Python", "blender")]
 import bpy
 import numpy as np
 import blender_take_lightmaps as maps

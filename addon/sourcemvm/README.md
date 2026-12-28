@@ -13,6 +13,8 @@ Changed by Sightline:
 - `LightmapLayout` in `blender_take_lightmaps.py` finds the stored light of more triangles: it looks for the light's UV layer beyond the second one, and by position where rounding gave two equal triangles different keys. They were black before.
 - `blender_take_hlsl.py` is new, and `blender_take_skins.py` uses it. Source 2 Viewer prints some paint shaders as HLSL and the others as GLSL; only GLSL could be read, and a skin that used one kept the weapon's plain paint. `1.0.xxx`, a number spread over a vector, works too.
 - Players, their guns and the other moving models are lit from the ground below them only where the map's light probes don't reach (`ready_models_for_light`, `missed`). The ground was looked up for every model in every frame first, a minute on a big map, and the probes then replaced it.
+- What the converter makes under the game's own long names goes to a short folder first (`room` and `put` in `sightline_blender/short.py`): Blender opens no path of more than 259 characters.
+- `MapDataTool.exe` is started inside its output folder and gets only a file's name: it quits when that folder has letters outside Windows' own language (`convert_baked_lighting`).
 - `images_beside` in `blender_take.py` finds a saved map's pictures next to it when its folder was moved or copied.
 
 `MapDataTool.exe` (baked light and grass) is in `../tools`. Without it the import goes on with less.

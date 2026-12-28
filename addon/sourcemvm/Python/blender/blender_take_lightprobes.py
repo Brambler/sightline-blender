@@ -9,11 +9,11 @@ read; Blender's own shadows cover the direct light.
 from pathlib import Path
 import re
 import subprocess
-from tempfile import TemporaryDirectory
 
 import numpy as np
 
 from blender_take_stationary import authored, basis, load_pixels, vector
+from sightline_blender.short import put, room  # Sightline: see sourcemvm/README.md
 
 
 PROBE_CLASSES = {"env_combined_light_probe_volume", "env_light_probe_volume"}
@@ -159,7 +159,7 @@ def extract_probe_textures(package, converter, cache, resources):
         key = stamp_key([resource, *asset_input_stamp((package, converter))])
         target = Path(cache) / f"{package.stem}-light-probes-{key}.npy"
         if not target.is_file():
-            with TemporaryDirectory(dir=cache, prefix="light-probe-export-") as directory:
+            with room(cache, "light-probe-export-") as directory:
                 command = [str(converter), "-i", str(package), "-f", resource + "_c", "-d", "-o", directory, "--quiet"]
                 if subprocess.run(command, capture_output=True, check=False).returncode != 0:
                     continue
@@ -170,7 +170,7 @@ def extract_probe_textures(package, converter, cache, resources):
                 staged = Path(directory) / "packed.npy"
                 np.save(staged, packed)
                 try:
-                    staged.replace(target)
+                    put(staged, target)
                 except OSError:
                     if not target.is_file():
                         raise

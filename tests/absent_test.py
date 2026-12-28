@@ -1,5 +1,5 @@
 """Run in Blender: parts of other game modes go, the same model elsewhere stays."""
-import bpy,sys,os; sys.path.insert(0,os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),'addon','worker','sightline_blender')); import absent
+import bpy,sys,os; sys.path.insert(0,os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),'addon','worker')); from sightline_blender import absent
 from mathutils import Vector
 E='''====1====
 StartDisabled                  true

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon/sourcemvm/Python/blender"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "addon" / p) for p in ("worker", "sourcemvm/Python/blender")]
 from blender_take_lightmaps import LightmapLayout  # noqa: E402
 
 corners = np.array([(0, 0, 0), (100, 0, 0), (0, 0, 100)], "<f4")

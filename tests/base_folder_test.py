@@ -724,6 +724,12 @@ def test_nobodys_name(t):
             Path.home = home
 
 
+def test_without_the_maps_light(t):
+    """The importer goes on when the light stored in a map can't be read. The version's card then says why it is dark."""
+    assert "darker than in the game" in world.unlit([{}, {"mvm_baked_lightmap_triangles": 0}])
+    assert world.unlit([{}, {"mvm_baked_lightmap_triangles": 5}]) == ""
+
+
 def test_list_cut_off(t):
     """The PC went off in the middle of a line of `.made`: the next line stands by itself."""
     own = files.Own(t)

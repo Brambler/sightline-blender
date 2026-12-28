@@ -538,3 +538,23 @@ It gained little. Smudges on walls and ceilings got 10 to 20% weaker, and **the 
 Opening a scene that names a file on another computer makes Windows sign in there, so `parcel.before_opening` reads a scene from somebody else for such names first. The whole scene has to be unpacked for that: 0.75 GB in 2.7 s and 1.64 GB in 5.6 s, a bit less than half of it the unpacking. One regular expression over the same bytes took 26 to 82 s; looking for the ways a name can begin with `bytes.find`, and trying the expression only there, made the difference. Real scenes and 8 GB of random bytes gave no false alarm. It catches the known ways to write such a name and can't be complete: a name put together from pieces, or one without a dot, isn't found. **The real guard is Sightline's question** before it goes on with a render folder that wasn't made on this PC.
 
 Which of them Blender 5.3.1 follows when it opens a scene (a linked library, 26 December): `\\pc\share`, `\\pc\\share`, `\\?\UNC\pc\share` and `\\?\D:\…` yes; `//?/UNC/…`, `\\.\…` and `\??\…` no. All are refused.
+
+## Paths Blender can't open (27 December)
+
+Blender 5.3.1 opens no path of more than 259 characters, also where Windows allows longer ones: `blender.exe` doesn't say it can (`longPathAware`), so its
+Python and its picture reader both answer "file not found". A Python of its own can open them, so a test outside Blender has to count.
+
+The game's own names take 147 characters of that (`materials/…/train_window_old_factory_glass_01_broken_opaque_vmat_g_ttransmissivecolor_e6db66fc.vtex_c`),
+and Sightline's folder for what an add-on keeps is about 100 long on an ordinary PC, longer for a copy in a deep folder. 0.3.1 laid textures under both and
+stopped at the first import of a new copy. Since 0.3.2:
+
+- What is kept has short names made from a sum of the long one, so nothing in the folder is longer than `short.KEPT`.
+- What a converter writes under the game's names goes to `short.room`: beside its target where that fits, otherwise in Windows' temporary folder, in a folder with our
+  mark that is held open while it is in use. What an ended run leaves there goes at the next import.
+- `short.check` counts before anything is read and says what to do. `short.said` does the same for a path that got too long after all.
+- A `\\?\` in front was no way out: Blender, Source2Viewer-CLI and FFmpeg each take it differently.
+
+**Letters outside English.** The same runs showed that `MapDataTool.exe` quits when its output folder has a letter such as ë or ł. The import then went on
+without the map's own light, and Nuke came out nearly black with only a line in the log. It starts inside the folder now and gets a plain file name, with the
+same bytes as a result, and a version's card says so when that light is missing (`world.unlit`). Source2Viewer-CLI, `extras.exe` and `BlenderSmokeDemo.exe`
+take such folders.

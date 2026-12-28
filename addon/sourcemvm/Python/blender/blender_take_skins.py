@@ -25,12 +25,12 @@ from pathlib import Path
 import re
 import struct
 import subprocess
-from tempfile import TemporaryDirectory
 import zlib
 
 import numpy as np
 from blender_take_hlsl import to_glsl  # Sightline: see sourcemvm/README.md
 from blender_take_images import set_alpha, set_space  # Sightline: see sourcemvm/README.md
+from sightline_blender.short import MOST, fits, put, room  # Sightline: see sourcemvm/README.md
 
 DEFAULT_SIZE = 2048
 STRIP_ROWS = 128
@@ -1312,16 +1312,27 @@ class GameAssets:
 
     def _extract(self, package, resource, folder, patterns, raw=False):
         def extracted(root):
-            return [file for pattern in patterns for file in root.rglob(pattern)] if root.is_dir() else []
+            return [file for pattern in patterns for file in root.rglob(pattern) if len(str(file)) <= MOST] if root.is_dir() else []
 
         if not extracted(folder):
             folder.parent.mkdir(parents=True, exist_ok=True)
-            with TemporaryDirectory(dir=folder.parent, prefix="extract-") as directory:
+            with room(folder.parent, "extract-") as directory:
                 staged = Path(directory) / "files"
                 options = ("--texture_decode_flags", "none") if raw else ()
                 self._run(package, "-f", resource, "-d", "-o", str(staged), "--quiet", *options)
                 if not extracted(staged):
                     raise Unsupported(f"{resource} could not be read from the installed game")
+                if not fits(folder, 0):         # only what is asked for, and without the game's folders
+                    folder.mkdir(exist_ok=True)
+                    for number, source in enumerate(extracted(staged)):
+                        target = folder / (source.name if source.name in patterns else f"{number:03}{source.suffix}")
+                        if not target.is_file():
+                            try:
+                                put(source, target)
+                            except PermissionError:     # another import made it meanwhile, and reads it
+                                if not target.is_file():
+                                    raise
+                    return extracted(folder)[0]
                 try:
                     staged.rename(folder)
                 except OSError:
@@ -1330,7 +1341,7 @@ class GameAssets:
                         target = folder / source.relative_to(staged)
                         if source.is_file() and not target.is_file():
                             target.parent.mkdir(parents=True, exist_ok=True)
-                            source.replace(target)
+                            put(source, target)
         found = extracted(folder)
         if not found:
             raise Unsupported(f"{resource} could not be read from the installed game")

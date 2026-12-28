@@ -34,6 +34,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
+from sightline_blender import short  # noqa: E402
 
 
 def keep_together():
@@ -337,7 +338,7 @@ def main(argv):
     except Exception as error:
         traceback.print_exc()
         unmake(made, root)
-        job.finish("failed", f"Something went wrong: {type(error).__name__}: {error}. The details are in log.txt.")
+        job.finish("failed", short.said(error) or f"Something went wrong: {type(error).__name__}: {error}. The details are in log.txt.")
         return 1
 
 
