@@ -2,13 +2,13 @@
 
 Three finished edits of the same clip, a round on Nuke with two R8 kills, seen by the player who got them. 490 frames, 1080p60, 8.17 s. The gun, hands and players are CS2's own layers; the map is re-rendered in Blender.
 
-| Edit | Idea | Page |
-|---|---|---|
-| Space | Nuke as a moon base; a star falls and lands on the first kill | <https://claude.ai/artifact/UTVBTQn4n7z8sdYUEjtwZw> |
-| Toy bricks (**the owner's favourite of these two**) | Nuke in plastic bricks; the second shot bursts the front of mini | same page |
-| Paper recoil (made by a second agent, Astra) | A moving woodblock print; the first kill floods the map with colour, the second tears a paper screen and origami cranes fly out | <https://claude.ai/artifact/QcH2ZhPbyihE7GFUrtG5Ws> |
+| Edit | Idea |
+|---|---|
+| Space | Nuke as a moon base; a star falls and lands on the first kill |
+| Toy bricks | Nuke in plastic bricks; the second shot bursts the front of mini |
+| Paper recoil (made by a second AI model, Astra) | A moving woodblock print; the first kill floods the map with colour, the second tears a paper screen and origami cranes fly out |
 
-The owner liked both toy bricks and Paper recoil. Scripts, the recording commands and how to run them are in [`edits/`](../edits/README.md). Accuracy, TrueView and the 3D gun are in [findings.md](findings.md).
+Scripts, the recording commands and how to run them are in [`edits/`](../edits/README.md). Accuracy, TrueView and the 3D gun are in [findings.md](findings.md).
 
 ## What made them work
 
@@ -86,15 +86,6 @@ Problems and fixes:
 - **Look at full-size crops around each kill.** Thumbnails hid the biggest mistake.
 - Check consecutive frames for jumps, and read every frame back from the finished video. `verify.py` does this for Paper recoil: frame count, sound, no frozen frames, and that the muzzle flash starts on frames 191 and 373.
 - Check frames for names and HUD before publishing.
-
-## Publishing with a save button
-
-Ordinary download links don't work inside a Claude artifact. The page has to declare the `downloads` capability and call `save()`; see [`edits/publish/`](../edits/publish/).
-
-- `save-button.html` is the button and its messages. The button stays hidden when saving isn't available.
-- The normal `publish-artifact.ps1` can't declare capabilities. `downloads.patch` is the small change that lets it. It was only applied to copies: the installed script is unchanged.
-- **Existing page:** declare, then publish. **New page:** publish, then declare. Read the declaration back both times.
-- Both pages' declarations were confirmed. Saving hasn't been tested on a real phone.
 
 ## Not solved
 

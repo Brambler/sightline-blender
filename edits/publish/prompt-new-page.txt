@@ -1,3 +1,0 @@
-{BASE}
-
-The owner also requests mobile saves. This is a new page, not a republish. Use the capabilities guide for downloads. Publish the new artifact with the MP4 and JPEG first. Then, before writing result.json, call read_declaration for this new artifact, declare_capabilities with its live base_version and {"downloads": true} only, and read_declaration again to confirm. Do not change another page. Include the URL in result.json even if the declaration failed: {"url":"<new url>","declared":<capabilities object actually read back>,"note":"<any error>"}. If the publish itself failed report the error as originally instructed.

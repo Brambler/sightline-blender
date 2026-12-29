@@ -1,3 +1,0 @@
-{BASE}
-
-One addition to the job above, asked for by the page's owner: the page has "Save video" buttons that need the `downloads` runtime capability. Because the artifact already exists, do this BEFORE publishing: call read_declaration for this artifact, then declare_capabilities with the live base_version it returned and capabilities = any entries already declared plus {"downloads": true}. Declare nothing else. Then publish as described. After publishing, call read_declaration again. If declaring fails, still publish and report {"error": "..."} saying so. On success write {"url": "<url>", "declared": <the capabilities object you read back>}.

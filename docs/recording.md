@@ -1,10 +1,12 @@
 # Making a recording, and what a good one looks like
 
+This is about a player's own view, which the public add-on can't render. The recorder it needs is unfinished and not in the package.
+
 Measured on 15 takes from 24 December 2026, all of Nuke. Scripts are in `proof/sourcemvm/`.
 
 ## Who builds what
 
-| Part | Owner |
+| Part | Built in |
 |---|---|
 | Button, starting CS2, playing and recording the right ticks, checking the recording, deleting it afterwards | Sightline add-on ("Render in Blender") |
 | From a finished recording to a scene: gun, hands, casings, flash, smoke, fire, impacts, players | this repo, `recording.import_recording()` and `finish()` |

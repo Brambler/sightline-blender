@@ -18,7 +18,7 @@ CS2's view of the watched player fitted the demo best at -2.00 ticks in four old
 | on (the default when demo and game versions match) | +4.85 ticks | 0.050 / 1.2 u |
 | 0 ("TrueView inactive") | -1.75 ticks | 0.009 / 0.027 u |
 
-A second Nuke clip recorded with it off, in another thread, fits at -2.00 ticks (mean 0.003 u).
+A second Nuke clip recorded with it off fits at -2.00 ticks (mean 0.003 u).
 
 - **Record with `cl_demo_predict 0`** when anything has to line up with demo ticks.
 - **Recoil isn't in the demo's view angles.** The recorded pitch equals the demo's before and after the spray, and is up to 5.6 degrees away during it. (An earlier version of this file blamed the clock for that.) So take the camera from the recording, not from the demo alone.
@@ -378,7 +378,7 @@ The noise removal is OpenImageDenoise (prefilter Fast), because every computer h
 
 Convert the colours to bt709 and tag them so. FFmpeg's default for pictures is the older bt601, which put parts of a frame up to 11 of 255 off; done right, 99% of small patches are within 2.
 
-### Working faster, and sharing the PC
+### Working faster
 
 - `quick.sh` imports a clip onto a plain ground instead of the map: 40 seconds instead of 14 minutes, and a few seconds a frame. Tune effects there, then check them on the map.
 - `importer.py` saves an early copy before the last texture steps.

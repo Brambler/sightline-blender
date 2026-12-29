@@ -1,5 +1,7 @@
 # The recording hook without network code
 
+**Unfinished work: not part of the add-on, not in its package, not supported.**
+
 SOURCE:MVM's CS2 hook (https://github.com/Wockstajit/SourceMVM, a fork of HLAE), built from commit
 `75cbf8dd0c519b483f5dd1b5613e18252c687a5e` with the four small patches here. It records a player's
 view for the Blender add-on. CS2 must always run with `-insecure`; the hook refuses to work without.
