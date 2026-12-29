@@ -41,6 +41,8 @@ python tools/package.py <new folder> --public --zip
 
 This builds the program in `program/`, puts the package together in `<new folder>` and writes `<new folder>.sightline-addon.zip` beside it. `addon/tools/MapDataTool.exe` is in the repository, built from SOURCE:MVM's source with a patch; [its README](addon/tools/README.md) says how to build it yourself.
 
+Your build won't have the released package's checksum, because build times are in it. Built again from a fresh clone on the same PC (rustc 1.99.0), 125 of 0.3.5's 126 files were the same, and `sightline-blender.exe` differed only in the time and the build number the linker writes.
+
 The tests need Blender but no game files:
 
 ```
