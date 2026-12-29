@@ -1,0 +1,147 @@
+diff --git a/AfxHookSource2/Filmmaker/MapData/MapCasters.cpp b/AfxHookSource2/Filmmaker/MapData/MapCasters.cpp
+index 29d47cf..0445d59 100644
+--- a/AfxHookSource2/Filmmaker/MapData/MapCasters.cpp
++++ b/AfxHookSource2/Filmmaker/MapData/MapCasters.cpp
+@@ -698,7 +698,8 @@ private:
+         if (ibIndex < 0 || size_t(ibIndex) >= p.mesh->indexBuffers.size()) throw MapDataError("invalid index buffer");
+         const GpuBuffer &ib = p.mesh->indexBuffers[size_t(ibIndex)];
+         const int64_t baseVertex = dc["m_nBaseVertex"].Integer(), start = dc["m_nStartIndex"].Integer(), count = dc["m_nIndexCount"].Integer();
+-        if (start < 0 || count < 0 || (ib.stride != 2 && ib.stride != 4) || size_t(start + count) * ib.stride > ib.data.size())
++        if (start < 0 || count < 0 || (ib.stride != 2 && ib.stride != 4) || uint64_t(start) > ib.data.size() / ib.stride ||
++            uint64_t(count) > ib.data.size() / ib.stride - uint64_t(start))
+             throw MapDataError("invalid index range");
+         if (count % 3) throw MapDataError("invalid index count");
+         std::unordered_map<int64_t, uint32_t> remap;
+@@ -741,7 +742,8 @@ private:
+         if (ibIndex < 0 || size_t(ibIndex) >= p.mesh->indexBuffers.size()) return;
+         const GpuBuffer &ib = p.mesh->indexBuffers[size_t(ibIndex)];
+         const int64_t baseVertex = dc["m_nBaseVertex"].Integer(), start = dc["m_nStartIndex"].Integer(), count = dc["m_nIndexCount"].Integer();
+-        if (start < 0 || count < 0 || count % 3 || (ib.stride != 2 && ib.stride != 4) || size_t(start + count) * ib.stride > ib.data.size()) return;
++        if (start < 0 || count < 0 || count % 3 || (ib.stride != 2 && ib.stride != 4) || uint64_t(start) > ib.data.size() / ib.stride ||
++            uint64_t(count) > ib.data.size() / ib.stride - uint64_t(start)) return;
+         std::vector<Float3> tris;
+         tris.reserve(size_t(count));
+         for (int64_t i = 0; i < count; ++i) {
+diff --git a/AfxHookSource2/Filmmaker/MapData/MapDataIo.cpp b/AfxHookSource2/Filmmaker/MapData/MapDataIo.cpp
+index e9b8a20..28e67d3 100644
+--- a/AfxHookSource2/Filmmaker/MapData/MapDataIo.cpp
++++ b/AfxHookSource2/Filmmaker/MapData/MapDataIo.cpp
+@@ -424,7 +424,23 @@ struct Buffers {
+     Span b1, b2, b4, b8;
+ };
+ 
++// A made-up file can nest lists until the stack ends, or claim billions of values that take no bytes.
++struct Limits {
++    int depth = 0;
++    size_t values = 0;
++};
++struct Level {
++    Limits &limits;
++    explicit Level(Limits &l) : limits(l) {
++        if (limits.depth >= 200 || ++limits.values > 8000000) Fail("KV3 data nested too deep or too large");
++        ++limits.depth;
++    }
++    ~Level() { --limits.depth; }
++};
++size_t AtFirst(int32_t length) { return size_t(length < 4096 ? length : 4096); }
++
+ struct Context {
++    Limits limits;
+     int version = 0;
+     Span types, objectLengths, blobs, blobLengths;
+     std::vector<std::string> strings;
+@@ -495,6 +511,7 @@ void ParseMember(Context &ctx, Kv3 &parent) {
+ }
+ 
+ Kv3 ReadValue(Context &ctx, uint8_t type, uint8_t flag) {
++    const Level level(ctx.limits);
+     Kv3 v;
+     v.flag = flag;
+     Buffers &buf = ctx.buffer;
+@@ -540,7 +557,7 @@ Kv3 ReadValue(Context &ctx, uint8_t type, uint8_t flag) {
+         v.type = Kv3::Type::Array;
+         const int32_t length = buf.b4.Pop<int32_t>();
+         if (length < 0) Fail("negative KV3 array length");
+-        v.arr.reserve(size_t(length));
++        v.arr.reserve(AtFirst(length));
+         for (int32_t k = 0; k < length; ++k) ParseMember(ctx, v);
+         break;
+     }
+@@ -550,7 +567,7 @@ Kv3 ReadValue(Context &ctx, uint8_t type, uint8_t flag) {
+         const int32_t length = type == KV_ARRAY_BYTE_LENGTH ? int32_t(buf.b1.Pop<uint8_t>()) : buf.b4.Pop<int32_t>();
+         if (length < 0) Fail("negative KV3 array length");
+         const auto [sub, subFlag] = ReadType(ctx);
+-        v.arr.reserve(size_t(length));
++        v.arr.reserve(AtFirst(length));
+         for (int32_t k = 0; k < length; ++k) v.arr.push_back(ReadValue(ctx, sub, subFlag));
+         break;
+     }
+@@ -559,7 +576,7 @@ Kv3 ReadValue(Context &ctx, uint8_t type, uint8_t flag) {
+         const int32_t length = buf.b1.Pop<uint8_t>();
+         const auto [sub, subFlag] = ReadType(ctx);
+         std::swap(ctx.buffer, ctx.aux);
+-        v.arr.reserve(size_t(length));
++        v.arr.reserve(AtFirst(length));
+         for (int32_t k = 0; k < length; ++k) v.arr.push_back(ReadValue(ctx, sub, subFlag));
+         std::swap(ctx.buffer, ctx.aux);
+         break;
+@@ -568,7 +585,7 @@ Kv3 ReadValue(Context &ctx, uint8_t type, uint8_t flag) {
+         v.type = Kv3::Type::Object;
+         const int32_t length = ctx.version >= 5 ? ctx.objectLengths.Pop<int32_t>() : buf.b4.Pop<int32_t>();
+         if (length < 0) Fail("negative KV3 object length");
+-        v.obj.reserve(size_t(length));
++        v.obj.reserve(AtFirst(length));
+         for (int32_t k = 0; k < length; ++k) ParseMember(ctx, v);
+         break;
+     }
+@@ -601,6 +618,7 @@ std::vector<std::string> ReadStrings(Span &s, int count) {
+ 
+ // Legacy (VKV3) reader.
+ struct LegacyReader {
+     Cursor c;
++    Limits limits;
+     std::vector<std::string> strings;
+     std::pair<uint8_t, uint8_t> Type() {
+@@ -622,6 +640,7 @@ struct LegacyReader {
+         else parent.arr.push_back(std::move(v));
+     }
+     Kv3 Value(uint8_t t, uint8_t f) {
++        const Level level(limits);
+         Kv3 v;
+         v.flag = f;
+         switch (t) {
+diff --git a/AfxHookSource2/Filmmaker/MapData/MapLightmap.cpp b/AfxHookSource2/Filmmaker/MapData/MapLightmap.cpp
+index 5285f39..0df980f 100644
+--- a/AfxHookSource2/Filmmaker/MapData/MapLightmap.cpp
++++ b/AfxHookSource2/Filmmaker/MapData/MapLightmap.cpp
+@@ -112,13 +112,14 @@ struct Builder {
+         if (ibIndex < 0 || size_t(ibIndex) >= mesh.indexBuffers.size()) return;
+         const GpuBuffer &ib = mesh.indexBuffers[size_t(ibIndex)];
+         const int64_t base = dc["m_nBaseVertex"].Integer(), start = dc["m_nStartIndex"].Integer(), count = dc["m_nIndexCount"].Integer();
+-        if (start < 0 || count < 0 || (ib.stride != 2 && ib.stride != 4) || size_t(start + count) * ib.stride > ib.data.size()) return;
++        if (start < 0 || count < 0 || (ib.stride != 2 && ib.stride != 4) || uint64_t(start) > ib.data.size() / ib.stride ||
++            uint64_t(count) > ib.data.size() / ib.stride - uint64_t(start)) return;
+         std::unordered_map<int64_t, uint32_t> remap;
+         for (int64_t i = 0; i < count; ++i) {
+             int64_t v;
+             if (ib.stride == 4) { int32_t x; std::memcpy(&x, ib.data.data() + size_t(start + i) * 4, 4); v = int64_t(x) + base; }
+             else { uint16_t x; std::memcpy(&x, ib.data.data() + size_t(start + i) * 2, 2); v = int64_t(x) + base; }
+-            if (v < 0 || size_t(v) >= pos.size() || size_t(v) >= nrm.size()) return;
++            if (v < 0 || size_t(v) >= pos.size() || size_t(v) >= nrm.size() || size_t(v) >= (three ? uv3.size() : uv2.size())) return;
+             auto it = remap.find(v);
+             if (it == remap.end()) {
+                 it = remap.emplace(v, uint32_t(positions.size())).first;
+diff --git a/AfxHookSource2/Filmmaker/MapData/MapMeshes.cpp b/AfxHookSource2/Filmmaker/MapData/MapMeshes.cpp
+index 6380c12..72a5b37 100644
+--- a/AfxHookSource2/Filmmaker/MapData/MapMeshes.cpp
++++ b/AfxHookSource2/Filmmaker/MapData/MapMeshes.cpp
+@@ -41,6 +41,9 @@ float Half(uint16_t h) {
+ }
+ 
+ std::vector<uint8_t> Decompress(const GpuBuffer &b, const uint8_t *src, size_t size, bool vertex, bool zstd) {
++    // The decoder only asserts these, and a release build has no asserts: a made-up file would write past the buffers.
++    if (size_t(b.count) * b.stride > size_t(1) << 31 || (vertex ? b.stride < 4 || b.stride > 256 || b.stride % 4 != 0 : (b.stride != 2 && b.stride != 4) || b.count % 3 != 0))
++        throw MapDataError("invalid mesh buffer size");
+     std::vector<uint8_t> unpacked;
+     if (zstd) {
+         unpacked.resize(size_t(b.count) * b.stride);

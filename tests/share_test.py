@@ -40,6 +40,7 @@ def walls(staged):
 
 
 world.keep_textures = walls
+parcel.runs_nothing = lambda *_: None        # it asks a real Blender: guards_test
 files.texts_in = parcel.texts_in = lambda blend, pattern, starts=None: [m[0] for m in pattern.finditer(Path(blend).read_bytes())]
 DRAWN = []
 draw = G["draw"]

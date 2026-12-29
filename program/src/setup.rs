@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use crate::{DONE, NOT_UNDERSTOOD, blender, cache, given, home, recorder};
+use crate::{DONE, NOT_UNDERSTOOD, blender, cache, given, home};
 
 fn tell(error: Option<&str>) -> u8 {
     let data = given("SIGHTLINE_ADDON_DATA");
@@ -19,7 +19,8 @@ fn tell(error: Option<&str>) -> u8 {
     row["id"] = "blender".into();
     row["label"] = name.into();
     let mut rows = vec![row];
-    rows.extend(recorder::row());
+    #[cfg(feature = "recorder")]
+    rows.extend(crate::recorder::row());
     if let Some((dir, size)) = cache::folder().map(|d| (d.clone(), cache::size(&d)))
         && size > 50_000_000
     {

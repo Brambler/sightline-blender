@@ -98,7 +98,12 @@ def number_players(scene, players, near=1.5):
     return of
 
 
-NOT_HERE = "This shot starts from a CS2 recording, which isn't here. Render it from Sightline again."
+CANT = "This add-on can't render a player's own view."
+
+
+def not_here(why="This shot starts from a CS2 recording, which isn't here. Render it from Sightline again."):
+    """What ends a player's view without its recording. A new one is only asked for where it would help."""
+    return NoRecording(why) if (BUILDER / "recording.py").is_file() else Stop(CANT)
 
 
 @contextlib.contextmanager
@@ -126,12 +131,12 @@ def import_shot(render_dir, shot, local, job, base, importer):
     """Returns the facts kept with the base scene."""
     take = Path(local.get("recording") or "")
     if not local.get("recording") or not (take / "scene.jsonl").is_file():
-        raise NoRecording(NOT_HERE)
+        raise not_here()
     if not (BUILDER / "recording.py").is_file():
-        raise Stop("This add-on can't make POV shots.")
+        raise Stop(CANT)
     tool = local.get("map_data_tool")
     if not tool or not Path(tool).is_file():
-        raise Stop("POV shots need MapDataTool, which isn't installed.")
+        raise Stop("A player's own view needs MapDataTool, which isn't installed.")
     time = shot["time"]
     first, last = round(time["start_tick"]), round(time["end_tick"])
     extras = take / "extras.json"

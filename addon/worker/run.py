@@ -20,6 +20,7 @@ The result is in <render folder>/progress.json; everything printed goes to <rend
 """
 
 import argparse
+import contextlib
 import faulthandler
 import json
 import os
@@ -27,11 +28,16 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
+import weakref
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+LONGEST = 2 * 3600       # seconds a program started from here may take; the slowest map takes minutes
+SHARES = (HERE / "share.py").is_file()     # not in the package for everybody
+ALONE = "This add-on doesn't share a render with other computers."
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 from sightline_blender import short  # noqa: E402
@@ -59,13 +65,23 @@ def keep_together():
     job = kernel.CreateJobObjectW(None, None)     # never closed here: it goes with this process
     if not (job and kernel.SetInformationJobObject(job, extended, ctypes.byref(limits), ctypes.sizeof(limits))):
         raise ctypes.WinError(ctypes.get_last_error())
-    start = subprocess.Popen.__init__
+    start, there = subprocess.Popen.__init__, weakref.WeakKeyDictionary()
 
     def started(self, *args, **more):
         start(self, *args, **more)
+        there[self] = time.monotonic()
         kernel.AssignProcessToJobObject(job, int(self._handle))      # fails only for one that has ended already
 
+    def watch():        # a damaged map can keep a converter busy for ever; the import then says what couldn't be read
+        while True:
+            time.sleep(10)
+            with contextlib.suppress(OSError, RuntimeError):       # one was started, or ended, this very moment: the next look sees it
+                for p, began in list(there.items()):
+                    if time.monotonic() - began > LONGEST and p.returncode is None:
+                        p.kill()
+
     subprocess.Popen.__init__ = started
+    threading.Thread(target=watch, daemon=True).start()
 
 
 def with_its_program():
@@ -188,7 +204,7 @@ def main(argv):
           flush=True)
     if os.environ.get("SIGHTLINE_BLENDER_STACKS"):    # for finding out what a slow step does
         faulthandler.dump_traceback_later(20, repeat=True, file=log)
-    from sightline_blender.files import Again, Busy, Cancelled, Job, NoRecording, Stop, enough, if_whole, peak_memory, read_json
+    from sightline_blender.files import Again, Busy, Cancelled, Job, NoRecording, Stop, enough, if_whole, peak_memory, read_json, refuse_projects
     from sightline_blender.settings import parse_set
     progress, before = root / "progress.json", None
     if progress.is_file():
@@ -206,11 +222,14 @@ def main(argv):
         shutil.rmtree(left, ignore_errors=True)
     job, made = Job(root, before), None
     try:
+        refuse_projects(root)       # before any scene is opened
         if any(root.glob(".base-before*")):
             from sightline_blender import world
             world.settle(root)
         if args.command == "job":    # a job's own folder: no versions, no shot
             from sightline_blender import parcel
+            if not SHARES:
+                raise Stop(ALONE)
             needs = read_json(HERE.parent / "worker.json")["needs"]
             enough(root, needs["render_gb"], 2, needs["render_promised_gb"])
             records = parcel.run(root, frame_list(args.frames, 10**7) if args.frames else None, job)
@@ -228,6 +247,8 @@ def main(argv):
             from sightline_blender.check import check
             return finish_check(job, check(folder))
         shared = args.into if args.command in ("make", "pack") else None
+        if (shared or args.command in ("pack", "collect") or args.job) and not SHARES:
+            raise Stop(ALONE)
         if shared:
             import share
             share.may_leave(folder, shared)
@@ -316,6 +337,9 @@ def main(argv):
         if (info_of(root / "base") or {}).get("unpaired"):
             message += (". The shots couldn't be matched to the demo's bullets for certain, so bullet marks are where "
                         "the player aimed")
+        if job.slowly:
+            from sightline_blender.render import SLOWLY
+            message += f"{'' if message.endswith('.') else '.'} {SLOWLY}."
         job.finish("done", message, version=version.name, result=receipt)
         return 0
     except Again:

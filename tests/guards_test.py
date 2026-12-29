@@ -2,11 +2,14 @@
 import _winapi
 import json
 import os
+import shutil
+import struct
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bpy
+import zstandard
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon/worker"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -87,6 +90,18 @@ with TemporaryDirectory() as t:
     n.mute = True
     parcel.writes_inside(render)
 
+    # Nor does a simulation, which Blender writes to its cache while it goes through the frames.
+    smoke = bpy.data.objects.new("Smoke", bpy.data.meshes.new("box"))
+    bpy.context.scene.collection.objects.link(smoke)
+    smoke.modifiers.new("f", "FLUID").fluid_type = "DOMAIN"
+    domain = smoke.modifiers["f"].domain_settings
+    domain.cache_directory = str(render / "cache")
+    parcel.writes_inside(render)
+    for where in (t / "elsewhere", render / "../elsewhere", Path(str(render) + "-2"), Path("Q:/x")):
+        domain.cache_directory = str(where)
+        assert "Smoke" in refused(str(where), lambda: parcel.check_opened(render))
+    bpy.data.objects.remove(smoke)
+
     # It names no other computer: Blender itself would ask there for the picture.
     here = bpy.data.images.new("wall", 4, 4)
     here.source, here.filepath_raw = "FILE", str(render / "wall.png")
@@ -115,6 +130,11 @@ with TemporaryDirectory() as t:
     check()
     refused("a script node", lambda: by_button(check))
     m.node_tree.nodes.remove(s)
+    shape = bpy.data.node_groups.new("shape", "GeometryNodeTree")       # its file's name may be put together from pieces, or come from a node before it
+    s = shape.nodes.new("GeometryNodeImportCSV")
+    check()
+    refused("a node that reads a file", lambda: by_button(check))
+    shape.nodes.remove(s)
     f = bpy.context.scene.view_layers[0].freestyle_settings
     f.modules.new()
     check()
@@ -146,12 +166,137 @@ with TemporaryDirectory() as t:
         text.string = name
         for packed in (False, True):
             bpy.ops.wm.save_as_mainfile(filepath=str(saved), compress=packed, copy=True)
-            parcel.before_opening(saved)
+            parcel.before_opening(saved, render)
             if bad:
-                refused(name, lambda: by_button(lambda: parcel.before_opening(saved)))
+                refused(name, lambda: by_button(lambda: parcel.before_opening(saved, render)))
             else:
-                by_button(lambda: parcel.before_opening(saved))
+                by_button(lambda: parcel.before_opening(saved, render))
     bpy.data.node_groups.remove(group)
+
+    # Blender runs a simulation and reads an import node's file while it opens the scene. Both are found before, and nothing of the scene stays here.
+    def by_itself(make):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        make()
+        bpy.ops.wm.save_as_mainfile(filepath=str(saved), compress=True)
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    outside = t / "simulated"
+    outside.mkdir()
+
+    def simulation(where):
+        def make():
+            bpy.ops.mesh.primitive_cube_add()
+            bpy.context.object.modifiers.new("f", "FLUID").fluid_type = "DOMAIN"
+            domain = bpy.context.object.modifiers["f"].domain_settings
+            domain.domain_type, domain.resolution_max, domain.cache_type, domain.cache_directory = "GAS", 8, "REPLAY", str(where)
+        return make
+
+    def reader():
+        shape = bpy.data.node_groups.new("shape", "GeometryNodeTree")
+        shape.nodes.new("GeometryNodeImportOBJ")
+        bpy.ops.mesh.primitive_cube_add()
+        bpy.context.object.modifiers.new("n", "NODES").node_group = shape
+
+    def smooth():
+        bpy.ops.mesh.primitive_cube_add()
+        bpy.ops.object.shade_auto_smooth()
+
+    def cloth(files=False):
+        bpy.ops.mesh.primitive_grid_add()
+        keep = bpy.context.object.modifiers.new("c", "CLOTH").point_cache
+        bpy.ops.wm.save_as_mainfile(filepath=str(saved))        # Blender turns it on only in a scene that has a place
+        keep.use_disk_cache, keep.name = files, "soft-cloth"
+
+    def dust():         # rigid bodies are looked at too, but Blender 5.3.1 itself crashes when a script turns this on for them
+        bpy.ops.mesh.primitive_cube_add()
+        keep = bpy.context.object.modifiers.new("p", "PARTICLE_SYSTEM").particle_system.point_cache
+        bpy.ops.wm.save_as_mainfile(filepath=str(saved))
+        keep.use_disk_cache = True
+
+    def linked():
+        with bpy.data.libraries.load(str(t / "other.blend"), link=True) as (there, into):
+            into.worlds = there.worlds
+        bpy.context.scene.world = into.worlds[0]
+
+    bpy.data.libraries.write(str(t / "other.blend"), {bpy.data.worlds.new("other")})
+    for what, make, bad in (("a plain scene", lambda: bpy.ops.mesh.primitive_cube_add(), False), ("a simulation in the folder", simulation(render / "cache"), False),
+                            ("a simulation elsewhere", simulation(outside), True), ("a node that reads", reader, True), ("a linked file", linked, True),
+                            ("Blender's own Shade Auto Smooth, which is packed into the scene", smooth, False), ("cloth", cloth, False),
+                            ("cloth that writes files", lambda: cloth(True), True), ("dust that writes files", dust, True)):
+        by_itself(make)
+        before = {*bpy.data.objects, *bpy.data.node_groups, *bpy.data.meshes}
+        for f in [*outside.iterdir()]:
+            shutil.rmtree(f)
+
+        def open_it():
+            by_button(lambda: parcel.before_opening(saved, render))
+        refused(what, open_it) if bad else open_it()
+        assert not bpy.data.libraries and {*bpy.data.objects, *bpy.data.node_groups, *bpy.data.meshes} == before, what
+        assert not [*outside.iterdir()], f"{what} was run"
+        if what.startswith("Blender's own"):
+            assert b"LI\0\0" in files.blocks(saved), "nothing was packed into it"
+
+    # A scene that shows Blender's reader something else than it shows this one. As packed by Blender: parts, then a table of their sizes.
+    def packed(*parts, lie=None):
+        z = [zstandard.ZstdCompressor().compress(p) for p in parts]
+        rows = b"".join(struct.pack("<II", len(a), len(p) if lie is None or i != lie else 0) for i, (a, p) in enumerate(zip(z, parts)))
+        saved.write_bytes(b"".join(z) + struct.pack("<II", 0x184D2A5E, len(rows) + 9) + rows + struct.pack("<IBI", len(z), 0, 0x8F92EAB1))
+
+    def open_saved():
+        by_button(lambda: parcel.before_opening(saved, render))
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for name, scale in (("CubeA", 1), ("CubeB", 2)):
+        bpy.ops.mesh.primitive_cube_add(size=scale)
+        bpy.context.object.name = name
+    bpy.ops.wm.save_as_mainfile(filepath=str(saved), compress=False)
+    plain = saved.read_bytes()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    open_saved()
+    half = len(plain) // 2
+    packed(plain[:half], plain[half:])
+    open_saved()
+    files.open_scene(saved)
+    assert {o.name for o in bpy.data.objects} == {"CubeA", "CubeB"}, "the test packs a scene as Blender does"
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    packed(plain[:half], b"ENDB" + bytes(28), plain[half:], lie=1)
+    assert "isn't a scene" in refused("a part the table calls empty", open_saved)
+    z = zstandard.ZstdCompressor().compress(bytes(1 << 30))
+    rows = struct.pack("<II", len(z), 1 << 20)
+    saved.write_bytes(z + struct.pack("<II", 0x184D2A5E, 17) + rows + struct.pack("<IBI", 1, 0, 0x8F92EAB1))
+    assert "isn't a scene" in refused("a part bigger than the table says", open_saved)
+    saved.write_bytes(zstandard.ZstdCompressor().compress(plain))
+    open_saved()          # Blender reads it from start to end then, as the add-on's own
+    saved.write_bytes(saved.read_bytes()[:-50])
+    assert "whole" in refused("half a packed scene", open_saved)
+    saved.write_bytes(plain[:half])
+    assert "isn't whole" in refused("half a scene", open_saved)
+    assert plain.count(b"OBCubeB\0") == 1
+    saved.write_bytes(plain.replace(b"OBCubeB\0", b"OBCubeA\0"))
+    assert "can't be looked at" in refused("two objects of one name", open_saved), "one would have come unseen"
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)        # a key may turn Disk Cache on later, so its name counts too. Blender cleans one that is typed in
+    cloth()
+    bpy.ops.wm.save_as_mainfile(filepath=str(saved), compress=False)
+    plain = saved.read_bytes()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    open_saved()
+    assert b"soft-cloth\0" in plain
+    saved.write_bytes(plain.replace(b"soft-cloth\0", b"..\\..\\soft\0"))
+    assert "keeps its files" in refused("cloth whose cache leads out of the folder", open_saved)
+
+    (render / "versions/001/.Blender_Project").mkdir(parents=True)
+    def projects(root=render):
+        by_button(lambda: files.refuse_projects(root))
+    files.refuse_projects(render)
+    refused("a Blender project", projects)
+    os.rmdir(render / "versions/001/.Blender_Project")
+    projects()
+    refused("a render folder that is one", lambda: projects(t / ".blender_project"))
+    above = put(t / ".blender_project/project.toml")
+    for text, bad in (('schema_version = 1\nname = "Mine"', False), ('schema_version = 1\nname = "x"\nocio_config = "x"', True), ("half [", True), ("[variables]", True)):
+        above.write_text(text)
+        refused(text, projects) if bad else projects()
+    shutil.rmtree(above.parent)
     put(saved)
 
     # A look's sky names its pictures: only ones among the add-on's own.
@@ -175,7 +320,7 @@ with TemporaryDirectory() as t:
                 put_on()
                 new, = set(bpy.data.images) - had
                 assert Path(bpy.path.abspath(new.filepath)) == lifelike.TEXTURES / name, new.filepath
-    refused("something else than a scene", lambda: by_button(lambda: parcel.before_opening(saved)))
+    refused("something else than a scene", lambda: by_button(lambda: parcel.before_opening(saved, render)))
 
     # What a converter leaves when it is stopped halfway isn't taken for the whole.
     slow = [sys.executable if "python" in Path(sys.executable).name else str(next(Path(sys.prefix).glob("**/python.exe"))), "-c",

@@ -9,10 +9,12 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
 import time
+import tomllib
 from pathlib import Path
 
 LOW_MEMORY = 2 * 2**30
@@ -341,6 +343,28 @@ def homeless(text):
     return re.sub(("" if os.name == "nt" else "/") + r"[\\/]+".join(home), "~", text, flags=re.I)
 
 
+def refuse_projects(root):
+    """Blender reads the project (.blender_project/project.toml) beside a scene, or the next one above it, and then asks for the colour settings file named
+    there, on another computer too. So none in the render folder, and above it only one that names nothing. By hand it is the user's own business."""
+    if not from_sightline():
+        return
+    where = ".blender_project"
+    if root.name.lower() == where or any(name.lower() == where for _, folders, names in os.walk(root) for name in folders + names):
+        raise Stop("This render folder holds a Blender project, .blender_project, which Sightline doesn't open. Remove it and try again.")
+    for above in root.parents:
+        if not os.path.lexists(above / where):
+            continue
+        try:
+            plain = set(tomllib.loads((above / where / "project.toml").read_text(encoding="utf-8"))) <= {"schema_version", "name"}
+        except FileNotFoundError:
+            plain = True
+        except (OSError, ValueError):
+            plain = False
+        if not plain:
+            raise Stop(f"There is a Blender project in {above}, and Blender would use its settings for this render. Keep your renders in another folder, "
+                       "or remove .blender_project there.")
+
+
 def refuse_links(root):
     """A link or junction inside a render folder leads out of it, and what is written or cleared there would be somebody's own files."""
     for where, folders, names in os.walk(root):
@@ -499,7 +523,7 @@ def open_scene(blend):
     for name in [n for n in sys.modules if n.startswith("blender_take")]:    # the importer's own tables
         del sys.modules[name]
     gc.collect()
-    bpy.ops.wm.open_mainfile(filepath=str(blend), load_ui=False)
+    bpy.ops.wm.open_mainfile(filepath=str(blend), load_ui=False, use_scripts=False)
 
 
 def places(text, word):
@@ -509,25 +533,96 @@ def places(text, word):
         at = text.find(word, at + 1)
 
 
+def unpacked(blend):
+    """A saved scene's bytes in pieces, as Blender reads them. Where a packed scene ends with a table of its parts, as Blender's own do, it finds the parts by
+    that table (source/blender/blenlib/intern/filereader_zstd.cc) and passes over what the table calls empty. So a table that doesn't fit its parts is
+    refused: Blender would read another scene than the one looked at here. Without a table, as `pack_scene` leaves it, both read from start to end."""
+    import zstandard
+    strange = Stop(f"{blend.name} isn't a scene this Blender saves.")
+    with blend.open("rb") as f:
+        head = f.read(7)
+        if head == b"BLENDER":
+            f.seek(0)
+            yield from iter(lambda: f.read(1 << 22), b"")
+            return
+        size = f.seek(0, 2)
+        f.seek(max(0, size - 9))
+        end = f.read(9)
+        if not head.startswith(b"\x28\xb5\x2f\xfd") or len(end) < 9:
+            raise strange
+        if end[5:] != b"\xb1\xea\x92\x8f":
+            f.seek(0)
+            stream = zstandard.ZstdDecompressor().stream_reader(f, read_across_frames=True)
+            try:
+                yield from iter(lambda: stream.read(1 << 22), b"")
+            except zstandard.ZstdError:
+                raise strange from None
+            return
+        count, flags = struct.unpack("<IB", end[:5])
+        row = 12 if flags & 0x80 else 8
+        start = size - 9 - count * row - 8
+        if flags & 0x7f or start < 8 * count:
+            raise strange
+        f.seek(start)
+        table = f.read(8 + count * row)
+        rows = [struct.unpack_from("<II", table, at) for at in range(8, len(table), row)]
+        if struct.unpack_from("<II", table) != (0x184D2A5E, count * row + 9) or sum(packed for packed, _ in rows) != start:
+            raise strange
+        f.seek(0)
+        for packed, whole in rows:
+            part = zstandard.ZstdDecompressor().stream_reader(f.read(packed), read_across_frames=True)
+            try:
+                data = part.read(whole + 1) if 0 < whole <= 1 << 28 else b""        # no more than that: a small part can unpack to many GB
+            except zstandard.ZstdError:
+                raise strange from None
+            if not data or len(data) != whole:
+                raise strange
+            yield data
+
+
+def blocks(blend):
+    """The kind of each block of a saved scene, in the file's order, as Blender 5 writes them: 17 bytes, then for each block its kind, a number, an address,
+    its length and a count (source/blender/blenloader/BLO_core_bhead.hh, LargeBHead8). A shape inside a material or a scene isn't a block of its own kind."""
+    pieces, piece, at = unpacked(blend), b"", 0
+
+    def take(n, keep=True):
+        nonlocal piece, at
+        got = b""
+        while n:
+            if at == len(piece):
+                piece, at = next(pieces, b""), 0
+                if not piece:
+                    raise Stop(f"{blend.name} isn't whole.")
+            step = min(n, len(piece) - at)
+            if keep:
+                got += piece[at:at + step]
+            at, n = at + step, n - step
+        return got
+
+    if not re.fullmatch(rb"BLENDER17-01v\d{4}", take(17)):
+        raise Stop(f"{blend.name} isn't a scene this Blender saves.")
+    while True:
+        kind, _, _, size, _ = struct.unpack("<4siQqq", take(32))
+        if kind == b"ENDB":
+            return
+        yield kind
+        if size < 0:
+            raise Stop(f"{blend.name} isn't whole.")
+        take(size, keep=False)
+
+
 def texts_in(blend, pattern, starts=None):
     """What `pattern` (bytes) finds in a saved scene, packed or not, without opening it. starts: the few ways a match can begin; looking for those first
     takes a few seconds for a big scene instead of a minute."""
-    import zstandard
     found, tail = [], b""
-    with blend.open("rb") as f:
-        head = f.read(7)
-        f.seek(0)
-        if head != b"BLENDER" and not head.startswith(b"\x28\xb5\x2f\xfd"):
-            raise Stop(f"{blend.name} isn't a scene this Blender saves.")
-        data = f if head == b"BLENDER" else zstandard.ZstdDecompressor().stream_reader(f, read_across_frames=True)
-        while block := data.read(1 << 22):
-            text = tail + block
-            if starts is None:
-                hits = pattern.finditer(text)
-            else:       # what stands before a match may be needed to judge it; the block before saw all of the first ones
-                hits = filter(None, (pattern.match(text, at) for s in starts for at in places(text, s) if at >= 500 or not tail))
-            found += [m[0][:120].decode("utf-8", "replace") for m in hits]
-            tail = text[-1100:]
+    for block in unpacked(blend):
+        text = tail + block
+        if starts is None:
+            hits = pattern.finditer(text)
+        else:       # what stands before a match may be needed to judge it; the block before saw all of the first ones
+            hits = filter(None, (pattern.match(text, at) for s in starts for at in places(text, s) if at >= 500 or not tail))
+        found += [m[0][:120].decode("utf-8", "replace") for m in hits]
+        tail = text[-1100:]
     return found
 
 
@@ -556,6 +651,7 @@ class Job:
                 self.state[said] = before[said]
         self.kept = self.state.pop("kept", [])      # what the earlier Blender moved aside
         self.places = [folder]      # whose drives must not fill up
+        self.slowly = False         # whether the processor draws, for want of a graphics card
         self.pace = None            # pace.Pace, until the frames tell the time left themselves
         self.lock = threading.Lock()
         self.tell()

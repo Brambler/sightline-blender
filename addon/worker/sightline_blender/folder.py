@@ -15,7 +15,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from . import files, lifelike, look, pace, parcel, pov, programs, render, world
-from .files import Busy, Cancelled, NoRecording, Stop, enough, from_sightline, if_whole, open_scene, patient, peak_memory, read_json, sha256, write_json, write_text
+from .files import Busy, Cancelled, Stop, enough, from_sightline, if_whole, open_scene, patient, peak_memory, read_json, sha256, write_json, write_text
 from .settings import BadSetting, Schema, differences, load_presets
 
 MOST_FRAMES = 200_000        # more than half an hour at 100 frames a second
@@ -245,6 +245,10 @@ class Folder:
         frames = self.shot_doc.get("time", {}).get("frames")
         if type(frames) is not int or not 1 <= frames <= MOST_FRAMES:
             raise Stop(f"The shot has to have between 1 and {MOST_FRAMES:,} frames.")
+        size, number = self.shot_doc.get("size"), lambda v: type(v) in (int, float) and 0 < v <= 10_000
+        if not (isinstance(size, list) and len(size) == 2 and all(type(v) is int and 16 <= v <= 16384 for v in size)
+                and all(number(self.shot_doc["time"].get(k)) for k in ("fps", "tick_rate"))):
+            raise Stop("shot/shot.json has a picture size or a speed no shot has.")
         self.about = read_json(addon / "worker.json")
         # The render's own copy, so its scenes find the pictures wherever the folder goes.
         lifelike.TEXTURES = root / "tools" / "textures"
@@ -419,7 +423,7 @@ class Folder:
         if copy_scene and not (source / "scene.blend").is_file():
             raise Stop(f"{source.name} has no scene yet. Preview it first.")
         if copy_scene:
-            parcel.before_opening(source / "scene.blend")
+            parcel.before_opening(source / "scene.blend", self.root)
             state = read_json(source / "scene.json") if (source / "scene.json").is_file() else None
             if state and self.changed(source, state):
                 if not self.by_hand(source):
@@ -568,11 +572,11 @@ class Folder:
         again = local and (local.get("recording") or not pov.wanted(self.shot_doc))      # can it be made again here? What was changed is kept then
         if found and not self.anew and (not local or blend.is_file() and self.fits(found) and (whole or not again)):
             if not whole and local and pov.wanted(self.shot_doc):
-                raise NoRecording("This shot's scene lost a picture or was changed, and its CS2 recording isn't here any more. Render it from Sightline again.")
+                raise pov.not_here("This shot's scene lost a picture or was changed, and its CS2 recording isn't here any more. Render it from Sightline again.")
             if not whole:
                 raise Stop("Something in the folder base was changed or deleted. It must stay as it was made: put the original back.")
             job.step("open", "Opening the scene")
-            parcel.before_opening(blend)
+            parcel.before_opening(blend, self.root)
             open_scene(blend)
             parcel.check_opened(self.root)
             world.done_with_recording(local, job)       # the run that made the scene may have ended before it could say so
@@ -580,7 +584,7 @@ class Folder:
         if not local:
             raise Stop("This folder has no base scene yet. Start it from Sightline once: only that PC has the game's map.")
         if pov.wanted(self.shot_doc) and not local.get("recording"):
-            raise NoRecording(pov.NOT_HERE)
+            raise pov.not_here()
         needs = self.about["needs"]
         # What draws the scene in a moment needs more than the import does; one that is only packed doesn't. And `room`, once it is known what the map needs.
         enough(self.root, needs["import_gb"], 2, self.draws or needs["import_gb"])
@@ -663,7 +667,7 @@ class Folder:
                            f"with the scene in a copy (new --from {folder.name[:3]} --copy-scene), or put the new settings on a new version (new --from {folder.name[:3]}).")
             if not changed:
                 job.step("open", "Opening the scene")
-                parcel.before_opening(blend)
+                parcel.before_opening(blend, self.root)
                 open_scene(blend)
                 parcel.check_opened(self.root)
                 self.same_blender({"blender": state["blender"]})
@@ -678,8 +682,9 @@ class Folder:
                 world.done_with_recording(local, job)       # not needed for this one
                 return state, values
         if frames:
+            why = f"{folder.name} has frames but not the scene they came from. Make a new version from it."
             lost = pov.wanted(self.shot_doc) and not (self.root / "base" / "scene.blend").is_file()      # and nothing to make a new one from
-            raise (NoRecording if lost else Stop)(f"{folder.name} has frames but not the scene they came from. Make a new version from it.")
+            raise pov.not_here(why) if lost else Stop(why)
         script = folder / "change.py"
         if script.is_file() and from_sightline():      # a render folder is treated like a download
             raise Stop(f"{folder.name} has code of its own, change.py, which Sightline doesn't run. If this folder is yours, or you trust "
@@ -693,7 +698,7 @@ class Folder:
         shot = look.Shot(self.root / "shot")
         job.step("look", "Applying the look")
         if (folder / SKY_FILE).is_file():
-            parcel.before_opening(folder / SKY_FILE)
+            parcel.before_opening(folder / SKY_FILE, self.root)
         look.apply(shot, values, folder / SKY_FILE if (folder / SKY_FILE).is_file() else None)
         parcel.check_opened(self.root)                 # the look's sky is a scene too
         if script.is_file():

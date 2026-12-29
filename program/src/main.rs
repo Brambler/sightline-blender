@@ -12,6 +12,7 @@
 
 mod blender;
 mod cache;
+#[cfg(feature = "recorder")]
 mod recorder;
 mod request;
 mod schema;
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
         ["setup", "do", row] => setup::act(row),
         ["setup", "undo"] => setup::undo(),
         ["render", "run", file] => run(Path::new(file)),
+        #[cfg(feature = "recorder")]
         ["recorder", "read", demo, first, last, recording] => {
             recorder::read(Path::new(demo), first, last, Path::new(recording))
         }

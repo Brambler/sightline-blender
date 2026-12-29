@@ -12,12 +12,13 @@ docs/job-folder.md describes it for whoever builds the machine at the other end.
 import os
 import re
 import shutil
+from collections import Counter
 from pathlib import Path
 
 import bpy
 
 from . import render
-from .files import Stop, file_of, from_sightline, open_scene, own, read_json, sha256, texts_in, write_json
+from .files import Stop, file_of, blocks, from_sightline, open_scene, own, read_json, sha256, texts_in, write_json
 
 FORMAT = "sightline-render-job"
 WAYS = ("cuda", "metal")        # how other computers draw. Not OptiX: it can draw a picture differently (render.optix_first)
@@ -182,6 +183,14 @@ def writes_inside(root):
                     into = into.resolve()
                 if not into.is_relative_to(root) or any(re.search(r"(^|[\\/])\.\.([\\/]|$)|^[\\/]|:", name) for name in names):
                     raise Stop(f"The scene's node {n.name} writes files outside this render's folder. Point it into the folder, or mute it.")
+    for o in bpy.data.objects:      # smoke, fire and water: the simulation is written while the pictures are drawn
+        for m in o.modifiers:
+            if m.type == "FLUID" and m.domain_settings:
+                into = Path(os.path.normpath(bpy.path.abspath(m.domain_settings.cache_directory, library=o.library)))
+                if into.drive.lower() == root.drive.lower():
+                    into = into.resolve()
+                if not into.is_relative_to(root):
+                    raise Stop(f"The simulation of {o.name} in this scene writes its files outside this render's folder. Point its cache into the folder.")
 
 
 # A computer with a dot in its name, or its number, and a share of any length: \\pc.example\s or //pc.example/s. Not https://, nor //textures/x.png, nor
@@ -196,13 +205,60 @@ OTHER_PC = re.compile(rb"(?:\\\\|\\/|/\\|(?<![:\w])//)(?:" + PC + rb"[\\/]" + SH
 OTHER_PC_STARTS = b"\\\\", b"\\/", b"/\\", b"//", b"\\??", b"/??"
 
 
-def before_opening(blend):
+def before_opening(blend, root):
     """Blender looks for a scene's files while it opens it, so a scene from somebody else is read for other computers' names first. A name put together
     from pieces isn't found, nor one without a dot, which only this network knows: this catches the known ways to write one, no more. What keeps a
     stranger's scene from being opened unasked is Sightline's question before it goes on with a render folder that wasn't made here."""
-    if from_sightline() and texts_in(blend, OTHER_PC, OTHER_PC_STARTS):
+    if not from_sightline():
+        return
+    if texts_in(blend, OTHER_PC, OTHER_PC_STARTS):
         raise Stop(f"{blend.parent.name}/{blend.name} names another computer, so Sightline doesn't open it. "
                    "Only do so yourself, in Blender, if you know who made it.")
+    runs_nothing(blend, root)
+
+
+def runs_nothing(blend, root):
+    """Blender runs simulations and reads what import nodes name while it opens a scene, too early for check_opened. So all that the scene holds is linked
+    into this one first: linked, it is there to be looked at, and Blender works nothing out for it."""
+    count = Counter(blocks(blend))
+    if count[b"ID\0\0"]:           # a place kept for something in another file, which nobody has looked at. Blender's own assets are packed: a library without one
+        raise Stop(f"{blend.parent.name}/{blend.name} links another Blender file, which isn't allowed when Sightline starts the render. "
+                   "Make what it links local in Blender, or run tools\\run.cmd in the render's folder yourself.")
+    kinds = {"objects": b"OB\0\0", "node_groups": b"NT\0\0", "scenes": b"SC\0\0"}
+    hidden = Stop(f"{blend.parent.name}/{blend.name} holds something that can't be looked at before it is opened, so Sightline doesn't open it. "
+                  "Save it again in Blender, or run tools\\run.cmd in the render's folder yourself.")
+    had, were = {k: set(getattr(bpy.data, k)) for k in kinds}, set(bpy.data.libraries)
+    try:
+        with bpy.data.libraries.load(str(blend), link=True) as (there, into):
+            for name in dir(there):             # Blender never saves two of a kind with one name, links only one of them, and may give up on the other
+                if len(set(names := getattr(there, name))) != len(names):
+                    raise hidden
+            for name in dir(there):
+                setattr(into, name, getattr(there, name))
+        if any(len(set(getattr(bpy.data, name)) - had[name]) != count[kind] for name, kind in kinds.items()):       # packed ones too
+            raise hidden
+        writes_inside(root)
+        imports_nothing()
+        keeps_no_files()
+    finally:
+        while new := set(bpy.data.libraries) - were:        # one by one: those with packed assets go with the file they came from
+            bpy.data.libraries.remove(new.pop())
+
+
+def keeps_no_files():
+    """Cloth, particles and the like can keep their simulation in files, whose name may lead anywhere."""
+    def caches():
+        for o in bpy.data.objects:
+            for m in o.modifiers:
+                yield getattr(m, "point_cache", None)
+                yield from (s.point_cache for s in m.canvas_settings.canvas_surfaces) if m.type == "DYNAMIC_PAINT" and m.canvas_settings else ()
+            yield from (p.point_cache for p in o.particle_systems)
+        yield from (s.rigidbody_world.point_cache for s in bpy.data.scenes if s.rigidbody_world)
+    for cache in filter(None, caches()):
+        each = [cache, *cache.point_caches]
+        if any(c.use_disk_cache or c.use_external or c.filepath or re.search(r"[\\/:]", c.name) for c in each):       # a key may turn it on later; words have none
+            raise Stop(f"A simulation of {cache.id_data.name} keeps its files on the disk, which isn't allowed when Sightline starts the render. "
+                       "Turn Disk Cache and External off in Blender, and bake it into the scene.")
 
 
 def reads_no_other_pc(root):
@@ -211,6 +267,15 @@ def reads_no_other_pc(root):
         path = os.path.normpath(name)
         if path.startswith(("\\\\", "\\??\\")) and not Path(path).is_relative_to(root):
             raise Stop(f"The scene reads a file from another computer: {Path(path).name}. Copy it into this render's folder, or pack it into the scene.")
+
+
+def imports_nothing():
+    """A node that reads a file for itself can be given a name put together from pieces, which nothing above finds."""
+    for t in trees(bpy.context.scene):
+        for n in t.nodes:
+            if n.bl_idname.startswith("GeometryNodeImport"):
+                raise Stop(f"The scene's node {n.name} reads a file while it is drawn, which isn't allowed when Sightline starts the render. Apply it in Blender, "
+                           "so that the scene holds what it reads.")
 
 
 def brings_no_code(where):
@@ -230,6 +295,8 @@ def check_opened(root):
     reads_no_other_pc(root)
     writes_inside(root)
     if from_sightline():
+        imports_nothing()
+        keeps_no_files()
         brings_no_code("when Sightline starts the render")
 
 
@@ -255,6 +322,7 @@ def pack(folder, version, out):
     state = read_json(version / "scene.json")
     if sha256(version / "scene.blend") != state["sha256"]:
         raise Stop(f"{version.name}'s scene was changed. Preview it once more first.")
+    before_opening(version / "scene.blend", folder.root)
     open_scene(version / "scene.blend")
     still(version / "scene.blend", state["sha256"])
     scene, root = bpy.context.scene, folder.root

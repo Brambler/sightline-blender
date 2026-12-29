@@ -211,6 +211,7 @@ def known_sum(path):
         return real_sum(path)
     return hashlib.sha256(content(path)).hexdigest()
 shutil.copyfile = before(shutil.copyfile)
+parcel.runs_nothing = lambda *_: None
 files.texts_in = parcel.texts_in = lambda *_: []
 world.save = save
 IMPORTS = [0]

@@ -1,7 +1,11 @@
-"""The add-on's folder as Sightline installs it: python tools/package.py <new folder> [--zip] [--recorder <parts>]
+"""The add-on's folder as Sightline installs it: python tools/package.py <new folder> [--zip] [--public [<words>]] [--recorder <parts>]
 
 Builds program/ and puts it beside a copy of addon/, without this PC's own files. With --zip also the package,
 <folder>.sightline-addon.zip. A local copy for trying out is <folder> itself, inside the folder `addons_dir` names.
+
+--public makes the package for everybody (tools/public.py): camera paths and follow shots, nothing for player views or shared renders, with notices for
+every part. It stops at anything private; <words> is a file outside the repository with more words to look for, one a line, such as computers' names.
+Beside the package it writes <folder>.files.md: every file and where it comes from.
 
 Without --recorder the package has no player views: CS2's recording hook isn't in this repository and isn't approved for
 anybody yet. <parts> is a folder on this PC with `recorder` (the hook and its libraries, nothing else) and `tools`
@@ -13,6 +17,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import public
 
 ROOT = Path(__file__).resolve().parents[1]
 READERS = ("BlenderSmokeDemo.exe", "extras.exe")
@@ -42,34 +48,48 @@ def names_somebody(files, user):
     return [p for p in files if any(word.search(data) for data in [p.read_bytes().lower()] for word in looked)]
 
 
-def main(out, pack, parts):
+def needs_runtime(program):
+    """Not on every PC, and Windows would also take one from the render's folder. The program's own setup row has the name in small letters."""
+    return re.search(rb"VCRUNTIME140|MSVCP140|api-ms-win-crt", program.read_bytes())
+
+
+def main(out, pack, parts, for_all, words):
     out = Path(out).resolve()
     if parts and pack:
         raise SystemExit("A package with the recorder isn't handed on.")
+    if parts and for_all:
+        raise SystemExit("The package for everybody has no recorder.")
     if out.exists():
         raise SystemExit(f"{out} is there already. Name a new folder.")
     # Rust writes into a program where its source lay, and that names whoever built it.
     cargo = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
     flags = ["-C", "target-feature=+crt-static", f"--remap-path-prefix={cargo}=cargo", f"--remap-path-prefix={ROOT}=sightline-blender"]
     subprocess.run(["cargo", "build", "--release", "--offline", "-j", "4", "--manifest-path", ROOT / "program" / "Cargo.toml",
+                    *(["--features", "recorder"] if parts else []),
                     "--config", f"target.x86_64-pc-windows-msvc.rustflags={json.dumps(flags)}"], check=True)
     # Only what git knows of, so nothing of this PC comes along; the new files of a change in progress too.
     listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "addon"], cwd=ROOT, check=True,
                             capture_output=True).stdout.decode().split("\0")
     for name in filter(None, listed):
-        if (ROOT / name).is_file():
-            to = out / Path(name).relative_to("addon")
+        inside = Path(name).relative_to("addon")
+        if (ROOT / name).is_file() and (not for_all or public.stays(inside.as_posix())):
+            to = out / inside
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, to)
     target = Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "program" / "target")
     built = target / "release" / "sightline-blender.exe"
-    # Not on every PC, and Windows would also take one from the render's folder. Its import is in capitals; the setup row's own words aren't.
-    if b"VCRUNTIME140" in built.read_bytes():
-        raise SystemExit("The program needs Microsoft's runtime, which a user may not have.")
     shutil.copyfile(built, out / "sightline-blender.exe")
     shutil.copyfile(ROOT / "LICENSE", out / "LICENSE")
     if parts:
         with_recorder(out, Path(parts).resolve())
+    if bad := [p.name for p in out.rglob("*.exe") if p.name not in READERS and needs_runtime(p)]:
+        raise SystemExit(f"{', '.join(bad)} needs Microsoft's runtime, which a user may not have.")
+    if for_all:
+        shutil.copytree(ROOT / "public", out, dirs_exist_ok=True)
+        public.change(out)
+        rows = public.check(out, [w for line in words for w in [line.strip()] if w])
+        out.with_name(out.name + ".files.md").write_text("| File | Bytes | From | Licence |\n|---|---|---|---|\n" + "".join(
+            f"| {' | '.join(map(str, row))} |\n" for row in rows), encoding="utf-8", newline="\n")
     files = [p for p in out.rglob("*") if p.is_file()]
     if not parts and (named := names_somebody(files, Path.home().name)):        # with the recorder it stays on this PC
         raise SystemExit("These files name you: " + ", ".join(str(p.relative_to(out)) for p in named))
@@ -79,5 +99,11 @@ def main(out, pack, parts):
     print(f"{out}: {len(files)} files, {sum(p.stat().st_size for p in files) / 1e6:.0f} MB")
 
 
+def after(option):
+    at = sys.argv.index(option) + 1 if option in sys.argv else len(sys.argv)
+    return sys.argv[at] if at < len(sys.argv) and not sys.argv[at].startswith("--") else None
+
+
 if __name__ == "__main__":
-    main(sys.argv[1], "--zip" in sys.argv, sys.argv[sys.argv.index("--recorder") + 1] if "--recorder" in sys.argv else None)
+    more = after("--public")
+    main(sys.argv[1], "--zip" in sys.argv, after("--recorder"), "--public" in sys.argv, Path(more).read_text(encoding="utf-8").splitlines() if more else [])

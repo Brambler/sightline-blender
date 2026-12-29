@@ -1,3 +1,4 @@
 * text=auto eol=lf
 # Applied byte for byte: no line ending changes.
 recorder/patches/*.patch -text
+tools/*.patch -text

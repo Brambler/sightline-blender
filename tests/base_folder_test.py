@@ -160,7 +160,7 @@ def test_anew(t):
     folders.pov.wanted = lambda shot: True
     try:
         folder.scene(folder.new(["night"], no_scene=True), LOCAL, Job(out))
-    except folders.NoRecording:
+    except files.NoRecording:
         pass
     else:
         raise AssertionError("it went on without a recording")

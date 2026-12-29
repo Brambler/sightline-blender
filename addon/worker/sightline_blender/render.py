@@ -50,6 +50,9 @@ def way_of(device):
     return name if name in (*WAYS, "eevee") else "cpu" if name == "no graphics card found" else None
 
 
+SLOWLY = "Blender found no graphics card it can use, so the processor draws. That takes many times longer"
+
+
 def use_gpu(preview=False, way=None):
     """The device that draws here. Returns its name. `way`: only this one of `way_of` will do, because a clip has pictures drawn in it; a
     CardFailed without it."""
@@ -299,8 +302,9 @@ def render(folder, frames, kills, recipe, job, device, told=None, quick=False):
     times = []
     keep = None if folder == job.folder else own(job.folder)       # a job's own folder holds nothing of anybody's
     passes = Passes(folder, job.folder, keep)
-    job.step("render", f"Rendering {len(todo)} frames" if len(todo) == len(frames) else
-             f"Rendering the {len(todo)} frames still missing of {len(frames)}", done=len(done), total=len(frames))
+    job.slowly = way_of(device) == "cpu"
+    job.step("render", (f"Rendering {len(todo)} frames" if len(todo) == len(frames) else
+             f"Rendering the {len(todo)} frames still missing of {len(frames)}") + (f". {SLOWLY}" if job.slowly else ""), done=len(done), total=len(frames))
     job.pace = None     # from here on the frames are counted
     for f in todo if not passes.nodes else passes.around(todo):
         job.check()
@@ -333,7 +337,7 @@ def render(folder, frames, kills, recipe, job, device, told=None, quick=False):
         # The first frame also loads the scene onto the card.
         pace = float(np.median(times[1:] or times))
         left = len(frames) - len(done)
-        job.tell(message=f"Frame {len(done)} of {len(frames)}", done=len(done), total=len(frames),
+        job.tell(message=f"Frame {len(done)} of {len(frames)}{', drawn by the processor' if job.slowly else ''}", done=len(done), total=len(frames),
                  latest=picture.relative_to(job.folder).as_posix(), seconds_left=round(pace * left),
                  seconds_per_frame=round(pace, 2))
         if told:

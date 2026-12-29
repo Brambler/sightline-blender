@@ -66,7 +66,7 @@ def write_take(shot_dir, models_dir, out, say=print):
     def model(file):
         if file not in loaded:
             loaded[file] = None
-            if plain_name(file):
+            if models_dir and plain_name(file):
                 path = inside(models_dir, file)
                 loaded[file] = Model(path) if path.is_file() else None
         return loaded[file]

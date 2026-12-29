@@ -48,11 +48,11 @@ def import_shot(render_dir, local, job, base, shot, scratch):
             "Source2Viewer-CLI": Path(local["source2viewer"])}
     for what, path in need.items():
         if not path.is_file():
-            raise Stop(f"Can't find {what}.")
+            raise Stop(f"Can't find {what}. Check CS2 and Source2Viewer under Settings > Paths. If they are right, let Steam check CS2's files.")
     cache = Path(local["cache"])
     cache.mkdir(parents=True, exist_ok=True)
     job.step("players", "Working out how the players move")
-    count, left_out = take.write_take(render_dir / "shot", Path(local["models"]), scratch / "take")
+    count, left_out = take.write_take(render_dir / "shot", local.get("models"), scratch / "take")
     job.step("map", f"Loading {shot['map']}" + ("" if job.pace else ". The first time can take half an hour"))
     args = ["--take", scratch / "take", "--output", scratch / "scene.blend", "--gameinfo", csgo / "gameinfo.gi",
             "--vrf", local["source2viewer"], "--cache", cache, "--map", vpk, "--engine", "cycles",
